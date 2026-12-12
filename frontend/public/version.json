@@ -1,6 +1,6 @@
 {
-  "version": "1.6",
+  "version": "1.6.0",
   "buildNumber": 2,
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Test update: verifies the in-app update banner and Settings → Updates page."
+  "notes": "Compact, sleek Create Playlist dialog, improved in-app updater, and performance polish."
 }

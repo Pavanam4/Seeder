@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../services/audio_player_handler.dart';
 import '../services/storage_service.dart';
+import '../services/update_service.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/now_playing_theater.dart';
 import 'home_screen.dart';
 import 'search_screen.dart';
 import 'library_screen.dart';
+import 'updates_screen.dart';
 
 class MainShell extends StatefulWidget {
   final AudioPlayerHandler audioHandler;
@@ -32,12 +34,147 @@ class _MainShellState extends State<MainShell> {
       LibraryScreen(audioHandler: widget.audioHandler),
     ];
     widget.audioHandler.statusNotifier.addListener(_onAudioStatusChanged);
+    UpdateService().checkOnStartup();
+    UpdateService().availableUpdateNotifier.addListener(_onUpdateAvailable);
   }
 
   @override
   void dispose() {
     widget.audioHandler.statusNotifier.removeListener(_onAudioStatusChanged);
+    UpdateService().availableUpdateNotifier.removeListener(_onUpdateAvailable);
     super.dispose();
+  }
+
+  bool _updateDialogShown = false;
+
+  void _onUpdateAvailable() {
+    final update = UpdateService().availableUpdateNotifier.value;
+    if (update == null || !mounted || _updateDialogShown) return;
+    _updateDialogShown = true;
+
+    showDialog(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.62),
+      builder: (dialogCtx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Container(
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                AppTheme.accent.withValues(alpha: 0.24),
+                const Color(0xFF14131E),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.55),
+                blurRadius: 28,
+                offset: const Offset(0, 12),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(Icons.system_update_rounded, color: Colors.white, size: 22),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'NEW UPDATE',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.3,
+                            color: AppTheme.accent,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Seeder v${update.version}',
+                          style: const TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (update.notes.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text(
+                  update.notes,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13, height: 1.4, color: AppTheme.textSecondary),
+                ),
+              ],
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white70,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed: () => Navigator.pop(dialogCtx),
+                      child: const Text('Later', style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 2,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF14131E),
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: const StadiumBorder(),
+                      ),
+                      icon: const Icon(Icons.download_rounded, size: 18),
+                      label: const Text(
+                        'Get Update',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(dialogCtx);
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const UpdatesScreen()),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _onAudioStatusChanged() {
@@ -67,74 +204,125 @@ class _MainShellState extends State<MainShell> {
 
   void _showCreateModal() {
     final controller = TextEditingController();
-    const quickNames = ['Car Mix', 'Road Trip', 'Chill Drive', 'Workout', 'Late Night'];
+    const quickNames = ['Car Mix', 'Road Trip', 'Chill', 'Workout', 'Night'];
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surfaceLight,
-        title: const Text('Create New Playlist', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        content: SingleChildScrollView(
+      barrierColor: Colors.black.withValues(alpha: 0.6),
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
+          decoration: BoxDecoration(
+            color: const Color(0xFF14131E),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.5),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const Text(
+                'New Playlist',
+                style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 12),
               TextField(
                 controller: controller,
                 autofocus: MediaQuery.of(context).orientation != Orientation.landscape,
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
-                  hintText: 'Playlist name...',
-                  hintStyle: TextStyle(color: AppTheme.textMuted),
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: 'Give it a name...',
+                  hintStyle: const TextStyle(color: AppTheme.textMuted, fontSize: 13.5),
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.06),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide.none,
+                  ),
                 ),
               ),
-              const SizedBox(height: 12),
-              const Text(
-                'Quick Car Presets (1-Tap)',
-                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppTheme.textMuted),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: quickNames
-                    .map(
-                      (preset) => ActionChip(
-                        backgroundColor: AppTheme.surface,
-                        side: const BorderSide(color: AppTheme.border),
-                        label: Text(
-                          preset,
-                          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 30,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: quickNames.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 6),
+                  itemBuilder: (_, i) {
+                    final preset = quickNames[i];
+                    return GestureDetector(
+                      onTap: () async {
+                        await _storageService.createPlaylist(preset);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) setState(() => _currentIndex = 2);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 11),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.07),
+                          borderRadius: BorderRadius.circular(15),
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                         ),
-                        onPressed: () async {
-                          await _storageService.createPlaylist(preset);
-                          if (ctx.mounted) Navigator.pop(ctx);
-                          if (mounted) setState(() => _currentIndex = 2);
-                        },
+                        child: Text(
+                          preset,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
-                    )
-                    .toList(),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.white60,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    ),
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Cancel', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  ),
+                  const SizedBox(width: 6),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: const Color(0xFF14131E),
+                      elevation: 0,
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+                    ),
+                    onPressed: () async {
+                      final name = controller.text.trim();
+                      if (name.isNotEmpty) {
+                        await _storageService.createPlaylist(name);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (mounted) setState(() => _currentIndex = 2);
+                      }
+                    },
+                    child: const Text('Create', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
+                  ),
+                ],
               ),
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            child: const Text('Cancel', style: TextStyle(color: AppTheme.textMuted)),
-            onPressed: () => Navigator.pop(ctx),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accent),
-            child: const Text('Create', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
-            onPressed: () async {
-              final name = controller.text.trim();
-              if (name.isNotEmpty) {
-                await _storageService.createPlaylist(name);
-                if (ctx.mounted) Navigator.pop(ctx);
-                if (mounted) setState(() => _currentIndex = 2);
-              }
-            },
-          ),
-        ],
       ),
     );
   }

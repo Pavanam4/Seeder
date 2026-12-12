@@ -3,8 +3,10 @@ import '../services/app_settings_service.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/download_service.dart';
 import '../services/music_service.dart';
+import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import 'login_screen.dart';
+import 'updates_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -191,6 +193,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const SnackBar(content: Text('Stream cache cleared.')),
             );
           },
+        ),
+        ValueListenableBuilder<AppUpdateInfo?>(
+          valueListenable: UpdateService().availableUpdateNotifier,
+          builder: (_, update, __) => _SettingsActionCard(
+            icon: Icons.system_update_rounded,
+            title: 'Updates',
+            subtitle: update != null
+                ? 'Update available • v${update.version}'
+                : 'Up to date • v${UpdateService.currentVersion}',
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const UpdatesScreen()),
+              );
+            },
+          ),
         ),
         const SizedBox(height: 18),
         const _SectionTitle('Account'),
