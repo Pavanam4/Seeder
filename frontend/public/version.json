@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "buildNumber": 1,
+  "version": "1.6",
+  "buildNumber": 2,
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Initial release with real-time Web & Mobile Firestore sync, video-first Podcast Mode with background playback, Car Mode optimizations, and Settings."
+  "notes": "Test update: verifies the in-app update banner and Settings → Updates page."
 }
