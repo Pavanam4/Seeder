@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { MusicTrack, RepeatMode, YTPlayerStateName, AudioQuality } from '../types';
 import { MusicQualityMenu, getQualityLabel } from './MusicQualityMenu';
+import { getTrackArtwork, handleTrackImageError } from '../utils/artwork';
 
 interface BottomPlayerProps {
   currentTrack: MusicTrack | null;
@@ -91,6 +92,13 @@ export const BottomPlayer: React.FC<BottomPlayerProps> = ({
     }
   }, [showQueue]);
 
+  const isTrackLoading =
+    playerState === 'BUFFERING' ||
+    (isPlaying &&
+      (playerState === 'UNSTARTED' ||
+        playerState === 'CUED' ||
+        playerState === 'UNINITIALIZED'));
+
   const formatTime = (secs: number) => {
     if (isNaN(secs) || secs < 0) return '0:00';
     const m = Math.floor(secs / 60);
@@ -144,9 +152,10 @@ export const BottomPlayer: React.FC<BottomPlayerProps> = ({
           >
             <div className="now-playing-thumb-wrap">
               <img
-                src={currentTrack.thumbnailUrl}
+                src={getTrackArtwork(currentTrack)}
                 alt={currentTrack.title}
                 className="now-playing-thumb-img"
+                onError={(e) => handleTrackImageError(e, currentTrack)}
               />
               <div className="thumb-expand-hover-overlay" title="Open Theater View">
                 <Maximize2 size={16} color="#ffffff" />
@@ -250,7 +259,7 @@ export const BottomPlayer: React.FC<BottomPlayerProps> = ({
                 title={isPlaying ? 'Pause' : 'Play'}
                 aria-label={isPlaying ? 'Pause' : 'Play'}
               >
-                {playerState === 'BUFFERING' ? (
+                {isTrackLoading ? (
                   <Loader2 size={22} className="spin-animate" color="#ffffff" />
                 ) : isPlaying ? (
                   <Pause size={24} fill="#ffffff" color="#ffffff" />
@@ -300,7 +309,7 @@ export const BottomPlayer: React.FC<BottomPlayerProps> = ({
             disabled={!currentTrack}
             title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
           >
-            {playerState === 'BUFFERING' ? (
+            {isTrackLoading ? (
               <Loader2 size={18} className="spin-animate" color="#120e0a" />
             ) : isPlaying ? (
               <Pause size={18} fill="#120e0a" color="#120e0a" />

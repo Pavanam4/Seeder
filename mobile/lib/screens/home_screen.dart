@@ -4,6 +4,11 @@ import '../theme/app_theme.dart';
 import '../models/track.dart';
 import '../services/music_service.dart';
 import '../services/audio_player_handler.dart';
+import '../services/cloud_sync_service.dart';
+import '../services/storage_service.dart';
+import '../widgets/add_to_playlist_sheet.dart';
+import '../widgets/login_sheet.dart';
+import '../widgets/podcast_player_sheet.dart';
 
 class HomeScreen extends StatefulWidget {
   final AudioPlayerHandler audioHandler;
@@ -16,11 +21,24 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final MusicService _musicService = MusicService();
+  final StorageService _storageService = StorageService();
+  final CloudSyncService _cloudSync = CloudSyncService();
   String _selectedLanguage = 'all';
+  bool _isPodcastMode = false;
 
   List<MusicTrack> _trendingTracks = [];
   List<MusicTrack> _regionalTracks = [];
+  List<MusicTrack> _searchBasedTracks = [];
+  List<MusicTrack> _moreTracks = [];
+  List<MusicTrack> _recentTracks = [];
+  List<MusicTrack> _podcasts = [];
   bool _isLoading = true;
+  bool _isLoadingMore = false;
+  bool _isLoadingPodcasts = false;
+  int _feedPage = 0;
+
+  final ScrollController _scrollController = ScrollController();
+  final TextEditingController _podcastSearchController = TextEditingController();
 
   final List<Map<String, String>> _languages = [
     {'key': 'all', 'name': 'All'},
@@ -34,23 +52,172 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _loadFeeds();
+    _selectedLanguage = _cloudSync.musicLanguageNotifier.value;
+    _cloudSync.userNotifier.addListener(_onCloudSyncUpdated);
+    _cloudSync.lastSyncedAtNotifier.addListener(_onCloudSyncUpdated);
+    _cloudSync.musicLanguageNotifier.addListener(_onCloudLanguageChanged);
+    _scrollController.addListener(_onScroll);
+    _storageService.getLikedTracks();
+    _bootstrapHome();
   }
 
-  Future<void> _loadFeeds() async {
-    setState(() => _isLoading = true);
+  void _onScroll() {
+    if (_isPodcastMode || _isLoadingMore) return;
+    if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 360) {
+      _loadMoreRecommendations();
+    }
+  }
+
+  Future<void> _loadMoreRecommendations() async {
+    if (_isLoadingMore) return;
+    setState(() => _isLoadingMore = true);
     try {
+      final recentSearches = await _storageService.getRecentSearches();
+      final recentTracks = await _storageService.getRecentTracks();
+      final likedTracks = await _storageService.getLikedTracks();
+
+      final extra = await _musicService.getMoreRecommendations(
+        languageKey: _selectedLanguage,
+        page: _feedPage++,
+        likedTracks: likedTracks,
+        recentTracks: recentTracks,
+        recentSearches: recentSearches,
+      );
+      if (mounted) {
+        final existingIds = {
+          ..._trendingTracks.map((t) => t.id),
+          ..._regionalTracks.map((t) => t.id),
+          ..._moreTracks.map((t) => t.id),
+        };
+        final fresh = extra.where((t) => !existingIds.contains(t.id)).toList();
+        setState(() {
+          _moreTracks = [..._moreTracks, ...fresh];
+          _isLoadingMore = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingMore = false);
+    }
+  }
+
+  Future<void> _loadPodcasts([String query = '']) async {
+    setState(() => _isLoadingPodcasts = true);
+    try {
+      final results = await _musicService.searchPodcasts(
+        query,
+        languageKey: _selectedLanguage,
+        limit: 18,
+      );
+      if (mounted) {
+        setState(() {
+          _podcasts = results;
+          _isLoadingPodcasts = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingPodcasts = false);
+    }
+  }
+
+  Future<void> _bootstrapHome() async {
+    final recentTracks = await _storageService.getRecentTracks();
+    final cached = await _storageService.getHomeFeedCache();
+
+    if (cached != null &&
+        cached.trending.isNotEmpty &&
+        cached.language == _selectedLanguage) {
+      if (mounted) {
+        setState(() {
+          _trendingTracks = cached.trending;
+          _regionalTracks = cached.regional;
+          _searchBasedTracks = cached.searchBased;
+          _recentTracks = recentTracks;
+          _isLoading = false;
+        });
+      }
+      final ageMs = DateTime.now().millisecondsSinceEpoch - cached.cachedAtMs;
+      if (ageMs > 30 * 60 * 1000) {
+        _loadFeeds(showLoading: false);
+      }
+      return;
+    }
+
+    await _loadFeeds(showLoading: true);
+  }
+
+  void _onCloudSyncUpdated() {
+    if (mounted) {
+      _loadFeeds(showLoading: _trendingTracks.isEmpty);
+    }
+  }
+
+  void _onCloudLanguageChanged() {
+    final nextLang = _cloudSync.musicLanguageNotifier.value;
+    if (mounted && nextLang != _selectedLanguage) {
+      setState(() {
+        _selectedLanguage = nextLang;
+        _moreTracks = [];
+        _feedPage = 0;
+      });
+      _loadFeeds(showLoading: true);
+      if (_isPodcastMode) _loadPodcasts(_podcastSearchController.text);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    _podcastSearchController.dispose();
+    _cloudSync.userNotifier.removeListener(_onCloudSyncUpdated);
+    _cloudSync.lastSyncedAtNotifier.removeListener(_onCloudSyncUpdated);
+    _cloudSync.musicLanguageNotifier.removeListener(_onCloudLanguageChanged);
+    super.dispose();
+  }
+
+  Future<void> _loadFeeds({bool showLoading = true}) async {
+    if (showLoading && _trendingTracks.isEmpty) {
+      setState(() => _isLoading = true);
+    }
+    try {
+      final recentSearches = await _storageService.getRecentSearches();
+      final recentTracks = await _storageService.getRecentTracks();
+      final likedTracks = await _storageService.getLikedTracks();
+
       final results = await Future.wait([
-        _musicService.getMadeForYouFeed(),
+        _musicService.getMadeForYouFeed(
+          languageKey: _selectedLanguage,
+          likedTracks: likedTracks,
+          recentTracks: recentTracks,
+        ),
         _musicService.getRegionalFeed(_selectedLanguage),
+        _musicService.getSearchBasedRecommendations(
+          recentSearches,
+          recentTracks,
+          likedTracks: likedTracks,
+          languageKey: _selectedLanguage,
+        ),
       ]);
+
+      await _storageService.saveHomeFeedCache(
+        language: _selectedLanguage,
+        mood: 'none',
+        trending: results[0],
+        regional: results[1],
+        searchBased: results[2],
+        moodTracks: const [],
+      );
 
       if (mounted) {
         setState(() {
-          _trendingTracks = results[0];
-          _regionalTracks = results[1];
+          if (results[0].isNotEmpty) _trendingTracks = results[0];
+          if (results[1].isNotEmpty) _regionalTracks = results[1];
+          if (results[2].isNotEmpty) _searchBasedTracks = results[2];
+          _recentTracks = recentTracks;
           _isLoading = false;
         });
+        for (final t in _trendingTracks.take(2)) {
+          _musicService.prefetchStream(t);
+        }
       }
     } catch (_) {
       if (mounted) {
@@ -75,76 +242,271 @@ class _HomeScreenState extends State<HomeScreen> {
           color: AppTheme.accent,
           backgroundColor: AppTheme.surface,
           onRefresh: _loadFeeds,
-          child: ListView(
-            padding: const EdgeInsets.only(bottom: 130),
-            children: [
-              // Header Greeting & Brand
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      _getGreeting(),
-                      style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.textPrimary,
-                      ),
+          child: Builder(
+            builder: (context) {
+              final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+              return ListView(
+                controller: _scrollController,
+                padding: const EdgeInsets.only(bottom: 28),
+                children: [
+                  // Header: Top-left round profile icon + Greeting
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(16, isLandscape ? 8 : 16, 16, isLandscape ? 6 : 10),
+                    child: Row(
+                      children: [
+                        ValueListenableBuilder<CloudUserProfile?>(
+                          valueListenable: _cloudSync.userNotifier,
+                          builder: (_, user, __) => GestureDetector(
+                            onTap: () => showLoginSheet(context),
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                CircleAvatar(
+                                  radius: isLandscape ? 17 : 19,
+                                  backgroundColor: AppTheme.surfaceLight,
+                                  backgroundImage: (user?.photoUrl != null && user!.photoUrl!.isNotEmpty)
+                                      ? NetworkImage(user.photoUrl!)
+                                      : null,
+                                  child: (user == null || user.photoUrl == null || user.photoUrl!.isEmpty)
+                                      ? (user != null && user.displayName.isNotEmpty
+                                          ? Text(
+                                              user.displayName[0].toUpperCase(),
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            )
+                                          : const Icon(
+                                              Icons.person_outline_rounded,
+                                              size: 20,
+                                              color: AppTheme.textPrimary,
+                                            ))
+                                      : null,
+                                ),
+                                if (user != null)
+                                  Positioned(
+                                    right: -1,
+                                    bottom: -1,
+                                    child: Container(
+                                      width: 11,
+                                      height: 11,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF1DB954),
+                                        shape: BoxShape.circle,
+                                        border: Border.all(color: AppTheme.background, width: 2),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            _getGreeting(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: isLandscape ? 20 : 24,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: AppTheme.surface,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: AppTheme.accent.withValues(alpha: 0.3)),
-                      ),
-                      child: const Row(
-                        children: [
-                          Icon(Icons.graphic_eq_rounded, size: 14, color: AppTheme.accent),
-                          SizedBox(width: 6),
-                          Text('Seeder.play', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+                  ),
 
-              // Language Filter Chips
-              SizedBox(
-                height: 44,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
+                  // Music | Podcasts Switcher placed cleanly below the greeting
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(16, 2, 16, isLandscape ? 6 : 10),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF14131E),
+                          borderRadius: BorderRadius.circular(28),
+                          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _buildTopModeChip('Music', Icons.music_note_rounded, !_isPodcastMode, () {
+                              setState(() => _isPodcastMode = false);
+                            }),
+                            const SizedBox(width: 4),
+                            _buildTopModeChip('Podcasts', Icons.podcasts_rounded, _isPodcastMode, () {
+                              setState(() => _isPodcastMode = true);
+                              if (_podcasts.isEmpty) _loadPodcasts();
+                            }),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  SizedBox(height: isLandscape ? 6 : 10),
+
+              if (_isPodcastMode) ...[
+                // Podcast Mode: Video-first UI for Mobile & Car Mode with its own Search
+                Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  itemCount: _languages.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    final lang = _languages[index];
-                    final isSelected = _selectedLanguage == lang['key'];
-                    return ChoiceChip(
-                      label: Text(lang['name']!),
-                      selected: isSelected,
-                      selectedColor: AppTheme.accent,
-                      backgroundColor: AppTheme.surfaceLight,
-                      labelStyle: TextStyle(
-                        color: isSelected ? Colors.white : AppTheme.textSecondary,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceLight,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppTheme.border),
+                    ),
+                    child: TextField(
+                      controller: _podcastSearchController,
+                      textInputAction: TextInputAction.search,
+                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                      decoration: InputDecoration(
+                        hintText: _selectedLanguage == 'all'
+                            ? 'Search podcasts, interviews & talks...'
+                            : 'Search ${_languages.firstWhere((l) => l['key'] == _selectedLanguage)['name']} podcasts & interviews...',
+                        hintStyle: const TextStyle(color: AppTheme.textMuted, fontSize: 13),
+                        prefixIcon: const Icon(Icons.search_rounded, color: AppTheme.accent),
+                        suffixIcon: _podcastSearchController.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.close_rounded, color: AppTheme.textMuted, size: 18),
+                                onPressed: () {
+                                  _podcastSearchController.clear();
+                                  _loadPodcasts();
+                                },
+                              )
+                            : null,
+                        border: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 12),
                       ),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                      onSelected: (val) {
-                        if (val) {
-                          setState(() => _selectedLanguage = lang['key']!);
-                          _loadFeeds();
-                        }
-                      },
-                    );
-                  },
+                      onSubmitted: (q) => _loadPodcasts(q),
+                    ),
+                  ),
                 ),
-              ),
+                const SizedBox(height: 16),
+                _buildSectionHeader(
+                  _selectedLanguage == 'all'
+                      ? 'Video Podcasts & Interviews'
+                      : '${_languages.firstWhere((l) => l['key'] == _selectedLanguage)['name']} Podcasts',
+                  'Tap any episode to watch in video mode',
+                ),
+                if (_isLoadingPodcasts)
+                  const Padding(
+                    padding: EdgeInsets.all(36),
+                    child: Center(child: CircularProgressIndicator(color: AppTheme.accent)),
+                  )
+                else if (_podcasts.isEmpty)
+                  _buildEmptyState()
+                else if (isLandscape)
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      mainAxisSpacing: 14,
+                      crossAxisSpacing: 14,
+                      childAspectRatio: 1.35,
+                    ),
+                    itemCount: _podcasts.length,
+                    itemBuilder: (context, index) => _buildPodcastCard(_podcasts[index]),
+                  )
+                else
+                  ListView.separated(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: _podcasts.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 16),
+                    itemBuilder: (context, index) => _buildPodcastCard(_podcasts[index]),
+                  ),
+              ] else ...[
+              // Quick Picks 2-Column Spotify-style Grid
+              if (_trendingTracks.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      mainAxisSpacing: 8,
+                      crossAxisSpacing: 8,
+                      childAspectRatio: 3.1,
+                    ),
+                    itemCount: _trendingTracks.length >= 6 ? 6 : _trendingTracks.length,
+                    itemBuilder: (context, index) {
+                      final track = _trendingTracks[index];
+                      return GestureDetector(
+                        onTap: () => widget.audioHandler.playTrack(track, _trendingTracks),
+                        onLongPress: () => showAddToPlaylistSheet(context, track),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: AppTheme.surfaceLight,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: AppTheme.border),
+                          ),
+                          child: Row(
+                            children: [
+                              ClipRRect(
+                                borderRadius: const BorderRadius.horizontal(left: Radius.circular(8)),
+                                child: CachedNetworkImage(
+                                  imageUrl: track.thumbnailUrl,
+                                  width: 52,
+                                  height: 52,
+                                  fit: BoxFit.cover,
+                                  errorWidget: (_, __, ___) => Container(
+                                    width: 52,
+                                    height: 52,
+                                    color: AppTheme.surface,
+                                    child: const Icon(Icons.music_note, size: 18, color: AppTheme.accent),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: Text(
+                                    track.title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 18),
+              ],
 
-              const SizedBox(height: 18),
+              // Jump Back In (Recently Played)
+              if (_recentTracks.isNotEmpty) ...[
+                _buildSectionHeader('Jump Back In', 'Recently played tracks'),
+                SizedBox(
+                  height: 205,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: _recentTracks.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 14),
+                    itemBuilder: (context, index) => _buildTrackCard(_recentTracks[index], _recentTracks),
+                  ),
+                ),
+                const SizedBox(height: 20),
+              ],
 
               // Section 1: Made For You Carousel
               _buildSectionHeader('Made For You', 'Popular hits tailored to your taste'),
@@ -167,9 +529,28 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
 
+              // Section 2: Based on Your Searches (algorithmic, language-scoped)
+              if (_searchBasedTracks.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                _buildSectionHeader('Based on Your Searches', 'Inspired by what you searched & played'),
+                SizedBox(
+                  height: 205,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: _searchBasedTracks.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 14),
+                    itemBuilder: (context, index) {
+                      final track = _searchBasedTracks[index];
+                      return _buildTrackCard(track, _searchBasedTracks);
+                    },
+                  ),
+                ),
+              ],
+
               const SizedBox(height: 24),
 
-              // Section 2: Regional Hits (e.g. Malayalam, Hindi, Tamil)
+              // Section 3: Regional Hits (e.g. Malayalam, Hindi, Tamil)
               _buildSectionHeader(
                 _selectedLanguage == 'all'
                     ? 'Trending Worldwide'
@@ -191,8 +572,161 @@ class _HomeScreenState extends State<HomeScreen> {
                     return _buildTrackListItem(track, _regionalTracks);
                   },
                 ),
+
+              // Infinite-scroll "More For You" algorithmic recommendations
+              if (_moreTracks.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                _buildSectionHeader(
+                  'More For You',
+                  'Keep scrolling for fresh recommendations',
+                ),
+                ListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: _moreTracks.length,
+                  itemBuilder: (context, index) {
+                    final track = _moreTracks[index];
+                    return _buildTrackListItem(track, _moreTracks);
+                  },
+                ),
+              ],
+              if (_isLoadingMore)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 18),
+                  child: Center(
+                    child: SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(strokeWidth: 2.2, color: AppTheme.accent),
+                    ),
+                  ),
+                ),
+              ],
             ],
+          );
+            },
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopModeChip(String label, IconData icon, bool isActive, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: isActive ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: isActive ? const Color(0xFF14131E) : AppTheme.textSecondary),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: isActive ? const Color(0xFF14131E) : AppTheme.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPodcastCard(MusicTrack podcast) {
+    return GestureDetector(
+      onTap: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => PodcastPlayerSheet(
+              podcast: podcast,
+              audioHandler: widget.audioHandler,
+            ),
+          ),
+        );
+      },
+      child: Container(
+        decoration: BoxDecoration(
+          color: AppTheme.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppTheme.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AspectRatio(
+              aspectRatio: 16 / 9,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  CachedNetworkImage(
+                    imageUrl: podcast.thumbnailUrl,
+                    fit: BoxFit.cover,
+                    errorWidget: (_, __, ___) => Container(
+                      color: AppTheme.surfaceLight,
+                      child: const Icon(Icons.podcasts_rounded, color: AppTheme.accent, size: 42),
+                    ),
+                  ),
+                  Center(
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.62),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 28),
+                    ),
+                  ),
+                  Positioned(
+                    right: 8,
+                    bottom: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.78),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        podcast.duration,
+                        style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Colors.white),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    podcast.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    podcast.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -215,6 +749,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildTrackCard(MusicTrack track, List<MusicTrack> queue) {
     return GestureDetector(
       onTap: () => widget.audioHandler.playTrack(track, queue),
+      onLongPress: () => showAddToPlaylistSheet(context, track),
       child: Container(
         width: 140,
         decoration: BoxDecoration(
@@ -240,6 +775,21 @@ class _HomeScreenState extends State<HomeScreen> {
                       height: 120,
                       color: AppTheme.surfaceLight,
                       child: const Icon(Icons.music_note, color: AppTheme.accent),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: 6,
+                    left: 6,
+                    child: GestureDetector(
+                      onTap: () => showAddToPlaylistSheet(context, track),
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(Icons.add_rounded, size: 16, color: Colors.white),
+                      ),
                     ),
                   ),
                   Positioned(
@@ -317,19 +867,29 @@ class _HomeScreenState extends State<HomeScreen> {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(track.duration, style: const TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: AppTheme.accent.withValues(alpha: 0.2),
-                shape: BoxShape.circle,
-              ),
-              child: const Icon(Icons.play_arrow_rounded, size: 20, color: AppTheme.accent),
+            IconButton(
+              icon: const Icon(Icons.playlist_add_rounded, size: 20, color: AppTheme.textMuted),
+              onPressed: () => showAddToPlaylistSheet(context, track),
             ),
+            ValueListenableBuilder<List<MusicTrack>>(
+              valueListenable: _storageService.likedTracksNotifier,
+              builder: (context, likedTracks, _) {
+                final isLiked = likedTracks.any((t) => t.id == track.id);
+                return IconButton(
+                  icon: Icon(
+                    isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                    size: 20,
+                    color: isLiked ? AppTheme.accent : AppTheme.textMuted,
+                  ),
+                  onPressed: () => _storageService.toggleLike(track),
+                );
+              },
+            ),
+            Text(track.duration, style: const TextStyle(fontSize: 12, color: AppTheme.textMuted)),
           ],
         ),
         onTap: () => widget.audioHandler.playTrack(track, queue),
+        onLongPress: () => showAddToPlaylistSheet(context, track),
       ),
     );
   }

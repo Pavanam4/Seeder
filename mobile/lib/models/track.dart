@@ -26,17 +26,25 @@ class MusicTrack {
   });
 
   factory MusicTrack.fromJson(Map<String, dynamic> json) {
+    final id = (json['id'] ?? '').toString();
+    final rawDuration = json['durationSeconds'];
+    final parsedDuration = rawDuration is num
+        ? rawDuration.round()
+        : int.tryParse(rawDuration?.toString() ?? '') ?? 210;
+
     return MusicTrack(
-      id: json['id'] ?? '',
-      title: json['title'] ?? 'Untitled Track',
-      artist: json['artist'] ?? 'Unknown Artist',
-      album: json['album'] ?? 'Single',
-      duration: json['duration'] ?? '3:30',
-      durationSeconds: json['durationSeconds'] ?? 210,
-      thumbnailUrl: json['thumbnailUrl'] ?? '',
-      youtubeUrl: json['youtubeUrl'] ?? 'https://www.youtube.com/watch?v=${json['id']}',
-      isEmbeddableCandidate: json['isEmbeddableCandidate'] ?? true,
-      source: json['source'] ?? 'ytmusic',
+      id: id,
+      title: (json['title'] ?? 'Untitled Track').toString(),
+      artist: (json['artist'] ?? 'Unknown Artist').toString(),
+      album: (json['album'] ?? 'Single').toString(),
+      duration: (json['duration'] ?? '3:30').toString(),
+      durationSeconds: parsedDuration,
+      thumbnailUrl: (json['thumbnailUrl'] ?? '').toString(),
+      youtubeUrl: (json['youtubeUrl'] ?? 'https://www.youtube.com/watch?v=$id').toString(),
+      isEmbeddableCandidate: json['isEmbeddableCandidate'] is bool
+          ? json['isEmbeddableCandidate'] as bool
+          : true,
+      source: (json['source'] ?? 'ytmusic').toString(),
     );
   }
 

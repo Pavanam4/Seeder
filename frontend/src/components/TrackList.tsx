@@ -12,6 +12,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { getUserTasteProfile } from '../services/storage';
+import { getTrackArtwork, handleTrackImageError } from '../utils/artwork';
 
 interface TrackListProps {
   tracks: MusicTrack[];
@@ -67,7 +68,7 @@ const SPOTIFY_GENRE_TILES: SpotifyGenreTile[] = [
     query: 'Tamil Hit Songs Anirudh',
     color: '#e8115b',
     tag: 'Popular',
-    artUrl: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=240&auto=format&fit=crop&q=80',
+    artUrl: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=240&auto=format&fit=crop&q=80',
   },
   {
     id: 'bollywood',
@@ -312,10 +313,11 @@ export const TrackList: React.FC<TrackListProps> = ({
                   >
                     <div className="quick-pick-thumb-wrap">
                       <img
-                        src={track.thumbnailUrl || 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=160&auto=format&fit=crop&q=60'}
+                        src={getTrackArtwork(track)}
                         alt={track.title}
                         className="quick-pick-img"
                         loading="lazy"
+                        onError={(e) => handleTrackImageError(e, track)}
                       />
                       <div className="quick-pick-play-overlay">
                         <Play size={16} fill="currentColor" style={{ marginLeft: 2 }} />
@@ -449,13 +451,10 @@ export const TrackList: React.FC<TrackListProps> = ({
           <span className="top-result-section-label">Top Result</span>
           <div className="top-result-inner">
             <img
-              src={topResult.thumbnailUrl}
+              src={getTrackArtwork(topResult)}
               alt={topResult.title}
               className="top-result-artwork"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src =
-                  'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&auto=format&fit=crop&q=60';
-              }}
+              onError={(e) => handleTrackImageError(e, topResult)}
             />
             <h2 className="top-result-title" title={topResult.title}>
               {topResult.title}
@@ -495,13 +494,10 @@ export const TrackList: React.FC<TrackListProps> = ({
                 >
                   <div className="top-song-thumb-wrap">
                     <img
-                      src={track.thumbnailUrl}
+                      src={getTrackArtwork(track)}
                       alt={track.title}
                       className="top-song-thumb"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).src =
-                          'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&auto=format&fit=crop&q=60';
-                      }}
+                      onError={(e) => handleTrackImageError(e, track)}
                     />
                     <div className="top-song-hover-play">
                       <Play size={14} fill="#fff" color="#fff" />
@@ -598,14 +594,11 @@ export const TrackList: React.FC<TrackListProps> = ({
 
                   <div className="td-cell td-title">
                     <img
-                      src={track.thumbnailUrl}
+                      src={getTrackArtwork(track)}
                       alt={track.title}
                       className="row-artwork"
                       loading="lazy"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).src =
-                          'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&auto=format&fit=crop&q=60';
-                      }}
+                      onError={(e) => handleTrackImageError(e, track)}
                     />
                     <div className="row-title-meta">
                       <span className="row-track-title" title={track.title}>

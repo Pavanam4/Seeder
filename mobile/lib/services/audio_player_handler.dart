@@ -1,8 +1,17 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'package:flutter/foundation.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/track.dart';
+import 'cloud_sync_service.dart';
+import 'download_service.dart';
 import 'music_service.dart';
+import 'storage_service.dart';
 
 class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler {
   final AudioPlayer _player = AudioPlayer();
@@ -10,17 +19,137 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
   List<MusicTrack> _currentQueue = [];
   int _currentIndex = -1;
+  int _playGeneration = 0;
+  int _completedHandledForGeneration = -1;
+  bool _isResolvingTrack = false;
+  bool _isSeeking = false;
+  static const String _lastPlaybackKeyPrefix = 'seeder_last_playback_';
+  Duration? _pendingResumePosition;
+  DateTime _lastLocalPersist = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastCloudPersist = DateTime.fromMillisecondsSinceEpoch(0);
+  String? _activePlaybackUserId;
+
+  String get _scopedLastPlaybackKey {
+    final uid = CloudSyncService().userNotifier.value?.id;
+    if (uid == null || uid.isEmpty) return '${_lastPlaybackKeyPrefix}guest';
+    return '$_lastPlaybackKeyPrefix${uid.replaceAll(RegExp(r'[^a-zA-Z0-9_@.-]'), '_')}';
+  }
+  final ValueNotifier<String?> statusNotifier = ValueNotifier<String?>(null);
+  final ValueNotifier<bool> shuffleNotifier = ValueNotifier<bool>(false);
+  /// 0 = off, 1 = repeat all, 2 = repeat one
+  final ValueNotifier<int> repeatModeNotifier = ValueNotifier<int>(0);
+  final Random _random = Random();
 
   AudioPlayer get player => _player;
   List<MusicTrack> get currentQueue => _currentQueue;
   int get currentIndex => _currentIndex;
   MusicTrack? get currentTrack =>
       _currentIndex >= 0 && _currentIndex < _currentQueue.length ? _currentQueue[_currentIndex] : null;
+  MusicTrack? get nextTrack =>
+      (_currentIndex >= 0 && _currentIndex + 1 < _currentQueue.length)
+          ? _currentQueue[_currentIndex + 1]
+          : null;
 
   AudioPlayerHandler() {
     _initAudioSession();
+    DownloadService().init();
     _broadcastPlaybackState();
     _listenToPlayerEvents();
+    _activePlaybackUserId = CloudSyncService().userNotifier.value?.id;
+    _restoreLastPlayback();
+    CloudSyncService().lastPlaybackNotifier.addListener(_onCloudPlaybackUpdated);
+    CloudSyncService().userNotifier.addListener(_onUserChanged);
+  }
+
+  Future<void> _onUserChanged() async {
+    final newUid = CloudSyncService().userNotifier.value?.id;
+    if (newUid == _activePlaybackUserId) return;
+    _activePlaybackUserId = newUid;
+    // Account changed or signed out — clear previous account's active song & queue completely!
+    _playGeneration++;
+    _isResolvingTrack = false;
+    _currentQueue = [];
+    _currentIndex = -1;
+    _pendingResumePosition = null;
+    try {
+      await _player.stop();
+    } catch (_) {}
+    mediaItem.add(null);
+    queue.add(const []);
+    _emitCurrentState();
+    if (newUid != null && newUid.isNotEmpty) {
+      await _restoreLastPlayback();
+    }
+  }
+
+  Future<bool> _hasInternet() async {
+    try {
+      final result = await InternetAddress.lookup('google.com')
+          .timeout(const Duration(seconds: 2));
+      return result.isNotEmpty && result.first.rawAddress.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _restoreLastPlayback() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_scopedLastPlaybackKey);
+      if (raw == null || raw.isEmpty || currentTrack != null) return;
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      if (map['track'] is! Map<String, dynamic>) return;
+      final track = MusicTrack.fromJson(map['track'] as Map<String, dynamic>);
+      final posMs = (map['positionMs'] as num?)?.toInt() ?? 0;
+      if (track.id.isEmpty) return;
+      _currentQueue = [track];
+      _currentIndex = 0;
+      _pendingResumePosition = Duration(milliseconds: posMs > 0 ? posMs : 0);
+      mediaItem.add(track.toMediaItem());
+      _emitCurrentState();
+    } catch (_) {}
+  }
+
+  void _onCloudPlaybackUpdated() {
+    final cloud = CloudSyncService().lastPlaybackNotifier.value;
+    if (cloud == null || _player.playing || _isResolvingTrack) return;
+    if (currentTrack?.id == cloud.track.id &&
+        _pendingResumePosition != null &&
+        _pendingResumePosition!.inMilliseconds >= cloud.positionMs) {
+      return;
+    }
+    _currentQueue = [cloud.track];
+    _currentIndex = 0;
+    _pendingResumePosition = Duration(milliseconds: cloud.positionMs > 0 ? cloud.positionMs : 0);
+    mediaItem.add(cloud.track.toMediaItem());
+    _emitCurrentState();
+  }
+
+  Future<void> _persistPlaybackState({bool force = false, bool pushCloud = false}) async {
+    final track = currentTrack;
+    if (track == null) return;
+    final posMs = _player.position.inMilliseconds;
+    final now = DateTime.now();
+
+    if (force || now.difference(_lastLocalPersist).inSeconds >= 5) {
+      _lastLocalPersist = now;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          _scopedLastPlaybackKey,
+          jsonEncode({
+            'track': track.toJson(),
+            'positionMs': posMs,
+            'updatedAtMs': now.millisecondsSinceEpoch,
+          }),
+        );
+      } catch (_) {}
+    }
+
+    if (pushCloud || now.difference(_lastCloudPersist).inSeconds >= 15) {
+      _lastCloudPersist = now;
+      CloudSyncService().pushPlaybackState(track, posMs);
+    }
   }
 
   Future<void> _initAudioSession() async {
@@ -28,51 +157,162 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     await session.configure(const AudioSessionConfiguration.music());
   }
 
-  void _broadcastPlaybackState() {
-    _player.playbackEventStream.listen((PlaybackEvent event) {
-      final isPlaying = _player.playing;
-      final processingState = _player.processingState;
+  void _emitCurrentState() {
+    final isPlaying = _player.playing;
+    final processingState = _player.processingState;
+    final mappedState = (_isResolvingTrack && processingState == ProcessingState.idle)
+        ? AudioProcessingState.loading
+        : const {
+            ProcessingState.idle: AudioProcessingState.idle,
+            ProcessingState.loading: AudioProcessingState.loading,
+            ProcessingState.buffering: AudioProcessingState.buffering,
+            ProcessingState.ready: AudioProcessingState.ready,
+            ProcessingState.completed: AudioProcessingState.completed,
+          }[processingState]!;
 
-      playbackState.add(playbackState.value.copyWith(
-        controls: [
-          MediaControl.skipToPrevious,
-          if (isPlaying) MediaControl.pause else MediaControl.play,
-          MediaControl.skipToNext,
-          MediaControl.stop,
-        ],
-        systemActions: const {
-          MediaAction.seek,
-          MediaAction.seekForward,
-          MediaAction.seekBackward,
-        },
-        androidCompactActionIndices: const [0, 1, 2],
-        processingState: const {
-          ProcessingState.idle: AudioProcessingState.idle,
-          ProcessingState.loading: AudioProcessingState.loading,
-          ProcessingState.buffering: AudioProcessingState.buffering,
-          ProcessingState.ready: AudioProcessingState.ready,
-          ProcessingState.completed: AudioProcessingState.completed,
-        }[processingState]!,
-        playing: isPlaying,
-        updatePosition: _player.position,
-        bufferedPosition: _player.bufferedPosition,
-        speed: _player.speed,
-        queueIndex: _currentIndex,
-      ));
+    playbackState.add(playbackState.value.copyWith(
+      controls: [
+        MediaControl.skipToPrevious,
+        MediaControl.rewind,
+        if (isPlaying) MediaControl.pause else MediaControl.play,
+        MediaControl.fastForward,
+        MediaControl.skipToNext,
+      ],
+      systemActions: const {
+        MediaAction.seek,
+        MediaAction.seekForward,
+        MediaAction.seekBackward,
+        MediaAction.rewind,
+        MediaAction.fastForward,
+      },
+      androidCompactActionIndices: const [0, 2, 4],
+      processingState: mappedState,
+      playing: isPlaying,
+      updatePosition: _player.position,
+      bufferedPosition: _player.bufferedPosition,
+      speed: _player.speed,
+      queueIndex: _currentIndex,
+    ));
+  }
+
+  bool _fallbackRetryInFlight = false;
+  String? _lastFallbackRetryTrackId;
+
+  void _broadcastPlaybackState() {
+    _player.playbackEventStream.listen(
+      (event) {
+        debugPrint(
+          '[SEEDER_AUDIO] event state=${event.processingState} playing=${_player.playing} pos=${_player.position.inMilliseconds}ms dur=${event.duration?.inMilliseconds}ms',
+        );
+        _emitCurrentState();
+      },
+      onError: (Object e, StackTrace st) {
+        debugPrint('[SEEDER_AUDIO] playbackEventStream ERROR: $e');
+        _handlePlaybackError();
+      },
+    );
+    _player.playerStateStream.listen((state) {
+      debugPrint(
+        '[SEEDER_AUDIO] playerState playing=${state.playing} proc=${state.processingState}',
+      );
+      _emitCurrentState();
     });
   }
 
+  Future<void> _handlePlaybackError() async {
+    final track = currentTrack;
+    final errorGen = _playGeneration;
+    if (track == null ||
+        _isResolvingTrack ||
+        _fallbackRetryInFlight ||
+        _lastFallbackRetryTrackId == track.id) {
+      return;
+    }
+    _fallbackRetryInFlight = true;
+    _lastFallbackRetryTrackId = track.id;
+    try {
+      final resumePos = _player.position;
+      _musicService.invalidateStreamCache(track.id);
+      final fallbacks = await _musicService.getFallbackStreamCandidates(
+        track.id,
+        fallbackQuery: '${track.title} ${track.artist}',
+      );
+      if (_playGeneration != errorGen) return;
+      for (final uri in fallbacks) {
+        if (_playGeneration != errorGen || currentTrack?.id != track.id) return;
+        try {
+          await _player
+              .setAudioSource(AudioSource.uri(uri), initialPosition: resumePos)
+              .timeout(const Duration(seconds: 6));
+          if (_playGeneration != errorGen || currentTrack?.id != track.id) return;
+          mediaItem.add(track.toMediaItem(streamUri: uri));
+          _player.play();
+          return;
+        } catch (_) {}
+      }
+    } finally {
+      _fallbackRetryInFlight = false;
+    }
+  }
+
   void _listenToPlayerEvents() {
-    // When track completes, automatically play next in queue
+    // Sync real ExoPlayer duration into mediaItem (guarded so stale events never overwrite a new track)
+    _player.durationStream.listen((realDuration) {
+      final current = mediaItem.value;
+      final active = currentTrack;
+      if (realDuration != null &&
+          realDuration > Duration.zero &&
+          current != null &&
+          active != null &&
+          current.id == active.id &&
+          current.duration != realDuration) {
+        mediaItem.add(current.copyWith(duration: realDuration));
+      }
+    });
+
+    // Persist playback position periodically while playing
+    _player.positionStream.listen((pos) {
+      if (_player.playing && pos.inSeconds > 0 && currentTrack != null) {
+        _persistPlaybackState();
+      }
+    });
+
+    // When track completes, handle Repeat One / Shuffle / Next / Auto-play related (once per track)
     _player.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed) {
-        skipToNext();
+      if (state.processingState == ProcessingState.completed &&
+          !_isSeeking &&
+          !_isResolvingTrack &&
+          _completedHandledForGeneration != _playGeneration) {
+        _completedHandledForGeneration = _playGeneration;
+        if (repeatModeNotifier.value == 2) {
+          _completedHandledForGeneration = -1;
+          _player.seek(Duration.zero);
+          _player.play();
+        } else {
+          skipToNext();
+        }
       }
     });
   }
 
+  void toggleShuffle() {
+    shuffleNotifier.value = !shuffleNotifier.value;
+    _emitCurrentState();
+  }
+
+  void cycleRepeatMode() {
+    repeatModeNotifier.value = (repeatModeNotifier.value + 1) % 3;
+    _emitCurrentState();
+  }
+
   // Play a specific track with optional surrounding queue
-  Future<void> playTrack(MusicTrack track, [List<MusicTrack>? newQueue]) async {
+  Future<void> playTrack(MusicTrack track, [List<MusicTrack>? newQueue, Duration? initialPosition]) async {
+    final generation = ++_playGeneration;
+    _isResolvingTrack = true;
+    _lastFallbackRetryTrackId = null;
+    final startPos = initialPosition ?? Duration.zero;
+    _pendingResumePosition = null;
+
     if (newQueue != null && newQueue.isNotEmpty) {
       _currentQueue = List.from(newQueue);
       _currentIndex = _currentQueue.indexWhere((t) => t.id == track.id);
@@ -85,49 +325,220 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       _currentIndex = 0;
     }
 
-    // Set lock screen media metadata immediately
+    // Set lock screen media metadata and queue immediately, and broadcast loading state
+    queue.add(_currentQueue.map((t) => t.toMediaItem()).toList());
     mediaItem.add(track.toMediaItem());
+    _emitCurrentState();
+    StorageService().addRecentTrack(track);
 
-    // Extract direct audio stream URL and feed to native ExoPlayer
-    final streamUri = await _musicService.getAudioStreamUri(track.id);
-    if (streamUri != null) {
+    // Immediately silence previous track without waiting, then stop cleanly
+    _player.pause();
+    try {
+      await _player.stop().timeout(const Duration(milliseconds: 500));
+    } catch (_) {}
+    if (_playGeneration != generation) return;
+
+    // 0. Instant Offline Playback if track was downloaded locally (never touches network!)
+    await DownloadService().init();
+    if (_playGeneration != generation) return;
+    final localPath = DownloadService().getLocalPath(track.id);
+    if (localPath != null) {
       try {
+        final session = await AudioSession.instance;
+        await session.setActive(true);
+      } catch (_) {}
+      if (_playGeneration != generation) return;
+      try {
+        statusNotifier.value = null;
         await _player.setAudioSource(
-          AudioSource.uri(
-            streamUri,
-            headers: const {
-              'User-Agent':
-                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36',
-            },
-          ),
+          AudioSource.file(localPath),
+          initialPosition: startPos > Duration.zero ? startPos : null,
         );
-        mediaItem.add(track.toMediaItem(streamUri: streamUri));
-        await _player.play();
-      } catch (e) {
-        // If stream failed, retry with unadorned AudioSource
+        if (_playGeneration != generation) return;
+        _isResolvingTrack = false;
+        mediaItem.add(track.toMediaItem(streamUri: Uri.file(localPath)));
+        _player.play();
+        return;
+      } catch (_) {}
+    }
+
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(true);
+    } catch (_) {}
+    if (_playGeneration != generation) return;
+
+    // Extract playable audio stream candidates and try until one loads
+    final candidates = await _musicService.getAudioStreamCandidates(
+      track.id,
+      fallbackQuery: '${track.title} ${track.artist}',
+    );
+
+    if (_playGeneration != generation) return;
+    if (candidates.isEmpty) {
+      debugPrint('[SEEDER_AUDIO] no candidates for ${track.id}');
+      _isResolvingTrack = false;
+      final online = await _hasInternet();
+      if (_playGeneration != generation) return;
+      statusNotifier.value = online
+          ? 'Could not load this song right now. Try another track.'
+          : 'Network error — no internet connection. Try your Downloaded Songs.';
+      _emitCurrentState();
+      return;
+    }
+
+    Future<bool> tryPlayCandidates(List<Uri> uris) async {
+      debugPrint('[SEEDER_AUDIO] tryPlayCandidates count=${uris.length} for ${track.id}');
+      for (int i = 0; i < uris.length; i++) {
+        final streamUri = uris[i];
+        if (_playGeneration != generation) return true;
         try {
-          await _player.setAudioSource(AudioSource.uri(streamUri));
+          debugPrint('[SEEDER_AUDIO] trying candidate #$i host=${streamUri.host} itag=${streamUri.queryParameters['itag']}');
+          await _player
+              .setAudioSource(
+                AudioSource.uri(streamUri),
+                initialPosition: startPos > Duration.zero ? startPos : null,
+              )
+              .timeout(const Duration(seconds: 6));
+          if (_playGeneration != generation) return true;
+          _isResolvingTrack = false;
+          statusNotifier.value = null;
           mediaItem.add(track.toMediaItem(streamUri: streamUri));
-          await _player.play();
-        } catch (_) {}
+          debugPrint('[SEEDER_AUDIO] setAudioSource OK #$i, calling play()');
+          _player.play();
+
+          // Prefetch next 2 tracks in queue for instant skip
+          for (int offset = 1; offset <= 2; offset++) {
+            if (_currentIndex + offset < _currentQueue.length) {
+              _musicService.prefetchStream(_currentQueue[_currentIndex + offset]);
+            }
+          }
+          return true;
+        } catch (e) {
+          debugPrint('[SEEDER_AUDIO] candidate #$i FAILED: $e');
+          // Stop cleanly so a timed-out setAudioSource does not cause "Platform player already exists"
+          try {
+            await _player.stop().timeout(const Duration(milliseconds: 400));
+          } catch (_) {}
+        }
       }
+      return false;
+    }
+
+    if (await tryPlayCandidates(candidates)) return;
+
+    // Primary candidates all failed (e.g. 403 on googlevideo): invalidate cache & try fallbacks
+    if (_playGeneration != generation) return;
+    _musicService.invalidateStreamCache(track.id);
+    final fallbackCandidates = await _musicService.getFallbackStreamCandidates(
+      track.id,
+      fallbackQuery: '${track.title} ${track.artist}',
+    );
+    if (_playGeneration != generation) return;
+    if (fallbackCandidates.isNotEmpty && await tryPlayCandidates(fallbackCandidates)) {
+      return;
+    }
+
+    if (_playGeneration == generation) {
+      _isResolvingTrack = false;
+      final online = await _hasInternet();
+      if (_playGeneration != generation) return;
+      statusNotifier.value = online
+          ? 'Could not load this song right now. Try another track.'
+          : 'Network error — no internet connection. Try your Downloaded Songs.';
+      try {
+        await _player.stop();
+      } catch (_) {}
+      _emitCurrentState();
     }
   }
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    if (_player.processingState == ProcessingState.idle &&
+        currentTrack != null &&
+        !_isResolvingTrack) {
+      await playTrack(currentTrack!, _currentQueue, _pendingResumePosition);
+      return;
+    }
+    await _player.play();
+  }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() async {
+    await _player.pause();
+    await _persistPlaybackState(force: true, pushCloud: true);
+  }
 
   @override
-  Future<void> seek(Duration position) => _player.seek(position);
+  Future<void> seek(Duration position) async {
+    _isSeeking = true;
+    try {
+      final realDur = _player.duration;
+      var target = position < Duration.zero ? Duration.zero : position;
+      if (realDur != null && realDur > const Duration(seconds: 1)) {
+        final safeMax = realDur - const Duration(milliseconds: 350);
+        if (target > safeMax) target = safeMax;
+      }
+      await _player.seek(target);
+    } finally {
+      _isSeeking = false;
+    }
+  }
 
   @override
   Future<void> skipToNext() async {
+    if (_currentQueue.isEmpty) return;
+
+    // 1. Shuffle mode: pick a random track in queue (avoiding current if > 1)
+    if (shuffleNotifier.value && _currentQueue.length > 1) {
+      int nextIdx = _random.nextInt(_currentQueue.length);
+      if (nextIdx == _currentIndex) {
+        nextIdx = (nextIdx + 1) % _currentQueue.length;
+      }
+      _currentIndex = nextIdx;
+      await playTrack(_currentQueue[_currentIndex], _currentQueue);
+      return;
+    }
+
+    // 2. Normal next track in queue
     if (_currentIndex + 1 < _currentQueue.length) {
       _currentIndex++;
       await playTrack(_currentQueue[_currentIndex], _currentQueue);
+      return;
+    }
+
+    // 3. Repeat All: wrap back to the start of the queue
+    if (repeatModeNotifier.value == 1) {
+      _currentIndex = 0;
+      await playTrack(_currentQueue[0], _currentQueue);
+      return;
+    }
+
+    // 4. End of queue / single random song: auto-fetch related or trending songs & keep playing!
+    final seed = currentTrack;
+    if (seed != null) {
+      try {
+        final query = seed.artist.isNotEmpty && seed.artist.toLowerCase() != 'unknown artist'
+            ? '${seed.artist} songs'
+            : '${seed.title} similar songs';
+        var related = await _musicService.search(query, limit: 12);
+        related = related.where((t) => t.id != seed.id).toList();
+        if (related.isEmpty) {
+          related = (await _musicService.getMadeForYouFeed())
+              .where((t) => t.id != seed.id)
+              .toList();
+        }
+        if (related.isNotEmpty) {
+          final nextTrack = shuffleNotifier.value
+              ? related[_random.nextInt(related.length)]
+              : related.first;
+          final updatedQueue = [..._currentQueue, ...related];
+          _currentQueue = updatedQueue;
+          _currentIndex = updatedQueue.indexWhere((t) => t.id == nextTrack.id);
+          await playTrack(nextTrack, updatedQueue);
+        }
+      } catch (_) {}
     }
   }
 
@@ -144,8 +555,145 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   }
 
   @override
+  Future<void> rewind() async {
+    await seek(_player.position - const Duration(seconds: 10));
+  }
+
+  @override
+  Future<void> fastForward() async {
+    await seek(_player.position + const Duration(seconds: 10));
+  }
+
+  @override
   Future<void> stop() async {
+    await _persistPlaybackState(force: true, pushCloud: true);
+    _isResolvingTrack = false;
     await _player.stop();
     await super.stop();
+  }
+
+  // Android Auto / MediaBrowserService Support
+  @override
+  Future<List<MediaItem>> getChildren(
+    String parentMediaId, [
+    Map<String, dynamic>? options,
+  ]) async {
+    await DownloadService().init();
+    final storage = StorageService();
+
+    if (parentMediaId == AudioService.browsableRootId) {
+      return const [
+        MediaItem(
+          id: 'auto_downloaded',
+          title: 'Downloaded (Offline)',
+          playable: false,
+        ),
+        MediaItem(
+          id: 'auto_liked',
+          title: 'Liked Songs',
+          playable: false,
+        ),
+        MediaItem(
+          id: 'auto_recent',
+          title: 'Recently Played',
+          playable: false,
+        ),
+        MediaItem(
+          id: 'auto_playlists',
+          title: 'Playlists',
+          playable: false,
+        ),
+      ];
+    }
+
+    if (parentMediaId == 'auto_downloaded') {
+      return DownloadService()
+          .downloadedTracksNotifier
+          .value
+          .map((t) => t.toMediaItem())
+          .toList();
+    }
+
+    if (parentMediaId == 'auto_liked') {
+      final liked = await storage.getLikedTracks();
+      return liked.map((t) => t.toMediaItem()).toList();
+    }
+
+    if (parentMediaId == 'auto_recent') {
+      final recent = await storage.getRecentTracks();
+      return recent.map((t) => t.toMediaItem()).toList();
+    }
+
+    if (parentMediaId == 'auto_playlists') {
+      final playlists = await storage.getPlaylists();
+      return playlists
+          .map(
+            (p) => MediaItem(
+              id: 'auto_playlist_${p.id}',
+              title: p.name,
+              displaySubtitle: '${p.tracks.length} songs',
+              artUri: (p.coverUrl != null && p.coverUrl!.isNotEmpty)
+                  ? Uri.tryParse(p.coverUrl!)
+                  : null,
+              playable: false,
+            ),
+          )
+          .toList();
+    }
+
+    if (parentMediaId.startsWith('auto_playlist_')) {
+      final playlistId = parentMediaId.replaceFirst('auto_playlist_', '');
+      final playlists = await storage.getPlaylists();
+      for (final p in playlists) {
+        if (p.id == playlistId) {
+          return p.tracks.map((t) => t.toMediaItem()).toList();
+        }
+      }
+    }
+
+    return const [];
+  }
+
+  @override
+  Future<void> playFromMediaId(
+    String mediaId, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    await DownloadService().init();
+    final storage = StorageService();
+
+    final sources = <List<MusicTrack>>[
+      DownloadService().downloadedTracksNotifier.value,
+      await storage.getLikedTracks(),
+      await storage.getRecentTracks(),
+      ...(await storage.getPlaylists()).map((p) => p.tracks),
+    ];
+
+    for (final list in sources) {
+      final idx = list.indexWhere((t) => t.id == mediaId);
+      if (idx != -1) {
+        await playTrack(list[idx], list);
+        return;
+      }
+    }
+  }
+
+  @override
+  Future<void> playFromSearch(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      final liked = await StorageService().getLikedTracks();
+      if (liked.isNotEmpty) {
+        await playTrack(liked.first, liked);
+      }
+      return;
+    }
+    final results = await _musicService.search(trimmed, limit: 10);
+    if (results.isNotEmpty) {
+      await playTrack(results.first, results);
+    }
   }
 }

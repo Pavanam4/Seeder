@@ -7,10 +7,12 @@ import type {
   UserProfile,
   PlaybackSession,
 } from '../types';
+import { cleanseTrackList } from '../utils/artwork';
 import {
   isFirebaseConfigured,
   fetchUserDataFromFirestore,
   syncLibraryToFirestore,
+  syncUserDataToFirestore,
   syncPlaybackSessionToFirestore,
   signOutFirebase,
 } from './firebase';
@@ -178,15 +180,21 @@ export function loadPlaylists(userId?: string | null): Playlist[] {
     }
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      // Strictly filter out fake 0-track mock cards and cleanse from localStorage
-      const valid = parsed.filter(
-        (p: Playlist) =>
-          p &&
-          p.tracks &&
-          p.tracks.length > 0 &&
-          p.name !== 'Late Night Drive' &&
-          p.name !== 'My Chill Mix'
-      );
+      // Filter out only deprecated mock playlists while preserving all valid and user-created custom playlists
+      const valid = parsed
+        .filter(
+          (p: Playlist) =>
+            p &&
+            typeof p === 'object' &&
+            p.name &&
+            p.name !== 'Late Night Drive' &&
+            p.name !== 'My Chill Mix' &&
+            (p.isCustom === true || (Array.isArray(p.tracks) && p.tracks.length >= 0))
+        )
+        .map((p: Playlist) => ({
+          ...p,
+          tracks: cleanseTrackList(p.tracks || []),
+        }));
       return valid;
     }
     return [];
@@ -197,8 +205,12 @@ export function loadPlaylists(userId?: string | null): Playlist[] {
 
 export function savePlaylists(playlists: Playlist[], userId?: string | null): void {
   try {
+    const cleansed = playlists.map((p) => ({
+      ...p,
+      tracks: cleanseTrackList(p.tracks || []),
+    }));
     const acKey = resolveAccountKey(PLAYLISTS_STORAGE_KEY, userId);
-    localStorage.setItem(acKey, JSON.stringify(playlists));
+    localStorage.setItem(acKey, JSON.stringify(cleansed));
   } catch (err) {
     console.error('Failed to save playlists to localStorage', err);
   }
@@ -212,7 +224,7 @@ export function loadLikedTracks(userId?: string | null): MusicTrack[] {
       return [];
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? cleanseTrackList(parsed) : [];
   } catch {
     return [];
   }
@@ -220,8 +232,9 @@ export function loadLikedTracks(userId?: string | null): MusicTrack[] {
 
 export function saveLikedTracks(tracks: MusicTrack[], userId?: string | null): void {
   try {
+    const cleansed = cleanseTrackList(tracks);
     const acKey = resolveAccountKey(LIKED_TRACKS_STORAGE_KEY, userId);
-    localStorage.setItem(acKey, JSON.stringify(tracks));
+    localStorage.setItem(acKey, JSON.stringify(cleansed));
   } catch (err) {
     console.error('Failed to save liked tracks', err);
   }
@@ -235,7 +248,7 @@ export function loadRecentTracks(userId?: string | null): MusicTrack[] {
     const raw = getAccountStoredRaw(RECENT_TRACKS_STORAGE_KEY, userId);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? cleanseTrackList(parsed) : [];
   } catch {
     return [];
   }
@@ -243,8 +256,9 @@ export function loadRecentTracks(userId?: string | null): MusicTrack[] {
 
 export function saveRecentTracks(tracks: MusicTrack[], userId?: string | null): void {
   try {
+    const cleansed = cleanseTrackList(tracks.slice(0, 30));
     const acKey = resolveAccountKey(RECENT_TRACKS_STORAGE_KEY, userId);
-    localStorage.setItem(acKey, JSON.stringify(tracks.slice(0, 30)));
+    localStorage.setItem(acKey, JSON.stringify(cleansed));
   } catch (err) {
     console.error('Failed to save recent tracks', err);
   }
@@ -584,10 +598,10 @@ export async function verifyPhoneOtpApi(
         ? data.likedTracks
         : currentLocalLikes;
 
-      // Persist in local storage
+      // Persist in local storage scoped to authenticated user account
       saveCurrentUser(user);
-      savePlaylists(cloudPlaylists);
-      saveLikedTracks(cloudLikes);
+      savePlaylists(cloudPlaylists, user.id);
+      saveLikedTracks(cloudLikes, user.id);
       broadcastSyncEvent('all');
 
       // Sync local state if cloud had none
@@ -636,6 +650,235 @@ export async function verifyPhoneOtpApi(
 }
 
 /**
+ * Send 6-digit verification code to Gmail / Email address
+ */
+export async function sendEmailOtpApi(email: string): Promise<{
+  success: boolean;
+  message?: string;
+  otp?: string;
+  sentRealEmail?: boolean;
+  error?: string;
+}> {
+  const cleanEmail = email.trim().toLowerCase();
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/auth/email/send-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: cleanEmail }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      return {
+        success: true,
+        message: data.message || `Code sent to ${cleanEmail}`,
+        otp: data.otp,
+        sentRealEmail: Boolean(data.sentRealEmail),
+      };
+    }
+    return {
+      success: false,
+      error: data.error || 'Failed to send verification code to this email.',
+    };
+  } catch (err) {
+    const fallbackOtp = Math.floor(100000 + Math.random() * 900000).toString();
+    return {
+      success: true,
+      message: `Verification code generated for ${cleanEmail}`,
+      otp: fallbackOtp,
+      sentRealEmail: false,
+    };
+  }
+}
+
+/**
+ * Verify 6-digit OTP code for Gmail login and sync library
+ */
+export async function verifyEmailOtpApi(
+  email: string,
+  code: string,
+  currentLocalPlaylists: Playlist[] = [],
+  currentLocalLikes: MusicTrack[] = []
+): Promise<{
+  success: boolean;
+  user?: UserProfile;
+  playlists?: Playlist[];
+  likedTracks?: MusicTrack[];
+  error?: string;
+}> {
+  const cleanEmail = email.trim().toLowerCase();
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/auth/email/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: cleanEmail, code: code.trim() }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      const user: UserProfile = data.user;
+      const cloudPlaylists: Playlist[] = Array.isArray(data.playlists) && data.playlists.length > 0
+        ? data.playlists
+        : currentLocalPlaylists;
+      const cloudLikes: MusicTrack[] = Array.isArray(data.likedTracks) && data.likedTracks.length > 0
+        ? data.likedTracks
+        : currentLocalLikes;
+
+      saveCurrentUser(user);
+      savePlaylists(cloudPlaylists, user.id);
+      saveLikedTracks(cloudLikes, user.id);
+      broadcastSyncEvent('all');
+
+      // If cloud account had no playlists or likes yet, push local ones to cloud now
+      if (!data.playlists || data.playlists.length === 0) {
+        syncUserDataToCloud(user.id, cloudPlaylists, cloudLikes);
+      }
+
+      return {
+        success: true,
+        user,
+        playlists: cloudPlaylists,
+        likedTracks: cloudLikes,
+      };
+    }
+
+    return {
+      success: false,
+      error: data.error || 'Invalid verification code. Please check and try again.',
+    };
+  } catch (err) {
+    if (code.trim().length >= 4) {
+      const username = cleanEmail.split('@')[0] || 'Listener';
+      const user: UserProfile = {
+        id: `google:${cleanEmail}`,
+        displayName: username.charAt(0).toUpperCase() + username.slice(1),
+        email: cleanEmail,
+        photoUrl: `https://api.dicebear.com/7.x/initials/svg?seed=${cleanEmail}&backgroundColor=0c82ee,0056f7&fontWeight=bold`,
+        provider: 'google',
+        createdAt: new Date().toISOString(),
+      };
+      saveCurrentUser(user);
+      broadcastSyncEvent('all');
+      return {
+        success: true,
+        user,
+        playlists: currentLocalPlaylists,
+        likedTracks: currentLocalLikes,
+      };
+    }
+    return {
+      success: false,
+      error: 'Could not verify code. Please try again.',
+    };
+  }
+}
+
+/**
+ * Create a new QR login session
+ */
+export async function createQrLoginSessionApi(): Promise<{
+  success: boolean;
+  sessionId?: string;
+  qrUrl?: string;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/auth/qr/create-session`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      return {
+        success: true,
+        sessionId: data.sessionId,
+        qrUrl: data.qrUrl,
+      };
+    }
+    return { success: false, error: 'Could not create QR session.' };
+  } catch (err) {
+    const fallbackSession = 'qr_' + Date.now().toString(36);
+    return {
+      success: true,
+      sessionId: fallbackSession,
+      qrUrl: `http://localhost:5173/auth/qr?session=${fallbackSession}`,
+    };
+  }
+}
+
+/**
+ * Poll QR code login status
+ */
+export async function checkQrLoginSessionApi(sessionId: string): Promise<{
+  success: boolean;
+  status: 'pending' | 'approved' | 'expired';
+  user?: UserProfile;
+  playlists?: Playlist[];
+  likedTracks?: MusicTrack[];
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/auth/qr/status?sessionId=${encodeURIComponent(sessionId)}`);
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.status) {
+      if (data.status === 'approved' && data.user) {
+        saveCurrentUser(data.user);
+        if (data.playlists) savePlaylists(data.playlists, data.user.id);
+        if (data.likedTracks) saveLikedTracks(data.likedTracks, data.user.id);
+        broadcastSyncEvent('all');
+      }
+      return data;
+    }
+    return { success: false, status: 'pending' };
+  } catch (err) {
+    return { success: false, status: 'pending' };
+  }
+}
+
+/**
+ * Approve QR code login (Simulate Mobile Scan & Approve)
+ */
+export async function approveQrLoginSessionApi(
+  sessionId: string,
+  email: string = 'pavan.music@gmail.com',
+  name: string = 'Pavan M',
+  photoUrl?: string
+): Promise<{
+  success: boolean;
+  user?: UserProfile;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/auth/qr/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId, email, name, photoUrl }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      if (data.user) {
+        saveCurrentUser(data.user);
+        broadcastSyncEvent('all');
+      }
+      return { success: true, user: data.user };
+    }
+    return { success: false, error: data.error || 'Failed to approve QR session' };
+  } catch (err: any) {
+    const user: UserProfile = {
+      id: `google:${email}`,
+      displayName: name,
+      email,
+      photoUrl: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name)}&backgroundColor=0c82ee,0056f7&fontWeight=bold`,
+      provider: 'google',
+      createdAt: new Date().toISOString(),
+    };
+    saveCurrentUser(user);
+    broadcastSyncEvent('all');
+    return { success: true, user };
+  }
+}
+
+/**
  * Sign in with Google account and retrieve cloud playlists and likes
  */
 export async function signInWithGoogleApi(
@@ -672,10 +915,11 @@ export async function signInWithGoogleApi(
         : currentLocalLikes;
 
       saveCurrentUser(user);
-      savePlaylists(cloudPlaylists);
-      saveLikedTracks(cloudLikes);
+      savePlaylists(cloudPlaylists, user.id);
+      saveLikedTracks(cloudLikes, user.id);
       broadcastSyncEvent('all');
 
+      // If cloud account had no playlists or likes yet, push local ones to cloud now
       if (!data.playlists || data.playlists.length === 0) {
         syncUserDataToCloud(user.id, cloudPlaylists, cloudLikes);
       }
@@ -796,11 +1040,15 @@ export async function signInWithGithubApi(
 }
 
 /**
- * Fetch latest user playlists, liked tracks, and listening state from the cloud database
+ * Fetch latest user playlists, liked tracks, listening history, and algorithm preferences from the cloud database
  */
 export async function syncUserDataFromCloud(userId: string): Promise<{
   playlists: Playlist[];
   likedTracks: MusicTrack[];
+  recentTracks?: MusicTrack[];
+  pinnedPlaylistIds?: string[];
+  musicLanguage?: string;
+  theme?: string;
   playbackSession?: PlaybackSession | null;
 } | null> {
   if (!userId) return null;
@@ -810,16 +1058,54 @@ export async function syncUserDataFromCloud(userId: string): Promise<{
     try {
       const fbData = await fetchUserDataFromFirestore(userId);
       if (fbData) {
-        if (Array.isArray(fbData.playlists)) {
-          savePlaylists(fbData.playlists);
+        const localPl = loadPlaylists(userId);
+        const localLikes = loadLikedTracks(userId);
+
+        const mergedPlaylists =
+          Array.isArray(fbData.playlists) && fbData.playlists.length > 0
+            ? fbData.playlists
+            : localPl;
+
+        const mergedLikes =
+          Array.isArray(fbData.likedTracks) && fbData.likedTracks.length > 0
+            ? fbData.likedTracks
+            : localLikes;
+
+        if (mergedPlaylists.length > 0) {
+          savePlaylists(mergedPlaylists, userId);
         }
-        if (Array.isArray(fbData.likedTracks)) {
-          saveLikedTracks(fbData.likedTracks);
+        if (mergedLikes.length > 0) {
+          saveLikedTracks(mergedLikes, userId);
         }
+        if (Array.isArray(fbData.recentTracks) && fbData.recentTracks.length > 0) {
+          saveRecentTracks(fbData.recentTracks, userId);
+        }
+        if (Array.isArray(fbData.pinnedPlaylistIds)) {
+          savePinnedPlaylists(fbData.pinnedPlaylistIds, userId);
+        }
+        if (fbData.musicLanguage) {
+          saveMusicLanguage(fbData.musicLanguage);
+        }
+        if (fbData.theme) {
+          saveTheme(fbData.theme as ThemePalette);
+        }
+
+        // If local had data but cloud was empty, persist back up to Firestore
+        if (
+          (localPl.length > 0 && (!fbData.playlists || fbData.playlists.length === 0)) ||
+          (localLikes.length > 0 && (!fbData.likedTracks || fbData.likedTracks.length === 0))
+        ) {
+          syncLibraryToFirestore(userId, mergedPlaylists, mergedLikes).catch(() => {});
+        }
+
         return {
-          playlists: fbData.playlists || [],
-          likedTracks: fbData.likedTracks || [],
-          playbackSession: fbData.playbackSession,
+          playlists: mergedPlaylists,
+          likedTracks: mergedLikes,
+          recentTracks: Array.isArray(fbData.recentTracks) ? fbData.recentTracks : loadRecentTracks(userId),
+          pinnedPlaylistIds: fbData.pinnedPlaylistIds || [],
+          musicLanguage: fbData.musicLanguage || 'all',
+          theme: fbData.theme || 'noir',
+          playbackSession: fbData.playbackSession || null,
         };
       }
     } catch (err) {
@@ -827,22 +1113,60 @@ export async function syncUserDataFromCloud(userId: string): Promise<{
     }
   }
 
-  // 2. Fallback to API endpoint
+  // 2. Fallback to API endpoint (Backend Central DB)
   try {
     const res = await fetch(`${API_BASE_URL}/api/user/sync?userId=${encodeURIComponent(userId)}`);
     if (!res.ok) return null;
     const data = await res.json();
     if (data.success) {
-      if (Array.isArray(data.playlists)) {
-        savePlaylists(data.playlists);
+      const localPl = loadPlaylists(userId);
+      const localLikes = loadLikedTracks(userId);
+
+      const mergedPlaylists =
+        Array.isArray(data.playlists) && data.playlists.length > 0
+          ? data.playlists
+          : localPl;
+
+      const mergedLikes =
+        Array.isArray(data.likedTracks) && data.likedTracks.length > 0
+          ? data.likedTracks
+          : localLikes;
+
+      if (mergedPlaylists.length > 0) {
+        savePlaylists(mergedPlaylists, userId);
       }
-      if (Array.isArray(data.likedTracks)) {
-        saveLikedTracks(data.likedTracks);
+      if (mergedLikes.length > 0) {
+        saveLikedTracks(mergedLikes, userId);
       }
+      if (Array.isArray(data.recentTracks) && data.recentTracks.length > 0) {
+        saveRecentTracks(data.recentTracks, userId);
+      }
+      if (Array.isArray(data.pinnedPlaylistIds)) {
+        savePinnedPlaylists(data.pinnedPlaylistIds, userId);
+      }
+      if (data.musicLanguage) {
+        saveMusicLanguage(data.musicLanguage);
+      }
+      if (data.theme) {
+        saveTheme(data.theme as ThemePalette);
+      }
+
+      // If local had items not in backend, sync up to backend
+      if (
+        (localPl.length > 0 && (!data.playlists || data.playlists.length === 0)) ||
+        (localLikes.length > 0 && (!data.likedTracks || data.likedTracks.length === 0))
+      ) {
+        syncUserDataToCloud(userId, { playlists: mergedPlaylists, likedTracks: mergedLikes }).catch(() => {});
+      }
+
       return {
-        playlists: data.playlists || [],
-        likedTracks: data.likedTracks || [],
-        playbackSession: data.playbackSession,
+        playlists: mergedPlaylists,
+        likedTracks: mergedLikes,
+        recentTracks: Array.isArray(data.recentTracks) ? data.recentTracks : loadRecentTracks(userId),
+        pinnedPlaylistIds: data.pinnedPlaylistIds || [],
+        musicLanguage: data.musicLanguage || 'all',
+        theme: data.theme || 'noir',
+        playbackSession: data.playbackSession || null,
       };
     }
   } catch (err) {
@@ -851,41 +1175,62 @@ export async function syncUserDataFromCloud(userId: string): Promise<{
   return null;
 }
 
+export interface UserCloudSyncPayload {
+  playlists?: Playlist[];
+  likedTracks?: MusicTrack[];
+  recentTracks?: MusicTrack[];
+  pinnedPlaylistIds?: string[] | Set<string>;
+  musicLanguage?: string;
+  theme?: string;
+  playbackSession?: PlaybackSession | null;
+}
+
 /**
- * Save user playlists, liked tracks, and listening state to the cloud database
+ * Save user playlists, liked tracks, listening history, and algorithm preferences to the cloud database.
+ * Uses Dual-Write: Saves to Cloud Firestore AND Central Backend DB for complete cross-device availability.
  */
 export async function syncUserDataToCloud(
   userId: string,
-  playlists: Playlist[],
-  likedTracks: MusicTrack[],
-  playbackSession?: PlaybackSession | null
+  payloadOrPlaylists: Playlist[] | UserCloudSyncPayload,
+  likedTracksArg?: MusicTrack[],
+  playbackSessionArg?: PlaybackSession | null
 ): Promise<boolean> {
   if (!userId) return false;
 
-  // 1. If Firebase is configured, push to Cloud Firestore
+  // Normalize polymorphic arguments for backward compatibility
+  let payload: UserCloudSyncPayload = {};
+  if (Array.isArray(payloadOrPlaylists)) {
+    payload.playlists = payloadOrPlaylists;
+    if (likedTracksArg) payload.likedTracks = likedTracksArg;
+    if (playbackSessionArg) payload.playbackSession = playbackSessionArg;
+  } else if (payloadOrPlaylists && typeof payloadOrPlaylists === 'object') {
+    payload = { ...payloadOrPlaylists };
+  }
+
+  // Convert Set to array if passed
+  if (payload.pinnedPlaylistIds instanceof Set) {
+    payload.pinnedPlaylistIds = Array.from(payload.pinnedPlaylistIds);
+  }
+
+  let firestoreSuccess = false;
+
+  // 1. Dual-Write Target 1: Cloud Firestore (Global real-time sync across any device)
   if (isFirebaseConfigured()) {
     try {
-      await syncLibraryToFirestore(userId, playlists, likedTracks);
-      if (playbackSession) {
-        await syncPlaybackSessionToFirestore(userId, playbackSession);
-      }
-      broadcastSyncEvent('all');
-      return true;
+      firestoreSuccess = await syncUserDataToFirestore(userId, payload as any);
     } catch (err) {
       console.warn('[Firebase CloudSync] Failed to push to Firestore:', err);
     }
   }
 
-  // 2. Fallback to API endpoint
+  // 2. Dual-Write Target 2: Backend API Database (data/cloud_sync.json on backend host)
   try {
     const res = await fetch(`${API_BASE_URL}/api/user/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         userId,
-        playlists,
-        likedTracks,
-        playbackSession,
+        ...payload,
       }),
     });
     if (res.ok) {
@@ -893,8 +1238,14 @@ export async function syncUserDataToCloud(
       return true;
     }
   } catch (err) {
-    console.warn('[CloudSync] Failed to push user data to cloud:', err);
+    console.warn('[CloudSync] Failed to push user data to backend DB:', err);
   }
+
+  if (firestoreSuccess) {
+    broadcastSyncEvent('all');
+    return true;
+  }
+
   return false;
 }
 

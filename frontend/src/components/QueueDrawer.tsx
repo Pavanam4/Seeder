@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { X, MinusCircle, ListMusic, Trash2 } from 'lucide-react';
 import type { MusicTrack } from '../types';
+import { getTrackArtwork, handleTrackImageError } from '../utils/artwork';
 
 interface QueueDrawerProps {
   isOpen: boolean;
@@ -11,9 +12,6 @@ interface QueueDrawerProps {
   onClearQueue: () => void;
   onRemoveFromQueue?: (index: number) => void;
 }
-
-const FALLBACK_ARTWORK =
-  'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&auto=format&fit=crop&q=80';
 
 export const QueueDrawer: React.FC<QueueDrawerProps> = ({
   isOpen,
@@ -92,12 +90,10 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
               tabIndex={0}
             >
               <img
-                src={currentTrack.thumbnailUrl || FALLBACK_ARTWORK}
+                src={getTrackArtwork(currentTrack)}
                 alt={currentTrack.title}
                 className="queue-bottom-track-thumb"
-                onError={(e) => {
-                  (e.target as HTMLImageElement).src = FALLBACK_ARTWORK;
-                }}
+                onError={(e) => handleTrackImageError(e, currentTrack)}
               />
               <div className="queue-bottom-track-meta">
                 <span className="queue-bottom-artist-name" title={currentTrack.artist}>
@@ -133,12 +129,10 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
               >
                 {/* Square Album Cover */}
                 <img
-                  src={track.thumbnailUrl || FALLBACK_ARTWORK}
+                  src={getTrackArtwork(track)}
                   alt={track.title}
                   className="queue-bottom-track-thumb"
-                  onError={(e) => {
-                    (e.target as HTMLImageElement).src = FALLBACK_ARTWORK;
-                  }}
+                  onError={(e) => handleTrackImageError(e, track)}
                 />
 
                 {/* Track Details: ARTIST above (uppercase, muted), TITLE below (bold white) */}

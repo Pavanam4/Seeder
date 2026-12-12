@@ -51,6 +51,9 @@ function generateSilentWavDataUri(durationSeconds = 3): string {
 
 class MobileBackgroundPlayService {
   private silentAudio: HTMLAudioElement | null = null;
+  private audioCtx: AudioContext | null = null;
+  private oscNode: OscillatorNode | null = null;
+  private gainNode: GainNode | null = null;
   private wakeLock: any = null;
   private isUnlocked = false;
   private isKeepingAlive = false;
@@ -234,7 +237,47 @@ class MobileBackgroundPlayService {
       } catch {}
     }
 
+    this.startWebAudioKeepAlive();
     this.requestWakeLock();
+  }
+
+  private startWebAudioKeepAlive() {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!this.audioCtx) {
+        this.audioCtx = new AudioCtx();
+      }
+      if (this.audioCtx.state === 'suspended') {
+        this.audioCtx.resume().catch(() => {});
+      }
+      if (!this.oscNode) {
+        this.oscNode = this.audioCtx.createOscillator();
+        this.gainNode = this.audioCtx.createGain();
+        this.gainNode.gain.value = 0.0001; // Ultra-low inaudible amplitude
+        this.oscNode.frequency.value = 440;
+        this.oscNode.connect(this.gainNode);
+        this.gainNode.connect(this.audioCtx.destination);
+        this.oscNode.start();
+      }
+    } catch {}
+  }
+
+  private stopWebAudioKeepAlive() {
+    try {
+      if (this.oscNode) {
+        this.oscNode.stop();
+        this.oscNode.disconnect();
+        this.oscNode = null;
+      }
+      if (this.gainNode) {
+        this.gainNode.disconnect();
+        this.gainNode = null;
+      }
+      if (this.audioCtx && this.audioCtx.state === 'running') {
+        this.audioCtx.suspend().catch(() => {});
+      }
+    } catch {}
   }
 
   /**
@@ -247,6 +290,8 @@ class MobileBackgroundPlayService {
         this.silentAudio.pause();
       } catch {}
     }
+
+    this.stopWebAudioKeepAlive();
 
     if ('mediaSession' in navigator) {
       try {

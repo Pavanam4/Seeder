@@ -20,6 +20,8 @@ import {
   Check,
 } from 'lucide-react';
 import type { Playlist, MusicTrack } from '../types';
+import { DEFAULT_ALBUM_ART, getTrackArtwork, handleTrackImageError } from '../utils/artwork';
+import { fetchFastTrackArtwork } from '../services/api';
 
 interface PlaylistViewProps {
   playlist: Playlist;
@@ -69,6 +71,29 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
     setRenameValue(playlist.name);
     setIsRenaming(false);
   }, [playlist.id, playlist.name]);
+
+  // Background artwork enricher for tracks without individual thumbnails
+  const [enrichedArtworks, setEnrichedArtworks] = useState<{ [trackId: string]: string }>({});
+
+  useEffect(() => {
+    let isMounted = true;
+    const tracksNeedingArt = playlist.tracks.filter(
+      (t) => !t.thumbnailUrl || t.thumbnailUrl === DEFAULT_ALBUM_ART
+    );
+
+    if (tracksNeedingArt.length === 0) return;
+
+    tracksNeedingArt.slice(0, 20).forEach(async (trk) => {
+      const art = await fetchFastTrackArtwork(trk.title, trk.artist);
+      if (isMounted && art) {
+        setEnrichedArtworks((prev) => ({ ...prev, [trk.id]: art }));
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [playlist.id, playlist.tracks]);
 
   useEffect(() => {
     if (isRenaming) {
@@ -388,11 +413,27 @@ export const PlaylistView: React.FC<PlaylistViewProps> = ({
 
                   {/* Title & Artist with Album Thumbnail */}
                   <div className="td-col td-title">
-                    <img
-                      src={track.thumbnailUrl}
-                      alt={track.title}
-                      className="track-row-thumb"
-                    />
+                    {(() => {
+                      const displayArt =
+                        enrichedArtworks[track.id] ||
+                        (track.thumbnailUrl && track.thumbnailUrl !== DEFAULT_ALBUM_ART
+                          ? track.thumbnailUrl
+                          : playlist.coverUrl || getTrackArtwork(track));
+                      return (
+                        <img
+                          src={displayArt}
+                          alt={track.title}
+                          className="track-row-thumb"
+                          onError={(e) => {
+                            if (playlist.coverUrl && (e.target as HTMLImageElement).src !== playlist.coverUrl) {
+                              (e.target as HTMLImageElement).src = playlist.coverUrl;
+                            } else {
+                              handleTrackImageError(e, track);
+                            }
+                          }}
+                        />
+                      );
+                    })()}
                     <div className="track-row-text">
                       <span className={`track-row-title ${isCurrent ? 'text-accent' : ''}`} title={track.title}>
                         {track.title}

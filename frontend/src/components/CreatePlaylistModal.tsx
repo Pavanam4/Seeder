@@ -24,7 +24,7 @@ const PRESET_ARTWORKS = [
     id: 'amber',
     name: 'Golden Vinyl',
     tag: 'Acoustic & Soul',
-    url: 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&auto=format&fit=crop&q=80',
+    url: 'https://images.unsplash.com/photo-1539375665275-f9de415ef9ac?w=500&auto=format&fit=crop&q=80',
   },
   {
     id: 'ocean',

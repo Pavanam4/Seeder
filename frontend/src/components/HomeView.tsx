@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   Play,
   Heart,
@@ -7,6 +7,7 @@ import {
   Music,
   Clock,
   ChevronRight,
+  ChevronLeft,
   Compass,
   Radio,
   Sparkles,
@@ -15,6 +16,90 @@ import {
 import type { Playlist, MusicTrack, ThemePalette } from '../types';
 import { searchTracks } from '../services/api';
 import { filterMusicTracks } from '../services/autoMixes';
+import { DEFAULT_ALBUM_ART, getTrackArtwork, handleTrackImageError } from '../utils/artwork';
+
+interface ShelfRowProps {
+  children: React.ReactNode;
+}
+
+const ShelfRow: React.FC<ShelfRowProps> = ({ children }) => {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const checkScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 10);
+    setCanScrollRight(el.scrollLeft < el.scrollWidth - el.clientWidth - 10);
+  }, []);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    checkScroll();
+    const timer = setTimeout(checkScroll, 250);
+    el.addEventListener('scroll', checkScroll, { passive: true });
+    window.addEventListener('resize', checkScroll);
+    return () => {
+      clearTimeout(timer);
+      el.removeEventListener('scroll', checkScroll);
+      window.removeEventListener('resize', checkScroll);
+    };
+  }, [checkScroll, children]);
+
+  const handleScroll = (direction: 'left' | 'right') => {
+    if (!scrollRef.current) return;
+    const amount = Math.max(300, scrollRef.current.clientWidth * 0.75);
+    scrollRef.current.scrollBy({
+      left: direction === 'left' ? -amount : amount,
+      behavior: 'smooth',
+    });
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    // Only scroll horizontally if user is explicitly holding Shift
+    // Normal vertical mouse scrolling (e.deltaY without Shift) naturally scrolls the page vertically!
+    if (e.shiftKey && e.deltaY !== 0) {
+      e.preventDefault();
+      scrollRef.current?.scrollBy({ left: e.deltaY, behavior: 'auto' });
+    }
+  };
+
+  return (
+    <div className="home-shelf-wrapper">
+      {canScrollLeft && (
+        <button
+          type="button"
+          className="shelf-nav-btn shelf-nav-left"
+          onClick={() => handleScroll('left')}
+          title="Scroll Left"
+          aria-label="Scroll Left"
+        >
+          <ChevronLeft size={18} />
+        </button>
+      )}
+      <div
+        ref={scrollRef}
+        className="home-cards-scroll"
+        onWheel={handleWheel}
+      >
+        {children}
+      </div>
+      {canScrollRight && (
+        <button
+          type="button"
+          className="shelf-nav-btn shelf-nav-right"
+          onClick={() => handleScroll('right')}
+          title="Scroll Right"
+          aria-label="Scroll Right"
+        >
+          <ChevronRight size={18} />
+        </button>
+      )}
+    </div>
+  );
+};
 
 interface HomeViewProps {
   playlists: Playlist[];
@@ -39,8 +124,7 @@ interface HomeViewProps {
   onOpenSettings?: () => void;
 }
 
-const FALLBACK_ARTWORK =
-  'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&auto=format&fit=crop&q=80';
+const FALLBACK_ARTWORK = DEFAULT_ALBUM_ART;
 
 // High-End Shimmering Skeleton Card Loader for Home Shelves
 export const SkeletonMediaCard: React.FC = () => (
@@ -184,11 +268,23 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return () => observer.disconnect();
   }, [fetchMoreDiscoveryTracks, isLoadingDiscovery]);
 
+  // Fill all 5 remaining quick-access cards: user playlists first, then auto mixes as fallback so all 6 slots are always filled
+  const quickAccessItems = useMemo(() => {
+    const list: Playlist[] = [...playlists];
+    for (const mix of autoMixes) {
+      if (list.length >= 5) break;
+      if (!list.some((p) => p.id === mix.id)) {
+        list.push(mix);
+      }
+    }
+    return list.slice(0, 5);
+  }, [playlists, autoMixes]);
+
   // Reusable unified music card renderer
   const renderCard = (track: MusicTrack, queue: MusicTrack[], keyPrefix: string) => {
     const title = track.title || 'Untitled Track';
     const artist = track.artist || 'Unknown Artist';
-    const thumb = track.thumbnailUrl || FALLBACK_ARTWORK;
+    const thumb = getTrackArtwork(track);
 
     return (
       <div
@@ -210,9 +306,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             alt={title}
             className="media-card-img"
             loading="lazy"
-            onError={(e) => {
-              (e.target as HTMLImageElement).src = FALLBACK_ARTWORK;
-            }}
+            onError={(e) => handleTrackImageError(e, track)}
           />
           <button
             type="button"
@@ -325,8 +419,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         </div>
 
-        {/* Existing Playlists Cards */}
-        {playlists.slice(0, 5).map((pl) => (
+        {/* Existing Playlists Cards + Auto-Mixes to fill all 6 slots */}
+        {quickAccessItems.map((pl: Playlist) => (
           <div
             key={pl.id}
             className="quick-access-card"
@@ -384,11 +478,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
 
-          <div className="home-cards-scroll">
-            {madeForYouTracks.slice(0, 12).map((track) =>
+          <ShelfRow>
+            {madeForYouTracks.slice(0, 18).map((track) =>
               renderCard(track, madeForYouTracks, 'made-for-you')
             )}
-          </div>
+          </ShelfRow>
         </section>
       )}
 
@@ -413,17 +507,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         </div>
 
-        <div className="home-cards-scroll">
+        <ShelfRow>
           {isLanguageLoading ? (
             <SkeletonRow count={12} />
           ) : languageTracks.length > 0 ? (
-            languageTracks.slice(0, 12).map((track) =>
+            languageTracks.slice(0, 18).map((track) =>
               renderCard(track, languageTracks, 'lang')
             )
           ) : (
             <SkeletonRow count={12} />
           )}
-        </div>
+        </ShelfRow>
       </section>
 
       {/* SECTION 3: Based on Your Recent Search History */}
@@ -449,11 +543,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </button>
           </div>
 
-          <div className="home-cards-scroll">
-            {searchRecTracks.slice(0, 12).map((track) =>
+          <ShelfRow>
+            {searchRecTracks.slice(0, 18).map((track) =>
               renderCard(track, searchRecTracks, 'rec')
             )}
-          </div>
+          </ShelfRow>
         </section>
       )}
 
@@ -470,11 +564,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
 
-          <div className="home-cards-scroll">
-            {recentTracks.slice(0, 12).map((track) =>
+          <ShelfRow>
+            {recentTracks.slice(0, 18).map((track) =>
               renderCard(track, recentTracks, 'recent')
             )}
-          </div>
+          </ShelfRow>
         </section>
       )}
 
@@ -493,11 +587,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
 
-          <div className="home-cards-scroll">
-            {themeTracks.slice(0, 12).map((track) =>
+          <ShelfRow>
+            {themeTracks.slice(0, 18).map((track) =>
               renderCard(track, themeTracks, 'theme')
             )}
-          </div>
+          </ShelfRow>
         </section>
       )}
 
@@ -522,15 +616,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         </div>
 
-        <div className="home-cards-scroll">
+        <ShelfRow>
           {newReleases.length > 0 ? (
-            newReleases.slice(0, 12).map((track) =>
+            newReleases.slice(0, 18).map((track) =>
               renderCard(track, newReleases, 'nr')
             )
           ) : (
             <SkeletonRow count={12} />
           )}
-        </div>
+        </ShelfRow>
       </section>
 
       {/* SECTION 7: Real Algorithmic Auto Playlists & Daily Mixes */}
@@ -549,7 +643,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
 
-          <div className="home-cards-scroll">
+          <ShelfRow>
             {/* Real Auto-Generated Mixes */}
             {autoMixes &&
               autoMixes.map((mix) => (
@@ -657,7 +751,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   </div>
                 </div>
               ))}
-          </div>
+          </ShelfRow>
         </section>
       )}
 
@@ -676,11 +770,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
           </div>
 
-          <div className="home-cards-scroll">
+          <ShelfRow>
             {discoveryTracks.map((track) =>
               renderCard(track, discoveryTracks, 'disc-track')
             )}
-          </div>
+          </ShelfRow>
         </section>
       )}
 

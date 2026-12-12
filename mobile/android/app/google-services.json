@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "127738399876",
+    "project_id": "playmusic-1bcca",
+    "storage_bucket": "playmusic-1bcca.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:127738399876:android:fea114f886c5793f2486d1",
+        "android_client_info": {
+          "package_name": "com.seeder.seeder_player"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "127738399876-m1e1sgs5g4o5invp6rb5t8htfgdp0jip.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBwuph6GC27nMmoeeSc4SLNCw9fnWOR1MM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "127738399876-m1e1sgs5g4o5invp6rb5t8htfgdp0jip.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

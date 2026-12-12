@@ -1,43 +1,86 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/track.dart';
 import '../models/playlist.dart';
+import 'cloud_sync_service.dart';
 
 class StorageService {
   static const String _likedTracksKey = 'seeder_liked_tracks';
   static const String _playlistsKey = 'seeder_playlists';
   static const String _recentTracksKey = 'seeder_recent_tracks';
+  static const String _recentSearchesKey = 'seeder_recent_searches';
 
   static final StorageService _instance = StorageService._internal();
   factory StorageService() => _instance;
   StorageService._internal();
 
+  final ValueNotifier<List<MusicTrack>> likedTracksNotifier = ValueNotifier<List<MusicTrack>>([]);
+  final ValueNotifier<List<Playlist>> playlistsNotifier = ValueNotifier<List<Playlist>>([]);
+
+  String get _scopeSuffix {
+    final uid = CloudSyncService().userNotifier.value?.id;
+    if (uid == null || uid.isEmpty) return 'guest';
+    return uid.replaceAll(RegExp(r'[^a-zA-Z0-9_@.-]'), '_');
+  }
+
+  String get _scopedLikedKey => '${_likedTracksKey}_$_scopeSuffix';
+  String get _scopedPlaylistsKey => '${_playlistsKey}_$_scopeSuffix';
+  String get _scopedRecentTracksKey => '${_recentTracksKey}_$_scopeSuffix';
+  String get _scopedRecentSearchesKey => '${_recentSearchesKey}_$_scopeSuffix';
+
+  Future<void> reloadForActiveUser() async {
+    likedTracksNotifier.value = const [];
+    playlistsNotifier.value = const [];
+    await Future.wait([
+      getLikedTracks(),
+      getPlaylists(),
+    ]);
+  }
+
   // Liked Tracks
   Future<List<MusicTrack>> getLikedTracks() async {
-    final prefs = await SharedPreferences.getInstance();
-    final data = prefs.getString(_likedTracksKey);
-    if (data == null) return [];
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final data = prefs.getString(_scopedLikedKey);
+      if (data == null) {
+        likedTracksNotifier.value = [];
+        return [];
+      }
       final list = jsonDecode(data) as List<dynamic>;
-      return list.map((t) => MusicTrack.fromJson(t)).toList();
-    } catch (e) {
-      return [];
+      final tracks = list.map((t) => MusicTrack.fromJson(t)).toList();
+      likedTracksNotifier.value = List.unmodifiable(tracks);
+      return tracks;
+    } catch (_) {
+      return likedTracksNotifier.value;
     }
   }
 
+  Future<void> saveLikedTracksLocalOnly(List<MusicTrack> tracks) async {
+    likedTracksNotifier.value = List.unmodifiable(tracks);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final jsonList = tracks.map((t) => t.toJson()).toList();
+      await prefs.setString(_scopedLikedKey, jsonEncode(jsonList));
+    } catch (_) {}
+  }
+
   Future<void> saveLikedTracks(List<MusicTrack> tracks) async {
-    final prefs = await SharedPreferences.getInstance();
-    final jsonList = tracks.map((t) => t.toJson()).toList();
-    await prefs.setString(_likedTracksKey, jsonEncode(jsonList));
+    await saveLikedTracksLocalOnly(tracks);
+    CloudSyncService().pushToCloud(likedTracks: tracks);
   }
 
   Future<bool> isLiked(String trackId) async {
+    if (likedTracksNotifier.value.any((t) => t.id == trackId)) return true;
     final list = await getLikedTracks();
     return list.any((t) => t.id == trackId);
   }
 
   Future<bool> toggleLike(MusicTrack track) async {
-    final list = await getLikedTracks();
+    final current = likedTracksNotifier.value.isNotEmpty
+        ? likedTracksNotifier.value
+        : await getLikedTracks();
+    final list = List<MusicTrack>.from(current);
     final exists = list.any((t) => t.id == track.id);
     if (exists) {
       list.removeWhere((t) => t.id == track.id);
@@ -48,27 +91,101 @@ class StorageService {
     return !exists;
   }
 
-  // Playlists
-  Future<List<Playlist>> getPlaylists() async {
-    final prefs = await SharedPreferences.getInstance();
-    final data = prefs.getString(_playlistsKey);
-    if (data == null) return [];
+  // Recent Searches (for Search-Based Recommendations)
+  Future<void> saveRecentSearch(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return;
     try {
-      final list = jsonDecode(data) as List<dynamic>;
-      return list.map((p) => Playlist.fromJson(p)).toList();
-    } catch (e) {
+      final prefs = await SharedPreferences.getInstance();
+      final list = List<String>.from(prefs.getStringList(_scopedRecentSearchesKey) ?? []);
+      list.removeWhere((item) => item.toLowerCase() == q.toLowerCase());
+      list.insert(0, q);
+      if (list.length > 10) {
+        list.removeRange(10, list.length);
+      }
+      await prefs.setStringList(_scopedRecentSearchesKey, list);
+    } catch (_) {}
+  }
+
+  Future<List<String>> getRecentSearches() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return List<String>.from(prefs.getStringList(_scopedRecentSearchesKey) ?? []);
+    } catch (_) {
       return [];
     }
   }
 
+  Future<void> saveRecentTracksLocalOnly(List<MusicTrack> tracks) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_scopedRecentTracksKey, jsonEncode(tracks.map((t) => t.toJson()).toList()));
+    } catch (_) {}
+  }
+
+  // Recent Played Tracks
+  Future<void> addRecentTrack(MusicTrack track) async {
+    try {
+      final list = List<MusicTrack>.from(await getRecentTracks());
+      list.removeWhere((t) => t.id == track.id);
+      list.insert(0, track);
+      if (list.length > 20) {
+        list.removeRange(20, list.length);
+      }
+      await saveRecentTracksLocalOnly(list);
+      CloudSyncService().pushToCloud(recentTracks: list);
+    } catch (_) {}
+  }
+
+  Future<List<MusicTrack>> getRecentTracks() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final data = prefs.getString(_scopedRecentTracksKey);
+      if (data == null) return [];
+      final list = jsonDecode(data) as List<dynamic>;
+      return list.map((t) => MusicTrack.fromJson(t)).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  // Playlists
+  Future<List<Playlist>> getPlaylists() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final data = prefs.getString(_scopedPlaylistsKey);
+      if (data == null) {
+        playlistsNotifier.value = [];
+        return [];
+      }
+      final list = jsonDecode(data) as List<dynamic>;
+      final playlists = list.map((p) => Playlist.fromJson(p)).toList();
+      playlistsNotifier.value = List.unmodifiable(playlists);
+      return playlists;
+    } catch (_) {
+      return playlistsNotifier.value;
+    }
+  }
+
+  Future<void> savePlaylistsLocalOnly(List<Playlist> playlists) async {
+    playlistsNotifier.value = List.unmodifiable(playlists);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final jsonList = playlists.map((p) => p.toJson()).toList();
+      await prefs.setString(_scopedPlaylistsKey, jsonEncode(jsonList));
+    } catch (_) {}
+  }
+
   Future<void> savePlaylists(List<Playlist> playlists) async {
-    final prefs = await SharedPreferences.getInstance();
-    final jsonList = playlists.map((p) => p.toJson()).toList();
-    await prefs.setString(_playlistsKey, jsonEncode(jsonList));
+    await savePlaylistsLocalOnly(playlists);
+    CloudSyncService().pushToCloud(playlists: playlists);
   }
 
   Future<void> createPlaylist(String name, [MusicTrack? initialTrack]) async {
-    final list = await getPlaylists();
+    final current = playlistsNotifier.value.isNotEmpty
+        ? playlistsNotifier.value
+        : await getPlaylists();
+    final list = List<Playlist>.from(current);
     final newPlaylist = Playlist(
       id: 'playlist_${DateTime.now().millisecondsSinceEpoch}',
       name: name,
@@ -78,6 +195,87 @@ class StorageService {
       tracks: initialTrack != null ? [initialTrack] : [],
     );
     list.insert(0, newPlaylist);
+    await savePlaylists(list);
+  }
+
+  Future<void> addImportedPlaylist(Playlist playlist) async {
+    final current = playlistsNotifier.value.isNotEmpty
+        ? playlistsNotifier.value
+        : await getPlaylists();
+    final list = List<Playlist>.from(current);
+    list.insert(0, playlist);
+    await savePlaylists(list);
+  }
+
+  Future<void> addTrackToPlaylist(String playlistId, MusicTrack track) async {
+    final current = playlistsNotifier.value.isNotEmpty
+        ? playlistsNotifier.value
+        : await getPlaylists();
+    final list = List<Playlist>.from(current);
+    final idx = list.indexWhere((p) => p.id == playlistId);
+    if (idx == -1) return;
+    final p = list[idx];
+    if (p.tracks.any((t) => t.id == track.id)) return;
+    list[idx] = Playlist(
+      id: p.id,
+      name: p.name,
+      description: p.description,
+      coverUrl: p.coverUrl ?? track.thumbnailUrl,
+      createdAt: p.createdAt,
+      tracks: [...p.tracks, track],
+    );
+    await savePlaylists(list);
+  }
+
+  Future<void> reorderPlaylistTracks(String playlistId, int oldIndex, int newIndex) async {
+    final current = playlistsNotifier.value.isNotEmpty
+        ? playlistsNotifier.value
+        : await getPlaylists();
+    final list = List<Playlist>.from(current);
+    final idx = list.indexWhere((p) => p.id == playlistId);
+    if (idx == -1) return;
+    final p = list[idx];
+    final tracks = List<MusicTrack>.from(p.tracks);
+    if (oldIndex < 0 || oldIndex >= tracks.length) return;
+    if (newIndex < 0 || newIndex >= tracks.length || oldIndex == newIndex) return;
+    final moved = tracks.removeAt(oldIndex);
+    tracks.insert(newIndex, moved);
+    list[idx] = Playlist(
+      id: p.id,
+      name: p.name,
+      description: p.description,
+      coverUrl: p.coverUrl,
+      createdAt: p.createdAt,
+      tracks: tracks,
+    );
+    await savePlaylists(list);
+  }
+
+  Future<void> removeTrackFromPlaylist(String playlistId, String trackId) async {
+    final current = playlistsNotifier.value.isNotEmpty
+        ? playlistsNotifier.value
+        : await getPlaylists();
+    final list = List<Playlist>.from(current);
+    final idx = list.indexWhere((p) => p.id == playlistId);
+    if (idx == -1) return;
+    final p = list[idx];
+    final tracks = p.tracks.where((t) => t.id != trackId).toList();
+    list[idx] = Playlist(
+      id: p.id,
+      name: p.name,
+      description: p.description,
+      coverUrl: p.coverUrl,
+      createdAt: p.createdAt,
+      tracks: tracks,
+    );
+    await savePlaylists(list);
+  }
+
+  Future<void> deletePlaylist(String playlistId) async {
+    final current = playlistsNotifier.value.isNotEmpty
+        ? playlistsNotifier.value
+        : await getPlaylists();
+    final list = List<Playlist>.from(current)..removeWhere((p) => p.id == playlistId);
     await savePlaylists(list);
   }
 
@@ -109,6 +307,67 @@ class StorageService {
   Future<void> savePlaybackSession(Map<String, dynamic> session) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_playbackSessionKey, jsonEncode(session));
+  }
+
+  // Instant Home Feed Disk Cache (avoids re-fetching & slow loading on every app restart)
+  static const String _homeCacheKey = 'seeder_home_feed_cache_v1';
+
+  Future<void> saveHomeFeedCache({
+    required String language,
+    required String mood,
+    required List<MusicTrack> trending,
+    required List<MusicTrack> regional,
+    required List<MusicTrack> searchBased,
+    required List<MusicTrack> moodTracks,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _homeCacheKey,
+        jsonEncode({
+          'language': language,
+          'mood': mood,
+          'cachedAt': DateTime.now().millisecondsSinceEpoch,
+          'trending': trending.map((t) => t.toJson()).toList(),
+          'regional': regional.map((t) => t.toJson()).toList(),
+          'searchBased': searchBased.map((t) => t.toJson()).toList(),
+          'moodTracks': moodTracks.map((t) => t.toJson()).toList(),
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<({
+    String language,
+    String mood,
+    int cachedAtMs,
+    List<MusicTrack> trending,
+    List<MusicTrack> regional,
+    List<MusicTrack> searchBased,
+    List<MusicTrack> moodTracks,
+  })?> getHomeFeedCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_homeCacheKey);
+      if (raw == null) return null;
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      List<MusicTrack> parseList(dynamic v) => (v as List<dynamic>? ?? [])
+          .whereType<Map>()
+          .map((m) => MusicTrack.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+
+      return (
+        language: (data['language'] ?? 'all').toString(),
+        mood: (data['mood'] ?? 'chill').toString(),
+        cachedAtMs: (data['cachedAt'] as num?)?.toInt() ?? 0,
+        trending: parseList(data['trending']),
+        regional: parseList(data['regional']),
+        searchBased: parseList(data['searchBased']),
+        moodTracks: parseList(data['moodTracks']),
+      );
+    } catch (_) {
+      return null;
+    }
   }
 }
 

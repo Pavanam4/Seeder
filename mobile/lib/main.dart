@@ -1,14 +1,34 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:audio_service/audio_service.dart';
 import 'theme/app_theme.dart';
+import 'services/app_settings_service.dart';
 import 'services/audio_player_handler.dart';
+import 'services/cloud_sync_service.dart';
+import 'services/download_service.dart';
+import 'services/storage_service.dart';
+import 'screens/language_onboarding_screen.dart';
+import 'screens/login_screen.dart';
 import 'screens/main_shell.dart';
 
 late AudioPlayerHandler _audioHandler;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Initialize Firebase using mobile/android/app/google-services.json
+  try {
+    await Firebase.initializeApp();
+  } catch (_) {}
+
+  // Support both portrait and car/tablet landscape orientations
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
+    DeviceOrientation.landscapeLeft,
+    DeviceOrientation.landscapeRight,
+  ]);
 
   // Set system navigation and status bar style
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
@@ -17,6 +37,14 @@ Future<void> main() async {
     systemNavigationBarColor: AppTheme.background,
     systemNavigationBarIconBrightness: Brightness.light,
   ));
+
+  // Initialize Cloud Auth, Settings, Local Library & Offline Downloads before first frame
+  await CloudSyncService().init();
+  await Future.wait([
+    AppSettingsService().init(),
+    StorageService().reloadForActiveUser(),
+    DownloadService().init(),
+  ]);
 
   // Initialize Native Android Background Audio Service
   _audioHandler = await AudioService.init(
@@ -37,15 +65,47 @@ Future<void> main() async {
 class SeederMobileApp extends StatelessWidget {
   final AudioPlayerHandler audioHandler;
 
-  const SeederMobileApp({Key? key, required this.audioHandler}) : super(key: key);
+  const SeederMobileApp({super.key, required this.audioHandler});
 
   @override
   Widget build(BuildContext context) {
+    final cloudSync = CloudSyncService();
+
     return MaterialApp(
       title: 'Seeder Music',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,
-      home: MainShell(audioHandler: audioHandler),
+      home: ValueListenableBuilder<CloudUserProfile?>(
+        valueListenable: cloudSync.userNotifier,
+        builder: (_, user, __) => ValueListenableBuilder<bool>(
+          valueListenable: cloudSync.hasSkippedLoginNotifier,
+          builder: (_, skipped, __) => ValueListenableBuilder<bool>(
+            valueListenable: cloudSync.hasSelectedLanguageNotifier,
+            builder: (_, langSelected, __) {
+              final Widget screen;
+              if (user == null && !skipped) {
+                screen = const LoginScreen(key: ValueKey('login_screen'));
+              } else if (!langSelected) {
+                screen = LanguageOnboardingScreen(
+                  key: const ValueKey('language_screen'),
+                  onDone: () {},
+                );
+              } else {
+                screen = MainShell(
+                  key: const ValueKey('main_shell'),
+                  audioHandler: audioHandler,
+                );
+              }
+              return AnimatedSwitcher(
+                duration: const Duration(milliseconds: 380),
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                child: screen,
+              );
+            },
+          ),
+        ),
+      ),
     );
   }
 }

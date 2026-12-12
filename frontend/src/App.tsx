@@ -18,6 +18,7 @@ import { MiniPlayerPopup } from './components/MiniPlayerPopup';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { SettingsView } from './components/SettingsView';
 import { AuthModal } from './components/AuthModal';
+import { MobileQrApprovalView } from './components/MobileQrApprovalView';
 import type {
   MusicTrack,
   YTPlayerStateName,
@@ -35,6 +36,7 @@ import type {
 import {
   checkBackendHealth,
   searchTracks,
+  prefetchTrackStreams,
   ApiError,
 } from './services/api';
 import {
@@ -83,8 +85,17 @@ import {
   getCachedAutoMixes,
   filterMusicTracks,
 } from './services/autoMixes';
+import { cleanseTrack, cleanseTrackList } from './utils/artwork';
 
 export function App() {
+  // Check if opened as Mobile QR Authentication Approval view
+  const qrSessionParam = new URLSearchParams(window.location.search).get('session') ||
+    (window.location.pathname.startsWith('/auth/qr') ? new URLSearchParams(window.location.search).get('session') : null);
+
+  if (qrSessionParam) {
+    return <MobileQrApprovalView sessionId={qrSessionParam} />;
+  }
+
   // Navigation & View State
   const [currentView, setCurrentView] = useState<ViewType>('home');
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
@@ -192,6 +203,12 @@ export function App() {
   const playerRef = useRef<PlayerHandle | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  // Recommendation engine deduplication refs to prevent infinite network request floods
+  const lastGeneratedTasteKeyRef = useRef<string>('');
+  const lastMadeForYouKeyRef = useRef<string>('');
+  const lastLanguageQueryRef = useRef<string>('');
+  const lastLangReleasesQueryRef = useRef<string>('');
+
   // State refs for continuous session saving on beforeunload / pagehide
   const currentTrackRef = useRef(currentTrack);
   currentTrackRef.current = currentTrack;
@@ -239,7 +256,145 @@ export function App() {
     setPlaylists(loadPlaylists(acId));
     setLikedTracks(loadLikedTracks(acId));
     setRecentTracks(loadRecentTracks(acId));
+    setPinnedPlaylistIds(loadPinnedPlaylists(acId));
   }, [currentUser?.id]);
+
+  // Central Cloud Sync Dispatcher (Saves to Cloud Firestore + Central Backend DB simultaneously)
+  const syncAccountData = useCallback(
+    (overrides?: {
+      playlists?: Playlist[];
+      likedTracks?: MusicTrack[];
+      recentTracks?: MusicTrack[];
+      pinnedPlaylistIds?: Set<string>;
+      musicLanguage?: string;
+      theme?: string;
+    }) => {
+      if (!currentUser?.id) return;
+      const pl = overrides?.playlists ?? playlists;
+      const lk = overrides?.likedTracks ?? likedTracks;
+      const rec = overrides?.recentTracks ?? recentTracks;
+      const pinned = overrides?.pinnedPlaylistIds ?? pinnedPlaylistIds;
+      const lang = overrides?.musicLanguage ?? musicLanguage;
+      const th = overrides?.theme ?? theme;
+
+      syncUserDataToCloud(currentUser.id, {
+        playlists: pl,
+        likedTracks: lk,
+        recentTracks: rec,
+        pinnedPlaylistIds: Array.from(pinned),
+        musicLanguage: lang,
+        theme: th,
+      }).catch((err) => console.warn('[Sync] Cloud sync error:', err));
+    },
+    [currentUser?.id, playlists, likedTracks, recentTracks, pinnedPlaylistIds, musicLanguage, theme]
+  );
+
+  // Apply complete account snapshot from cloud into active state & account localStorage
+  const applyHydratedCloudData = useCallback(
+    (cloudData: any) => {
+      if (!cloudData) return;
+      const acId = currentUser?.id || null;
+
+      if (Array.isArray(cloudData.playlists)) {
+        const cleansedPl = cloudData.playlists.map((p: Playlist) => ({
+          ...p,
+          tracks: cleanseTrackList(p.tracks || []),
+        }));
+        setPlaylists((prev) => {
+          // If cloud has 0 playlists, but we already have local playlists, preserve them and push to cloud!
+          if (cleansedPl.length === 0 && prev.length > 0) {
+            savePlaylists(prev, acId);
+            syncAccountData({ playlists: prev });
+            return prev;
+          }
+
+          // Merge: Cloud playlists + any local playlists not present in cloud
+          const cloudIds = new Set(cleansedPl.map((p: Playlist) => p.id));
+          const localOnly = prev.filter((p: Playlist) => !cloudIds.has(p.id));
+          const merged = [...cleansedPl, ...localOnly];
+
+          if (
+            prev.length === merged.length &&
+            prev.every((p, i) => p.id === merged[i]?.id && p.tracks?.length === merged[i]?.tracks?.length)
+          ) {
+            return prev;
+          }
+          savePlaylists(merged, acId);
+          if (localOnly.length > 0) {
+            syncAccountData({ playlists: merged });
+          }
+          return merged;
+        });
+      }
+      if (Array.isArray(cloudData.likedTracks)) {
+        const cleansedLiked = cleanseTrackList(cloudData.likedTracks);
+        setLikedTracks((prev) => {
+          if (cleansedLiked.length === 0 && prev.length > 0) {
+            saveLikedTracks(prev, acId);
+            syncAccountData({ likedTracks: prev });
+            return prev;
+          }
+
+          // Merge: Cloud liked tracks + any local liked tracks not present in cloud
+          const cloudIds = new Set(cleansedLiked.map((t: MusicTrack) => t.id));
+          const localOnly = prev.filter((t: MusicTrack) => !cloudIds.has(t.id));
+          const merged = [...cleansedLiked, ...localOnly];
+
+          if (prev.length === merged.length && prev.every((t, i) => t.id === merged[i]?.id)) {
+            return prev;
+          }
+          saveLikedTracks(merged, acId);
+          if (localOnly.length > 0) {
+            syncAccountData({ likedTracks: merged });
+          }
+          return merged;
+        });
+      }
+      if (Array.isArray(cloudData.recentTracks) && cloudData.recentTracks.length > 0) {
+        const cleansedRecent = cleanseTrackList(cloudData.recentTracks);
+        setRecentTracks((prev) => {
+          if (prev.length === cleansedRecent.length && prev.every((t, i) => t.id === cleansedRecent[i]?.id)) {
+            return prev;
+          }
+          saveRecentTracks(cleansedRecent, acId);
+          return cleansedRecent;
+        });
+      }
+      if (Array.isArray(cloudData.pinnedPlaylistIds)) {
+        const newArr = cloudData.pinnedPlaylistIds as string[];
+        setPinnedPlaylistIds((prev) => {
+          if (prev.size === newArr.length && newArr.every((id) => prev.has(id))) {
+            return prev;
+          }
+          const pinnedSet = new Set<string>(newArr);
+          savePinnedPlaylists(pinnedSet, acId);
+          return pinnedSet;
+        });
+      }
+      if (cloudData.musicLanguage && typeof cloudData.musicLanguage === 'string') {
+        setMusicLanguage((prev) => {
+          if (prev === cloudData.musicLanguage) return prev;
+          saveMusicLanguage(cloudData.musicLanguage);
+          return cloudData.musicLanguage;
+        });
+      }
+      if (cloudData.theme && typeof cloudData.theme === 'string') {
+        setTheme((prev) => {
+          if (prev === cloudData.theme) return prev;
+          saveTheme(cloudData.theme as ThemePalette);
+          return cloudData.theme as ThemePalette;
+        });
+      }
+      if (
+        cloudData.playbackSession?.track?.id &&
+        cloudData.playbackSession.deviceId !== getDeviceId() &&
+        Date.now() - (cloudData.playbackSession.savedAt || 0) < 86400000
+      ) {
+        setRemoteSessionNotice(cloudData.playbackSession);
+      }
+    },
+    [currentUser?.id]
+  );
 
   // Initial health check and fetch new releases for home
   useEffect(() => {
@@ -271,9 +426,14 @@ export function App() {
 
   // Real Living Algorithmic Auto Mixes Generator (Always algorithm, never fake cards)
   useEffect(() => {
-    let isMounted = true;
     const taste = getUserTasteProfile(likedTracks, recentTracks);
+    const tasteKey = `${taste.join('|')}_${musicLanguage || 'all'}`;
+    if (lastGeneratedTasteKeyRef.current === tasteKey && autoMixes.length > 0) {
+      return;
+    }
+    lastGeneratedTasteKeyRef.current = tasteKey;
 
+    let isMounted = true;
     generateAlgorithmicMixes(taste, likedTracks, musicLanguage)
       .then((generatedMixes) => {
         if (isMounted && generatedMixes.length > 0) {
@@ -291,7 +451,6 @@ export function App() {
 
   // 0. Smart "Made For You" Recommendation Algorithm (Taste + Likings + Language)
   useEffect(() => {
-    let isMounted = true;
     const taste = getUserTasteProfile(likedTracks, recentTracks);
 
     let queryTarget = 'Trending Hits';
@@ -307,6 +466,12 @@ export function App() {
       queryTarget = `${taste[0]} songs`;
     }
 
+    if (lastMadeForYouKeyRef.current === queryTarget && madeForYouTracks.length > 0) {
+      return;
+    }
+    lastMadeForYouKeyRef.current = queryTarget;
+
+    let isMounted = true;
     searchTracks(queryTarget, 1, 14, 'ytmusicapi', 'songs')
       .then((res) => {
         const clean = filterMusicTracks(res.items);
@@ -325,9 +490,6 @@ export function App() {
 
   // 1. Language & Regional Recommendation Engine (Syncs trending & new releases)
   useEffect(() => {
-    let isMounted = true;
-    setIsLanguageLoading(true);
-
     const languageQueryMap: Record<string, string> = {
       malayalam: 'Malayalam Hits Top Songs',
       hindi: 'Trending Hindi Bollywood Hits',
@@ -345,6 +507,13 @@ export function App() {
     };
 
     const targetQuery = languageQueryMap[musicLanguage] || 'Trending Global Music Charts';
+    if (lastLanguageQueryRef.current === targetQuery && languageTracks.length > 0) {
+      return;
+    }
+    lastLanguageQueryRef.current = targetQuery;
+
+    let isMounted = true;
+    setIsLanguageLoading(true);
 
     searchTracks(targetQuery, 1, 14, 'ytmusicapi', 'songs')
       .then((res) => {
@@ -376,14 +545,17 @@ export function App() {
         music: 'Trending Hits new releases',
       };
       const relQuery = langReleasesMap[musicLanguage] || `${musicLanguage} new songs`;
-      searchTracks(relQuery, 1, 14, 'ytmusicapi', 'songs')
-        .then((res) => {
-          const clean = filterMusicTracks(res.items);
-          if (isMounted && clean.length > 0) {
-            setNewReleases(clean);
-          }
-        })
-        .catch((e) => console.warn('Language new releases fetch:', e));
+      if (lastLangReleasesQueryRef.current !== relQuery) {
+        lastLangReleasesQueryRef.current = relQuery;
+        searchTracks(relQuery, 1, 14, 'ytmusicapi', 'songs')
+          .then((res) => {
+            const clean = filterMusicTracks(res.items);
+            if (isMounted && clean.length > 0) {
+              setNewReleases(clean);
+            }
+          })
+          .catch((e) => console.warn('Language new releases fetch:', e));
+      }
     }
 
     return () => {
@@ -451,6 +623,16 @@ export function App() {
   // Update Liked set
   const likedTrackIds = new Set(likedTracks.map((t) => t.id));
 
+  const scrollCanvasRef = useRef<HTMLElement | null>(null);
+
+  // Automatically reset scroll position to top whenever navigating between pages
+  useEffect(() => {
+    if (scrollCanvasRef.current) {
+      scrollCanvasRef.current.scrollTop = 0;
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [currentView, selectedPlaylistId]);
+
   // Navigation handlers
   const navigateTo = (view: ViewType, playlistId?: string) => {
     setCurrentView(view);
@@ -516,7 +698,7 @@ export function App() {
           pageNum,
           20,
           'ytmusicapi',
-          filterType,
+          (!filterType || filterType === 'all') ? 'songs' : filterType,
           controller.signal
         );
 
@@ -544,15 +726,25 @@ export function App() {
 
   // Playback Control Handlers
   const handlePlayTrack = (track: MusicTrack, newQueue?: MusicTrack[]) => {
+    // Immediately pause existing audio so previous track stops instantly
+    try {
+      playerRef.current?.pause();
+    } catch {}
+
+    const cleansed = cleanseTrack(track);
     setInitialStartTime(0);
-    setCurrentTrack(track);
+    setCurrentTrack(cleansed);
     setIsPlaying(true);
+    setCurrentTime(0);
     setPlayerError(null);
 
-    // Track history & artist preference (scoped per account)
+    // Track history & artist preference (scoped per account and synced to cloud)
     setRecentTracks((prev) => {
-      const updated = [track, ...prev.filter((t) => t.id !== track.id)].slice(0, 20);
+      const updated = [cleansed, ...prev.filter((t) => t.id !== cleansed.id)].slice(0, 30);
       saveRecentTracks(updated, currentUser?.id);
+      if (currentUser?.id) {
+        syncAccountData({ recentTracks: updated });
+      }
       return updated;
     });
     if (track.artist) {
@@ -608,10 +800,12 @@ export function App() {
       if (repeatMode === 'all' && currentTrack) {
         nextQueue = [...nextQueue, currentTrack];
       }
+      setInitialStartTime(0);
+      setCurrentTime(0);
+      setPlayerError(null);
       setCurrentTrack(nextTrack);
       setQueue(nextQueue);
       setIsPlaying(true);
-      playerRef.current?.play();
     } else if (repeatMode === 'all' && currentTrack) {
       playerRef.current?.seek(0);
       playerRef.current?.play();
@@ -716,15 +910,24 @@ export function App() {
     saveCurrentUser(user);
 
     // Load or apply account-specific library, likes, and listening history
-    const userPl =
+    let userPl =
       cloudPlaylists && cloudPlaylists.length > 0
         ? cloudPlaylists
         : loadPlaylists(user.id);
-    const userLk =
+    let userLk =
       cloudLikedTracks && cloudLikedTracks.length > 0
         ? cloudLikedTracks
         : loadLikedTracks(user.id);
-    const userRecent = loadRecentTracks(user.id);
+
+    // If account has no saved data yet, preserve active session items so they are adopted rather than wiped out
+    if (userPl.length === 0 && playlists.length > 0) {
+      userPl = playlists;
+    }
+    if (userLk.length === 0 && likedTracks.length > 0) {
+      userLk = likedTracks;
+    }
+
+    const userRecent = loadRecentTracks(user.id).length > 0 ? loadRecentTracks(user.id) : recentTracks;
 
     setPlaylists(userPl);
     savePlaylists(userPl, user.id);
@@ -732,6 +935,18 @@ export function App() {
     saveLikedTracks(userLk, user.id);
     setRecentTracks(userRecent);
     setPinnedPlaylistIds(loadPinnedPlaylists(user.id));
+
+    // Ensure account data is immediately synced with cloud
+    if (userPl.length > 0 || userLk.length > 0) {
+      syncAccountData({ playlists: userPl, likedTracks: userLk });
+    }
+
+    // Hydrate full account data from Cloud (Firestore + Backend DB)
+    syncUserDataFromCloud(user.id).then((cloudData) => {
+      if (cloudData) {
+        applyHydratedCloudData(cloudData);
+      }
+    });
 
     showToast(`Signed in as ${user.displayName}`, 'success');
     if (pendingActionRef.current) {
@@ -762,44 +977,15 @@ export function App() {
     // 1. Initial hydrate from cloud
     syncUserDataFromCloud(currentUser.id).then((cloudData) => {
       if (cloudData) {
-        if (Array.isArray(cloudData.playlists) && cloudData.playlists.length > 0) {
-          setPlaylists(cloudData.playlists);
-          savePlaylists(cloudData.playlists);
-        }
-        if (Array.isArray(cloudData.likedTracks) && cloudData.likedTracks.length > 0) {
-          setLikedTracks(cloudData.likedTracks);
-          saveLikedTracks(cloudData.likedTracks);
-        }
-        if (
-          cloudData.playbackSession?.track?.id &&
-          cloudData.playbackSession.deviceId !== getDeviceId() &&
-          Date.now() - (cloudData.playbackSession.savedAt || 0) < 86400000
-        ) {
-          setRemoteSessionNotice(cloudData.playbackSession);
-        }
+        applyHydratedCloudData(cloudData);
       }
     });
 
-    // 2. Real-time Firestore snapshot subscription
+    // 2. Real-time Firestore snapshot subscription (Multi-device bi-directional updates)
     let unsubscribeFirestore: (() => void) | null = null;
     if (isFirebaseConfigured()) {
       unsubscribeFirestore = subscribeToUserCloudData(currentUser.id, (cloudData) => {
-        if (Array.isArray(cloudData.playlists) && cloudData.playlists.length > 0) {
-          setPlaylists(cloudData.playlists);
-          savePlaylists(cloudData.playlists);
-        }
-        if (Array.isArray(cloudData.likedTracks) && cloudData.likedTracks.length > 0) {
-          setLikedTracks(cloudData.likedTracks);
-          saveLikedTracks(cloudData.likedTracks);
-        }
-        // Continuous playback sync from another device
-        if (
-          cloudData.playbackSession?.track?.id &&
-          cloudData.playbackSession.deviceId !== getDeviceId() &&
-          Date.now() - (cloudData.playbackSession.savedAt || 0) < 86400000
-        ) {
-          setRemoteSessionNotice(cloudData.playbackSession);
-        }
+        applyHydratedCloudData(cloudData);
       });
     }
 
@@ -808,12 +994,7 @@ export function App() {
       if (currentUser?.id) {
         syncUserDataFromCloud(currentUser.id).then((cloudData) => {
           if (cloudData) {
-            if (Array.isArray(cloudData.playlists) && cloudData.playlists.length > 0) {
-              setPlaylists(cloudData.playlists);
-            }
-            if (Array.isArray(cloudData.likedTracks) && cloudData.likedTracks.length > 0) {
-              setLikedTracks(cloudData.likedTracks);
-            }
+            applyHydratedCloudData(cloudData);
           }
         });
       }
@@ -826,12 +1007,7 @@ export function App() {
       if (storedUser?.id) {
         syncUserDataFromCloud(storedUser.id).then((cloudData) => {
           if (cloudData) {
-            if (Array.isArray(cloudData.playlists)) {
-              setPlaylists(cloudData.playlists);
-            }
-            if (Array.isArray(cloudData.likedTracks)) {
-              setLikedTracks(cloudData.likedTracks);
-            }
+            applyHydratedCloudData(cloudData);
           }
         });
       }
@@ -842,7 +1018,7 @@ export function App() {
       window.removeEventListener('focus', handleFocus);
       unsubscribeSync();
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, applyHydratedCloudData]);
 
   // Periodic Playback Session Push to Cloud Firestore (every 10s while active)
   useEffect(() => {
@@ -862,6 +1038,22 @@ export function App() {
   }, [isPlaying, currentTrack?.id, currentUser?.id]);
 
   const handleLogout = () => {
+    // 0. Ensure all active playlists and liked songs are saved to account & cloud before logging out
+    if (currentUser?.id) {
+      savePlaylists(playlists, currentUser.id);
+      saveLikedTracks(likedTracks, currentUser.id);
+      saveRecentTracks(recentTracks, currentUser.id);
+      savePinnedPlaylists(pinnedPlaylistIds, currentUser.id);
+      syncUserDataToCloud(currentUser.id, {
+        playlists,
+        likedTracks,
+        recentTracks,
+        pinnedPlaylistIds: Array.from(pinnedPlaylistIds),
+        musicLanguage,
+        theme,
+      }).catch((e) => console.warn('[Logout] Cloud flush warning:', e));
+    }
+
     // 1. Immediately stop all music and video playback completely
     try {
       playerRef.current?.stop?.();
@@ -932,60 +1124,98 @@ export function App() {
       showToast(`Saved "${track.title}" to Liked Songs`);
     }
     setLikedTracks(updated);
-    saveLikedTracks(updated);
+    saveLikedTracks(updated, currentUser?.id);
     if (currentUser?.id) {
-      syncUserDataToCloud(currentUser.id, playlists, updated);
+      syncAccountData({ likedTracks: updated });
     }
   };
 
-  // Synchronize resolved playable stream information
-  const handleTrackResolved = (resolvedTrack: MusicTrack) => {
-    setCurrentTrack(resolvedTrack);
-    setLikedTracks((prev) => {
-      const idx = prev.findIndex(
-        (t) =>
-          t.id === resolvedTrack.id ||
-          (t.title.toLowerCase() === resolvedTrack.title.toLowerCase() &&
-            t.artist.toLowerCase() === resolvedTrack.artist.toLowerCase())
-      );
-      if (idx >= 0) {
+  // Persist resolved playable stream metadata into playlists, liked tracks, and queue
+  const persistResolvedTrack = useCallback(
+    (resolvedTrack: MusicTrack) => {
+      const matchesTrack = (t: MusicTrack) =>
+        t.id === resolvedTrack.id ||
+        (t.title.toLowerCase() === resolvedTrack.title.toLowerCase() &&
+          t.artist.toLowerCase() === resolvedTrack.artist.toLowerCase());
+
+      setQueue((prev) => {
+        const idx = prev.findIndex(matchesTrack);
+        if (idx < 0 || prev[idx].id === resolvedTrack.id) return prev;
         const updated = [...prev];
         updated[idx] = { ...updated[idx], ...resolvedTrack };
-        saveLikedTracks(updated);
-        if (currentUser?.id) {
-          syncUserDataToCloud(currentUser.id, playlists, updated);
+        return updated;
+      });
+
+      setLikedTracks((prev) => {
+        const idx = prev.findIndex(matchesTrack);
+        if (idx >= 0) {
+          const updated = [...prev];
+          updated[idx] = { ...updated[idx], ...resolvedTrack };
+          saveLikedTracks(updated, currentUser?.id);
+          if (currentUser?.id) {
+            syncAccountData({ likedTracks: updated });
+          }
+          return updated;
+        }
+        return prev;
+      });
+
+      setPlaylists((prev) => {
+        let changed = false;
+        const updated = prev.map((pl) => {
+          const trackIdx = pl.tracks.findIndex(matchesTrack);
+          if (trackIdx >= 0) {
+            changed = true;
+            const newTracks = [...pl.tracks];
+            newTracks[trackIdx] = { ...newTracks[trackIdx], ...resolvedTrack };
+            return { ...pl, tracks: newTracks };
+          }
+          return pl;
+        });
+        if (changed) {
+          savePlaylists(updated, currentUser?.id);
+          if (currentUser?.id) {
+            syncAccountData({ playlists: updated });
+          }
         }
         return updated;
-      }
-      return prev;
-    });
-
-    setPlaylists((prev) => {
-      let changed = false;
-      const updated = prev.map((pl) => {
-        const trackIdx = pl.tracks.findIndex(
-          (t) =>
-            t.id === resolvedTrack.id ||
-            (t.title.toLowerCase() === resolvedTrack.title.toLowerCase() &&
-              t.artist.toLowerCase() === resolvedTrack.artist.toLowerCase())
-        );
-        if (trackIdx >= 0) {
-          changed = true;
-          const newTracks = [...pl.tracks];
-          newTracks[trackIdx] = { ...newTracks[trackIdx], ...resolvedTrack };
-          return { ...pl, tracks: newTracks };
-        }
-        return pl;
       });
-      if (changed) {
-        savePlaylists(updated);
-        if (currentUser?.id) {
-          syncUserDataToCloud(currentUser.id, updated, likedTracks);
-        }
-      }
-      return updated;
-    });
+    },
+    [currentUser?.id]
+  );
+
+  // Synchronize resolved playable stream information for the active track
+  const handleTrackResolved = (resolvedTrack: MusicTrack) => {
+    const active = currentTrackRef.current;
+    if (
+      active &&
+      (active.id === resolvedTrack.id ||
+        (active.title.toLowerCase() === resolvedTrack.title.toLowerCase() &&
+          active.artist.toLowerCase() === resolvedTrack.artist.toLowerCase()))
+    ) {
+      setCurrentTrack(resolvedTrack);
+    }
+    persistResolvedTrack(resolvedTrack);
   };
+
+  // Pre-resolve the next 2 tracks in queue in the background for instant skipping
+  useEffect(() => {
+    if (queue.length === 0) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      prefetchTrackStreams(queue.slice(0, 2), {
+        maxItems: 2,
+        concurrency: 2,
+        signal: controller.signal,
+        onResolved: (_orig, resolved) => persistResolvedTrack(resolved),
+      }).catch(() => {});
+    }, 450);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [queue, currentTrack?.id, persistResolvedTrack]);
 
   // Custom Playlists Management (Auth-Gated & Cloud-Synced)
   const handleCreatePlaylist = (name: string, initialTrack?: MusicTrack) => {
@@ -1007,9 +1237,9 @@ export function App() {
 
     const updated = [newPlaylist, ...playlists];
     setPlaylists(updated);
-    savePlaylists(updated);
+    savePlaylists(updated, currentUser?.id);
     if (currentUser?.id) {
-      syncUserDataToCloud(currentUser.id, updated, likedTracks);
+      syncAccountData({ playlists: updated });
     }
     showToast(`Created playlist "${name}"`);
     navigateTo('playlist', newPlaylist.id);
@@ -1037,10 +1267,15 @@ export function App() {
       setPlaylists(updated);
       savePlaylists(updated, currentUser?.id);
       if (currentUser?.id) {
-        syncUserDataToCloud(currentUser.id, updated, likedTracks);
+        syncAccountData({ playlists: updated });
       }
       showToast(`Created playlist "${newPlaylist.name}" with ${tracksToAdd.length} songs!`, 'success');
       navigateTo('playlist', newPlaylist.id);
+      prefetchTrackStreams(tracksToAdd, {
+        maxItems: 10,
+        concurrency: 3,
+        onResolved: (_orig, resolved) => persistResolvedTrack(resolved),
+      }).catch(() => {});
     } else {
       // 1. Check if target is Liked Songs
       if (destination.playlistId === 'playlist-liked-songs') {
@@ -1068,7 +1303,7 @@ export function App() {
         setLikedTracks(updatedLikes);
         saveLikedTracks(updatedLikes, currentUser?.id);
         if (currentUser?.id) {
-          syncUserDataToCloud(currentUser.id, playlists, updatedLikes);
+          syncAccountData({ likedTracks: updatedLikes });
         }
 
         showToast(
@@ -1078,6 +1313,11 @@ export function App() {
           'success'
         );
         navigateTo('liked');
+        prefetchTrackStreams(uniqueNewTracks, {
+          maxItems: 10,
+          concurrency: 3,
+          onResolved: (_orig, resolved) => persistResolvedTrack(resolved),
+        }).catch(() => {});
         return;
       }
 
@@ -1117,7 +1357,7 @@ export function App() {
       setPlaylists(updated);
       savePlaylists(updated, currentUser?.id);
       if (currentUser?.id) {
-        syncUserDataToCloud(currentUser.id, updated, likedTracks);
+        syncAccountData({ playlists: updated });
       }
 
       showToast(
@@ -1127,21 +1367,29 @@ export function App() {
         'success'
       );
       navigateTo('playlist', target.id);
+      prefetchTrackStreams(uniqueNewTracks, {
+        maxItems: 10,
+        concurrency: 3,
+        onResolved: (_orig, resolved) => persistResolvedTrack(resolved),
+      }).catch(() => {});
     }
   };
 
   const handleDeletePlaylist = (playlistId: string) => {
     const updated = playlists.filter((p) => p.id !== playlistId);
     setPlaylists(updated);
-    savePlaylists(updated);
+    savePlaylists(updated, currentUser?.id);
     if (currentUser?.id) {
-      syncUserDataToCloud(currentUser.id, updated, likedTracks);
+      syncAccountData({ playlists: updated });
     }
     setPinnedPlaylistIds((prev) => {
       if (!prev.has(playlistId)) return prev;
       const next = new Set(prev);
       next.delete(playlistId);
       savePinnedPlaylists(next, currentUser?.id);
+      if (currentUser?.id) {
+        syncAccountData({ pinnedPlaylistIds: next });
+      }
       return next;
     });
     showToast('Playlist deleted', 'info');
@@ -1159,7 +1407,7 @@ export function App() {
     setPlaylists(updated);
     savePlaylists(updated, currentUser?.id);
     if (currentUser?.id) {
-      syncUserDataToCloud(currentUser.id, updated, likedTracks);
+      syncAccountData({ playlists: updated });
     }
     showToast(`Renamed playlist to "${trimmed}"`, 'success');
   };
@@ -1176,6 +1424,9 @@ export function App() {
         showToast('Pinned to top of Library');
       }
       savePinnedPlaylists(next, currentUser?.id);
+      if (currentUser?.id) {
+        syncAccountData({ pinnedPlaylistIds: next });
+      }
       return next;
     });
   };
@@ -1204,9 +1455,9 @@ export function App() {
 
     const updated = playlists.map((p) => (p.id === playlistId ? updatedPlaylist : p));
     setPlaylists(updated);
-    savePlaylists(updated);
+    savePlaylists(updated, currentUser?.id);
     if (currentUser?.id) {
-      syncUserDataToCloud(currentUser.id, updated, likedTracks);
+      syncAccountData({ playlists: updated });
     }
     showToast(`Added to "${target.name}"`);
   };
@@ -1223,9 +1474,9 @@ export function App() {
 
     const updated = playlists.map((p) => (p.id === playlistId ? updatedPlaylist : p));
     setPlaylists(updated);
-    savePlaylists(updated);
+    savePlaylists(updated, currentUser?.id);
     if (currentUser?.id) {
-      syncUserDataToCloud(currentUser.id, updated, likedTracks);
+      syncAccountData({ playlists: updated });
     }
     showToast('Track removed from playlist');
   };
@@ -1295,6 +1546,18 @@ export function App() {
   }, [playlists, autoMixes, pinnedPlaylistIds]);
   const currentPlaylist = allPlaylists.find((p) => p.id === selectedPlaylistId) || null;
 
+  const playlistsWithLiked = useMemo(() => [
+    {
+      id: 'playlist-liked-songs',
+      name: 'Liked Songs',
+      description: 'Your liked songs collection',
+      createdAt: '',
+      isCustom: false,
+      tracks: likedTracks,
+    },
+    ...playlists,
+  ], [likedTracks, playlists]);
+
   return (
     <div
       className={`spotify-desktop-app-frame ${currentTrack ? 'has-player' : 'no-player'}`}
@@ -1339,7 +1602,13 @@ export function App() {
           <TopNav
             currentView={currentView}
             theme={theme}
-            onThemeChange={setTheme}
+            onThemeChange={(newTheme) => {
+              setTheme(newTheme);
+              saveTheme(newTheme);
+              if (currentUser?.id) {
+                syncAccountData({ theme: newTheme });
+              }
+            }}
             onOpenSettings={() => navigateTo('settings')}
             onGoBack={handleGoBack}
             onGoForward={handleGoForward}
@@ -1352,7 +1621,7 @@ export function App() {
             }}
           />
 
-          <main className="spotify-scrollable-canvas">
+          <main ref={scrollCanvasRef} className="spotify-scrollable-canvas">
             {/* HOME VIEW */}
             {currentView === 'home' && (
               <HomeView
@@ -1366,6 +1635,9 @@ export function App() {
                 onLanguageChange={(newLang) => {
                   setMusicLanguage(newLang);
                   saveMusicLanguage(newLang);
+                  if (currentUser?.id) {
+                    syncAccountData({ musicLanguage: newLang });
+                  }
                 }}
                 onOpenSettings={() => navigateTo('settings')}
                 languageTracks={languageTracks}
@@ -1523,6 +1795,10 @@ export function App() {
                 theme={theme}
                 onThemeChange={(newTheme) => {
                   setTheme(newTheme);
+                  saveTheme(newTheme);
+                  if (currentUser?.id) {
+                    syncAccountData({ theme: newTheme });
+                  }
                   showToast(`Theme updated to ${newTheme.toUpperCase()}`);
                 }}
                 audioQuality={audioQuality}
@@ -1531,6 +1807,9 @@ export function App() {
                 onLanguageChange={(newLang) => {
                   setMusicLanguage(newLang);
                   saveMusicLanguage(newLang);
+                  if (currentUser?.id) {
+                    syncAccountData({ musicLanguage: newLang });
+                  }
                   showToast(`Music region set to ${newLang.toUpperCase()}`);
                 }}
                 audioNormalization={audioNormalization}
@@ -1673,7 +1952,8 @@ export function App() {
           };
           const updated = [newPlaylist, ...playlists];
           setPlaylists(updated);
-          savePlaylists(updated);
+          savePlaylists(updated, currentUser.id);
+          syncAccountData({ playlists: updated });
           showToast(`Created playlist "${name}"`);
           navigateTo('playlist', newPlaylist.id);
         }}
@@ -1686,17 +1966,7 @@ export function App() {
           setIsSpotifyImportModalOpen(false);
           setSpotifyImportTargetPlaylistId(null);
         }}
-        playlists={[
-          {
-            id: 'playlist-liked-songs',
-            name: 'Liked Songs',
-            description: 'Your liked songs collection',
-            createdAt: '',
-            isCustom: false,
-            tracks: likedTracks,
-          },
-          ...playlists,
-        ]}
+        playlists={playlistsWithLiked}
         initialPlaylistId={spotifyImportTargetPlaylistId}
         onImportTracks={handleImportTracksFromImage}
       />

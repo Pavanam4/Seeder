@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt;
 import '../models/track.dart';
+import '../models/playlist.dart';
+import 'app_settings_service.dart';
 
 class MusicService {
   static final MusicService _instance = MusicService._internal();
@@ -9,6 +11,8 @@ class MusicService {
   MusicService._internal();
 
   final yt.YoutubeExplode _ytExplode = yt.YoutubeExplode();
+  final Map<String, ({List<Uri> urls, DateTime cachedAt})> _streamCache = {};
+  final Map<String, Future<List<Uri>>> _inFlightStreams = {};
 
   static const List<String> _invidiousHosts = [
     'https://inv.nadeko.net',
@@ -23,32 +27,80 @@ class MusicService {
   ];
 
   /// High-performance multi-engine search:
-  /// 1. Direct YouTube Innertube API
-  /// 2. Invidious Public Cluster Fallback
-  /// 3. iTunes Catalog Fallback
+  /// 1. Direct YoutubeExplode Search (fast & reliable)
+  /// 2. YouTube Innertube API Fallback
+  /// 3. Invidious Public Cluster Fallback
+  /// 4. iTunes Catalog Fallback
   Future<List<MusicTrack>> search(String query, {int limit = 20}) async {
     final sanitized = query.trim();
     if (sanitized.isEmpty) return [];
 
-    // 1. YouTube Innertube API
+    // 1. Direct YouTube Innertube API (single fast POST, ~250-400ms)
     try {
       final tracks = await _searchInnertube(sanitized, limit: limit);
       if (tracks.isNotEmpty) return tracks;
     } catch (_) {}
 
-    // 2. Invidious Cluster Fallback
+    // 2. YoutubeExplode Direct Search Fallback
     try {
-      final tracks = await _searchInvidious(sanitized, limit: limit);
+      final tracks = await _searchYoutubeExplode(sanitized, limit: limit);
       if (tracks.isNotEmpty) return tracks;
     } catch (_) {}
 
-    // 3. iTunes Fallback
+    // 3. iTunes Catalog Fallback (fast, ~0.4s)
     try {
       final tracks = await _searchItunes(sanitized, limit: limit);
       if (tracks.isNotEmpty) return tracks;
     } catch (_) {}
 
+    // 4. Invidious Cluster Fallback
+    try {
+      final tracks = await _searchInvidious(sanitized, limit: limit);
+      if (tracks.isNotEmpty) return tracks;
+    } catch (_) {}
+
     return [];
+  }
+
+  Future<List<MusicTrack>> _searchYoutubeExplode(String query, {int limit = 20}) async {
+    final searchList = await _ytExplode.search
+        .search(query)
+        .timeout(const Duration(seconds: 8));
+    final tracks = <MusicTrack>[];
+
+    for (final v in searchList) {
+      final videoId = v.id.value;
+      if (videoId.length != 11) continue;
+
+      final dur = v.duration ?? const Duration(minutes: 3, seconds: 30);
+      final secs = dur.inSeconds;
+      final mins = secs ~/ 60;
+      final rem = secs % 60;
+      final durationStr = secs >= 3600
+          ? '${secs ~/ 3600}:${((secs % 3600) ~/ 60).toString().padLeft(2, '0')}:${rem.toString().padLeft(2, '0')}'
+          : '$mins:${rem < 10 ? '0' : ''}$rem';
+
+      final thumbUrl = v.thumbnails.highResUrl.isNotEmpty
+          ? v.thumbnails.highResUrl
+          : 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
+
+      tracks.add(MusicTrack(
+        id: videoId,
+        title: v.title,
+        artist: v.author,
+        album: 'Single',
+        duration: durationStr,
+        durationSeconds: secs,
+        thumbnailUrl: thumbUrl,
+        youtubeUrl: 'https://www.youtube.com/watch?v=$videoId',
+        isEmbeddableCandidate: true,
+        source: 'yt_explode',
+      ));
+
+      if (tracks.length >= limit) break;
+    }
+
+    return tracks;
   }
 
   Future<List<MusicTrack>> _searchInnertube(String query, {int limit = 20}) async {
@@ -204,92 +256,727 @@ class MusicService {
     return tracks;
   }
 
-  /// Get curated regional trending hits by language
-  Future<List<MusicTrack>> getRegionalFeed(String languageKey) async {
-    final queries = {
-      'all': 'Trending Global Music Hits 2024',
-      'malayalam': 'Latest Malayalam Hits Songs 2024',
-      'hindi': 'Trending Hindi Songs Top Hits',
-      'tamil': 'Latest Tamil Hits Songs 2024',
-      'english': 'Billboard Top Pop Hits',
-      'punjabi': 'Latest Punjabi Hot Hits',
-    };
+  static final RegExp _nonMusicPattern = RegExp(
+    r'\b(podcast|interview|trailer|teaser|vlog|tutorial|news|reaction|review|unboxing|gameplay|pubg|bgmi|shorts|comedy|standup|speech|debate|lecture|documentary|movie full|full movie|episode|ep\s*\d+|making of|behind the scenes|press meet|promo)\b',
+    caseSensitive: false,
+  );
 
-    final query = queries[languageKey] ?? 'Trending Global Hits';
-    return search(query, limit: 15);
+  List<MusicTrack> _filterSingleTracks(List<MusicTrack> tracks) {
+    final filtered = tracks.where((t) {
+      if (t.durationSeconds > 720 || (t.durationSeconds > 0 && t.durationSeconds < 45)) {
+        return false;
+      }
+      final text = '${t.title} ${t.artist}';
+      if (_nonMusicPattern.hasMatch(text)) return false;
+      return true;
+    }).toList();
+    return filtered.isNotEmpty ? filtered : tracks.where((t) => t.durationSeconds <= 900).toList();
   }
 
-  /// Get algorithm-based "Made For You" and "Top Recommendations"
-  Future<List<MusicTrack>> getMadeForYouFeed() async {
-    return search('Superhit Songs Trending Jukebox', limit: 12);
+  String _languagePrefix(String languageKey) {
+    switch (languageKey) {
+      case 'malayalam':
+        return 'Malayalam';
+      case 'hindi':
+        return 'Hindi';
+      case 'tamil':
+        return 'Tamil';
+      case 'english':
+        return 'English';
+      case 'punjabi':
+        return 'Punjabi';
+      default:
+        return '';
+    }
+  }
+
+  /// Get curated regional trending hits strictly matching the selected language
+  Future<List<MusicTrack>> getRegionalFeed(String languageKey) async {
+    final queries = {
+      'all': 'Trending Official Music Songs',
+      'malayalam': 'Latest Malayalam Hit Songs Official Audio',
+      'hindi': 'Trending Hindi Hit Songs Official Audio',
+      'tamil': 'Latest Tamil Hit Songs Official Audio',
+      'english': 'Billboard Top Pop Songs Official Audio',
+      'punjabi': 'Latest Punjabi Hit Songs Official Audio',
+    };
+
+    final query = queries[languageKey] ?? 'Trending Official Music Songs';
+    final tracks = await search(query, limit: 25);
+    if (tracks.isNotEmpty) return _filterSingleTracks(tracks);
+    return _getItunesTopCharts();
+  }
+
+  /// Get mood-based recommendations
+  Future<List<MusicTrack>> getMoodFeed(String moodKey) async {
+    final queries = {
+      'chill': 'Chill Lofi Acoustic Songs',
+      'happy': 'Feel Good Pop Songs',
+      'sad': 'Emotional Sad Songs',
+      'party': 'Party Dance Hits',
+      'workout': 'Workout Gym Music',
+      'romantic': 'Romantic Love Songs',
+      'focus': 'Focus Instrumental Music',
+    };
+
+    final query = queries[moodKey] ?? 'Chill Pop Hits';
+    final tracks = await search(query, limit: 25);
+    if (tracks.isNotEmpty) return _filterSingleTracks(tracks);
+    return _getItunesTopCharts();
+  }
+
+  /// Get algorithm-based "Made For You" feed scoped to the selected language
+  Future<List<MusicTrack>> getMadeForYouFeed({
+    String languageKey = 'all',
+    List<MusicTrack> likedTracks = const [],
+    List<MusicTrack> recentTracks = const [],
+  }) async {
+    final lang = _languagePrefix(languageKey);
+    String query;
+    if (lang.isNotEmpty) {
+      query = '$lang top trending songs';
+    } else if (likedTracks.isNotEmpty) {
+      query = '${likedTracks.first.artist} best songs';
+    } else if (recentTracks.isNotEmpty) {
+      query = '${recentTracks.first.artist} best songs';
+    } else {
+      query = 'Top Trending Music Hits';
+    }
+    final tracks = await search(query, limit: 22);
+    if (tracks.isNotEmpty) return _filterSingleTracks(tracks);
+    return _getItunesTopCharts();
+  }
+
+  /// Infinite-scroll algorithm feed tailored to language + user history
+  Future<List<MusicTrack>> getMoreRecommendations({
+    required String languageKey,
+    required int page,
+    List<MusicTrack> likedTracks = const [],
+    List<MusicTrack> recentTracks = const [],
+    List<String> recentSearches = const [],
+  }) async {
+    final lang = _languagePrefix(languageKey);
+    final seedPool = <String>[
+      if (likedTracks.isNotEmpty)
+        '${likedTracks[page % likedTracks.length].artist} $lang songs',
+      if (recentTracks.isNotEmpty)
+        '${recentTracks[page % recentTracks.length].artist} $lang songs',
+      if (recentSearches.isNotEmpty)
+        '${recentSearches[page % recentSearches.length]} $lang songs',
+      '$lang romantic melody songs',
+      '$lang new release hit songs',
+      '$lang evergreen classic songs',
+      '$lang mass beat viral songs',
+      '$lang acoustic chill songs',
+    ];
+    final query = seedPool[page % seedPool.length].trim();
+    final tracks = await search(query, limit: 18);
+    return _filterSingleTracks(tracks);
+  }
+
+  /// Search podcasts / interviews / talks (video-first Podcast Mode)
+  Future<List<MusicTrack>> searchPodcasts(
+    String query, {
+    String languageKey = 'all',
+    int limit = 16,
+  }) async {
+    final lang = _languagePrefix(languageKey);
+    final q = query.trim().isEmpty
+        ? (lang.isNotEmpty ? '$lang podcast interview' : 'top video podcast interview')
+        : (lang.isNotEmpty && !query.toLowerCase().contains(lang.toLowerCase())
+            ? '$lang ${query.trim()} podcast'
+            : query.trim());
+    final raw = await search(q, limit: limit);
+    return raw.where((t) => t.id.length == 11).toList();
+  }
+
+  Future<List<MusicTrack>> _getItunesTopCharts() async {
+    try {
+      final res = await http.get(
+        Uri.parse('https://itunes.apple.com/in/rss/topsongs/limit=25/json'),
+      ).timeout(const Duration(seconds: 5));
+      if (res.statusCode != 200) return [];
+      final data = jsonDecode(res.body);
+      final entries = data['feed']?['entry'] as List? ?? [];
+      final tracks = <MusicTrack>[];
+      for (final e in entries) {
+        final id = e['id']?['attributes']?['im:id']?.toString() ?? '';
+        final title = e['im:name']?['label']?.toString() ?? 'Song';
+        final artist = e['im:artist']?['label']?.toString() ?? 'Artist';
+        final images = e['im:image'] as List? ?? [];
+        final art = images.isNotEmpty
+            ? (images.last['label']?.toString() ?? '').replaceAll('170x170bb', '600x600bb')
+            : '';
+        if (id.isEmpty) continue;
+        tracks.add(MusicTrack(
+          id: id,
+          title: title,
+          artist: artist,
+          album: 'Top Charts',
+          duration: '3:30',
+          durationSeconds: 210,
+          thumbnailUrl: art,
+          youtubeUrl: '',
+          isEmbeddableCandidate: false,
+          source: 'itunes_rss',
+        ));
+      }
+      return tracks;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Get personalized recommendations based on liked tracks, recent searches, played artists & language
+  Future<List<MusicTrack>> getSearchBasedRecommendations(
+    List<String> recentSearches,
+    List<MusicTrack> recentTracks, {
+    List<MusicTrack> likedTracks = const [],
+    String languageKey = 'all',
+  }) async {
+    final lang = _languagePrefix(languageKey);
+    String? seedQuery;
+    if (likedTracks.isNotEmpty) {
+      seedQuery = '${likedTracks.first.artist} $lang songs'.trim();
+    } else if (recentTracks.isNotEmpty) {
+      seedQuery = '${recentTracks.first.artist} $lang songs'.trim();
+    } else if (recentSearches.isNotEmpty) {
+      seedQuery = '${recentSearches.first} $lang songs'.trim();
+    } else if (lang.isNotEmpty) {
+      seedQuery = '$lang popular hit songs';
+    }
+    if (seedQuery == null || seedQuery.trim().isEmpty) return [];
+    final tracks = await search(seedQuery, limit: 15);
+    return _filterSingleTracks(tracks);
+  }
+
+  /// Get live YouTube search autocomplete suggestions
+  Future<List<String>> getSearchSuggestions(String query) async {
+    final sanitized = query.trim();
+    if (sanitized.isEmpty) return [];
+
+    try {
+      final res = await http.get(
+        Uri.parse(
+          'https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q=${Uri.encodeComponent(sanitized)}',
+        ),
+      ).timeout(const Duration(seconds: 3));
+
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is List && decoded.length > 1 && decoded[1] is List) {
+          return (decoded[1] as List)
+              .map((e) => e.toString())
+              .where((s) => s.trim().isNotEmpty)
+              .take(8)
+              .toList();
+        }
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  /// Get recommended tracks to display on the Search screen before searching
+  Future<List<MusicTrack>> getSearchRecommendations() async {
+    final tracks = await getMadeForYouFeed();
+    if (tracks.isNotEmpty) return tracks;
+    return getRegionalFeed('all');
+  }
+
+  /// Prefetch stream URLs in the background for instant playback
+  void prefetchStream(MusicTrack track) {
+    getAudioStreamCandidates(
+      track.id,
+      fallbackQuery: '${track.title} ${track.artist}',
+    ).catchError((_) => <Uri>[]);
+  }
+
+  /// Pre-warm top tracks in the background (e.g. Home feed) for instant play on tap
+  void prefetchTracks(List<MusicTrack> tracks, {int limit = 4}) {
+    for (final track in tracks.take(limit)) {
+      prefetchStream(track);
+    }
+  }
+
+  /// Invalidate cached stream URLs if ExoPlayer fails to load them (e.g. 403/expired)
+  void invalidateStreamCache(String videoId) {
+    _streamCache.removeWhere((key, _) => key.startsWith('$videoId|'));
+  }
+
+  /// Resolve a track to an 11-character YouTube video ID (for embedded Video Mode).
+  Future<String?> resolveYoutubeVideoId(String videoId, {String? fallbackQuery}) async {
+    if (videoId.length == 11 && RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(videoId)) {
+      return videoId;
+    }
+    final query = (fallbackQuery != null && fallbackQuery.trim().isNotEmpty)
+        ? fallbackQuery.trim()
+        : videoId;
+    try {
+      final results = await search(query, limit: 3);
+      for (final t in results) {
+        if (t.id.length == 11 && RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(t.id)) {
+          return t.id;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  void clearStreamCache() {
+    _streamCache.clear();
+  }
+
+  /// Extract a video stream URL for on-demand Video Mode.
+  /// Since VideoPlayerController runs muted while AudioPlayerHandler plays the audio,
+  /// prefer H.264 MP4 videoOnly streams (always available & zero duplicate audio data),
+  /// falling back to progressive muxed MP4.
+  Future<Uri?> getVideoStreamUrl(String videoId, {String? fallbackQuery}) async {
+    Future<Uri?> tryExtract(String targetId) async {
+      final quality = AppSettingsService().streamingQualityNotifier.value;
+      for (final client in [
+        yt.YoutubeApiClient.androidVr,
+        yt.YoutubeApiClient.ios,
+        yt.YoutubeApiClient.android,
+      ]) {
+        try {
+          final manifest = await _ytExplode.videos.streamsClient
+              .getManifest(targetId, ytClients: [client], requireWatchPage: false)
+              .timeout(const Duration(seconds: 7));
+
+          // 1. Prefer MP4 videoOnly (360p/480p for data saving, up to 720p for High)
+          final mp4Videos = manifest.videoOnly
+              .where((s) => s.container.name.toLowerCase() == 'mp4')
+              .toList();
+          if (mp4Videos.isNotEmpty) {
+            mp4Videos.sort((a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond));
+            if (quality == StreamingQuality.high) {
+              // Pick 480p-720p range if available, otherwise highest
+              final hd = mp4Videos.where((s) => s.videoResolution.height <= 720).toList();
+              return (hd.isNotEmpty ? hd.last : mp4Videos.last).url;
+            }
+            // Normal / Data Saver: pick compact 360p-480p MP4
+            final sd = mp4Videos.where((s) => s.videoResolution.height >= 360).toList();
+            return (sd.isNotEmpty ? sd.first : mp4Videos.first).url;
+          }
+
+          // 2. Fallback: progressive muxed MP4
+          if (manifest.muxed.isNotEmpty) {
+            final sorted = manifest.muxed.toList()
+              ..sort((a, b) => quality == StreamingQuality.high
+                  ? b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond)
+                  : a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond));
+            return sorted.first.url;
+          }
+        } catch (_) {}
+      }
+
+      // 3. Fallback: HLS live manifest URL (often unblocked even when DASH/muxed return 403)
+      try {
+        final hls = await _ytExplode.videos.streamsClient
+            .getHttpLiveStreamUrl(yt.VideoId(targetId))
+            .timeout(const Duration(seconds: 5));
+        if (hls.isNotEmpty) return Uri.parse(hls);
+      } catch (_) {}
+
+      // 4. Fallback: Piped / Invidious public API videoStreams
+      final remoteTasks = <Future<Uri>>[
+        ..._pipedHosts.map((host) async {
+          final res = await http
+              .get(Uri.parse('$host/streams/$targetId'))
+              .timeout(const Duration(seconds: 4));
+          if (res.statusCode != 200) throw Exception('Piped $host failed');
+          final data = jsonDecode(res.body);
+          final videos = (data['videoStreams'] as List? ?? [])
+              .where((v) =>
+                  (v['mimeType']?.toString() ?? '').contains('mp4') &&
+                  (v['url']?.toString() ?? '').isNotEmpty)
+              .toList();
+          if (videos.isEmpty) throw Exception('No Piped video streams');
+          // Prefer compact 360p-480p for data saving
+          final preferred = videos.where((v) => (v['quality']?.toString() ?? '').contains('360')).toList();
+          final chosen = preferred.isNotEmpty ? preferred.first : videos.first;
+          return Uri.parse(chosen['url'].toString());
+        }),
+        ..._invidiousHosts.map((host) async {
+          final res = await http
+              .get(Uri.parse('$host/api/v1/videos/$targetId'))
+              .timeout(const Duration(seconds: 4));
+          if (res.statusCode != 200) throw Exception('Invidious $host failed');
+          final data = jsonDecode(res.body);
+          final formats = (data['formatStreams'] as List? ?? [])
+              .where((f) =>
+                  (f['type']?.toString() ?? '').contains('mp4') &&
+                  (f['url']?.toString() ?? '').isNotEmpty)
+              .toList();
+          if (formats.isEmpty) throw Exception('No Invidious video streams');
+          return Uri.parse(formats.first['url'].toString());
+        }),
+      ];
+      try {
+        return await Future.any(remoteTasks);
+      } catch (_) {}
+
+      return null;
+    }
+
+    // Try direct YouTube ID first if valid (11 chars)
+    if (videoId.length == 11) {
+      final direct = await tryExtract(videoId);
+      if (direct != null) return direct;
+    }
+
+    // Otherwise resolve by title/artist search and try up to 2 matches
+    final query = (fallbackQuery != null && fallbackQuery.trim().isNotEmpty)
+        ? fallbackQuery.trim()
+        : videoId;
+    final searchResult = await search(query, limit: 4);
+    for (final track in searchResult.where((t) => t.id.length == 11 && t.id != videoId).take(2)) {
+      final resolved = await tryExtract(track.id);
+      if (resolved != null) return resolved;
+    }
+    return null;
+  }
+
+  /// Extract candidate playable audio stream URLs for ExoPlayer (with 20m cache)
+  Future<List<Uri>> getAudioStreamCandidates(String videoId, {String? fallbackQuery}) async {
+    final cacheKey = '$videoId|${fallbackQuery ?? ''}';
+    final cached = _streamCache[cacheKey];
+    if (cached != null && DateTime.now().difference(cached.cachedAt).inMinutes < 20) {
+      return cached.urls;
+    }
+
+    final existing = _inFlightStreams[cacheKey];
+    if (existing != null) return existing;
+
+    final future = _fetchAudioStreamCandidates(videoId, fallbackQuery: fallbackQuery).then((urls) {
+      if (urls.isNotEmpty) {
+        _streamCache[cacheKey] = (urls: urls, cachedAt: DateTime.now());
+      }
+      _inFlightStreams.remove(cacheKey);
+      return urls;
+    }).catchError((_) {
+      _inFlightStreams.remove(cacheKey);
+      return <Uri>[];
+    });
+
+    _inFlightStreams[cacheKey] = future;
+    return future;
+  }
+
+  Future<List<Uri>> _fetchAudioStreamCandidates(String videoId, {String? fallbackQuery}) async {
+    final candidates = <Uri>[];
+    String targetId = videoId;
+    if (videoId.length != 11) {
+      final query = (fallbackQuery != null && fallbackQuery.trim().isNotEmpty)
+          ? fallbackQuery.trim()
+          : videoId;
+      final searchResult = await search(query, limit: 3);
+      final ytMatch = searchResult.where((t) => t.id.length == 11).toList();
+      if (ytMatch.isNotEmpty) {
+        targetId = ytMatch.first.id;
+      } else {
+        return getFallbackStreamCandidates(videoId, fallbackQuery: fallbackQuery);
+      }
+    }
+
+    // 1. Primary: Race AndroidVR, iOS, and Android clients with Future.any (returns on FIRST success!)
+    Future<List<Uri>> extractWithClients(List<yt.YoutubeApiClient> clients) async {
+      final manifest = await _ytExplode.videos.streamsClient
+          .getManifest(
+            targetId,
+            ytClients: clients,
+            requireWatchPage: false,
+          )
+          .timeout(const Duration(seconds: 5));
+      final urls = <Uri>[];
+      final quality = AppSettingsService().streamingQualityNotifier.value;
+      // Use progressive muxed MP4 first (most reliable on ExoPlayer), picking
+      // bitrate according to the user's Streaming Quality setting.
+      if (manifest.muxed.isNotEmpty) {
+        final muxedList = manifest.muxed.toList()
+          ..sort((a, b) => quality == StreamingQuality.high
+              ? b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond)
+              : a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond));
+        for (final s in muxedList) {
+          if (!urls.contains(s.url)) urls.add(s.url);
+        }
+      }
+      final audioOnly = manifest.audioOnly.toList();
+      if (audioOnly.isNotEmpty) {
+        final maxBitrate = quality == StreamingQuality.low
+            ? 70000
+            : quality == StreamingQuality.normal
+                ? 160000
+                : 9999999;
+        final preferredMp4 = audioOnly
+            .where((s) =>
+                s.container.name.toLowerCase() == 'mp4' &&
+                s.bitrate.bitsPerSecond <= maxBitrate)
+            .toList()
+          ..sort((a, b) => quality == StreamingQuality.low
+              ? a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond)
+              : b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
+        final otherMp4 = audioOnly
+            .where((s) => s.container.name.toLowerCase() == 'mp4')
+            .toList()
+          ..sort((a, b) => b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
+        final otherAudio = audioOnly
+            .where((s) => s.container.name.toLowerCase() != 'mp4')
+            .toList()
+          ..sort((a, b) => b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond));
+
+        for (final s in [...preferredMp4, ...otherMp4, ...otherAudio]) {
+          if (!urls.contains(s.url)) urls.add(s.url);
+        }
+      }
+      if (urls.isEmpty) throw Exception('Empty manifest');
+      return urls;
+    }
+
+    try {
+      // Race androidVr, ios, and android in parallel so the fastest working client wins immediately.
+      final fastest = await Future.any([
+        extractWithClients([yt.YoutubeApiClient.androidVr]),
+        extractWithClients([yt.YoutubeApiClient.ios]),
+        extractWithClients([yt.YoutubeApiClient.android]),
+      ]);
+      candidates.addAll(fastest);
+    } catch (_) {}
+
+    // 2. If primary extraction failed, immediately gather Piped / Invidious / JioSaavn fallbacks
+    if (candidates.isEmpty) {
+      candidates.addAll(
+        await getFallbackStreamCandidates(targetId, fallbackQuery: fallbackQuery),
+      );
+    }
+
+    return candidates;
+  }
+
+  /// Fallback stream extractor (Piped + Invidious + JioSaavn) used when primary YouTube streams fail or 403
+  Future<List<Uri>> getFallbackStreamCandidates(String videoId, {String? fallbackQuery}) async {
+    final candidates = <Uri>[];
+    String targetId = videoId;
+
+    if (targetId.length != 11 && fallbackQuery != null && fallbackQuery.trim().isNotEmpty) {
+      try {
+        final res = await search(fallbackQuery.trim(), limit: 3);
+        final ytMatch = res.where((t) => t.id.length == 11).toList();
+        if (ytMatch.isNotEmpty) {
+          targetId = ytMatch.first.id;
+        }
+      } catch (_) {}
+    }
+
+    if (targetId.length == 11) {
+      final fallbackTasks = <Future<Uri>>[
+        ..._pipedHosts.map((host) async {
+          final res = await http
+              .get(Uri.parse('$host/streams/$targetId'))
+              .timeout(const Duration(seconds: 3));
+          if (res.statusCode != 200) throw Exception('Piped $host failed');
+          final data = jsonDecode(res.body);
+          final streams = data['audioStreams'] as List? ?? [];
+          if (streams.isEmpty) throw Exception('No Piped streams');
+          final url = streams[0]['url'] as String?;
+          if (url == null || url.isEmpty) throw Exception('Empty Piped url');
+          return Uri.parse(url);
+        }),
+        ..._invidiousHosts.map((host) async {
+          final res = await http
+              .get(Uri.parse('$host/api/v1/videos/$targetId'))
+              .timeout(const Duration(seconds: 3));
+          if (res.statusCode != 200) throw Exception('Invidious $host failed');
+          final data = jsonDecode(res.body);
+          final adaptive = data['adaptiveFormats'] as List? ?? [];
+          final audioList = adaptive
+              .where((f) => (f['type'] as String? ?? '').startsWith('audio/'))
+              .toList();
+          if (audioList.isEmpty) throw Exception('No Invidious audio');
+          audioList.sort((a, b) => (b['bitrate'] as int? ?? 0).compareTo(a['bitrate'] as int? ?? 0));
+          final url = audioList[0]['url'] as String?;
+          if (url == null || url.isEmpty) throw Exception('Empty Invidious url');
+          return Uri.parse(url);
+        }),
+      ];
+
+      try {
+        final fastestUri = await Future.any(fallbackTasks);
+        if (!candidates.contains(fastestUri)) {
+          candidates.add(fastestUri);
+        }
+      } catch (_) {}
+    }
+
+    // Fast 3s last-resort JioSaavn fallback (only if Piped & Invidious both failed)
+    if (candidates.isEmpty && fallbackQuery != null && fallbackQuery.trim().isNotEmpty) {
+      try {
+        final res = await http.get(
+          Uri.parse(
+            'https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${Uri.encodeComponent(fallbackQuery.trim())}&limit=1',
+          ),
+        ).timeout(const Duration(seconds: 3));
+        if (res.statusCode == 200) {
+          final data = jsonDecode(res.body);
+          final results = data['data']?['results'] as List? ?? [];
+          if (results.isNotEmpty) {
+            final urls = results[0]['downloadUrl'] as List? ?? [];
+            if (urls.isNotEmpty) {
+              final link = urls.last['link'] as String?;
+              if (link != null && link.isNotEmpty) {
+                final uri = Uri.parse(link);
+                if (!candidates.contains(uri)) candidates.add(uri);
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    return candidates;
   }
 
   /// Extract direct playable audio stream URL for ExoPlayer
-  Future<Uri?> getAudioStreamUri(String videoId) async {
-    // If the ID is an iTunes ID (not 11 chars), resolve to YouTube video ID first
-    String targetId = videoId;
-    if (videoId.length != 11) {
-      final searchResult = await search(videoId, limit: 1);
-      if (searchResult.isNotEmpty && searchResult[0].id.length == 11) {
-        targetId = searchResult[0].id;
-      } else {
-        return null;
+  Future<Uri?> getAudioStreamUri(String videoId, {String? fallbackQuery}) async {
+    final list = await getAudioStreamCandidates(videoId, fallbackQuery: fallbackQuery);
+    return list.isNotEmpty ? list.first : null;
+  }
+
+  /// Import a public Spotify playlist, album, or track URL directly
+  Future<Playlist?> importSpotifyPlaylist(String rawUrl) async {
+    final sanitized = rawUrl.trim().replaceAll(RegExp(r'^[\x27"`]+|[\x27"`]+$'), '').trim();
+    if (sanitized.isEmpty) return null;
+
+    String type = 'playlist';
+    String id = '';
+
+    final fullMatch = RegExp(
+      r'(?:spotify\.com\/(?:intl-[a-z]+\/)?(playlist|album|track)\/|spotify:(playlist|album|track):)([a-zA-Z0-9]+)',
+      caseSensitive: false,
+    ).firstMatch(sanitized);
+
+    if (fullMatch != null) {
+      type = (fullMatch.group(1) ?? fullMatch.group(2) ?? 'playlist').toLowerCase();
+      id = fullMatch.group(3) ?? '';
+    } else {
+      final idMatch = RegExp(r'^([a-zA-Z0-9]{15,35})(?:\?.*)?$').firstMatch(sanitized);
+      if (idMatch != null) {
+        id = idMatch.group(1) ?? '';
       }
     }
 
-    // 1. Try Invidious Video Format Extraction
-    for (final host in _invidiousHosts) {
-      try {
-        final res = await http.get(
-          Uri.parse('$host/api/v1/videos/$targetId'),
-        ).timeout(const Duration(seconds: 4));
+    if (id.isEmpty) return null;
 
-        if (res.statusCode == 200) {
-          final data = jsonDecode(res.body);
-          final adaptive = data['adaptiveFormats'] as List? ?? [];
-          final audioList = adaptive.where((f) => (f['type'] as String? ?? '').startsWith('audio/')).toList();
-          if (audioList.isNotEmpty) {
-            // Sort by bitrate descending
-            audioList.sort((a, b) => (b['bitrate'] as int? ?? 0).compareTo(a['bitrate'] as int? ?? 0));
-            final url = audioList[0]['url'] as String?;
-            if (url != null && url.isNotEmpty) {
-              return Uri.parse(url);
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    // 2. Try Piped API
-    for (final host in _pipedHosts) {
-      try {
-        final res = await http.get(
-          Uri.parse('$host/streams/$targetId'),
-        ).timeout(const Duration(seconds: 4));
-
-        if (res.statusCode == 200) {
-          final data = jsonDecode(res.body);
-          final streams = data['audioStreams'] as List? ?? [];
-          if (streams.isNotEmpty) {
-            final url = streams[0]['url'] as String?;
-            if (url != null && url.isNotEmpty) {
-              return Uri.parse(url);
-            }
-          }
-        }
-      } catch (_) {}
-    }
-
-    // 3. Fallback: YouTube Explode Dart
     try {
-      final manifest = await _ytExplode.videos.streamsClient.getManifest(targetId);
-      final audioOnly = manifest.audioOnly;
-      if (audioOnly.isNotEmpty) {
-        return audioOnly.withHighestBitrate().url;
-      }
-    } catch (_) {}
+      final res = await http.get(
+        Uri.parse('https://open.spotify.com/embed/$type/$id'),
+        headers: const {
+          'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      ).timeout(const Duration(seconds: 12));
 
-    return null;
+      if (res.statusCode != 200) return null;
+
+      final scriptMatch = RegExp(
+        r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>',
+        dotAll: true,
+      ).firstMatch(res.body);
+      if (scriptMatch == null) return null;
+
+      final nextData = jsonDecode(scriptMatch.group(1)!);
+      final entity = nextData['props']?['pageProps']?['state']?['data']?['entity'];
+      if (entity == null) return null;
+
+      final title = (entity['title'] ?? entity['name'] ?? 'Spotify Import').toString();
+      final coverSources = entity['coverArt']?['sources'] as List? ??
+          entity['visualIdentity']?['image'] as List? ??
+          [];
+      final coverUrl = coverSources.isNotEmpty ? coverSources[0]['url']?.toString() : null;
+
+      final tracks = <MusicTrack>[];
+      final trackList = entity['trackList'] as List? ?? [];
+
+      if (trackList.isNotEmpty) {
+        for (int i = 0; i < trackList.length; i++) {
+          final item = trackList[i];
+          final itemTitle = (item['title'] ?? item['name'] ?? '').toString().trim();
+          if (itemTitle.isEmpty) continue;
+
+          String artist = (item['subtitle'] ?? '').toString().trim().replaceAll('\u00a0', ' ');
+          if (artist.isEmpty && item['artists'] is List) {
+            artist = (item['artists'] as List)
+                .map((a) => a['name']?.toString() ?? '')
+                .where((s) => s.isNotEmpty)
+                .join(', ');
+          }
+
+          final durMs = item['duration'] is int ? item['duration'] as int : 0;
+          final secs = durMs > 0 ? (durMs / 1000).round() : 210;
+          final mins = secs ~/ 60;
+          final rem = secs % 60;
+
+          tracks.add(MusicTrack(
+            id: 'sp_${id}_$i',
+            title: itemTitle,
+            artist: artist.isNotEmpty ? artist : 'Unknown Artist',
+            album: title,
+            duration: '$mins:${rem < 10 ? '0' : ''}$rem',
+            durationSeconds: secs,
+            thumbnailUrl: coverUrl ?? '',
+            youtubeUrl: '',
+            isEmbeddableCandidate: false,
+            source: 'spotify',
+          ));
+        }
+      } else if (type == 'track') {
+        String artist = '';
+        if (entity['artists'] is List) {
+          artist = (entity['artists'] as List)
+              .map((a) => a['name']?.toString() ?? '')
+              .where((s) => s.isNotEmpty)
+              .join(', ');
+        }
+        if (artist.isEmpty) {
+          artist = (entity['subtitle'] ?? '').toString().trim().replaceAll('\u00a0', ' ');
+        }
+        final durMs = entity['duration'] is int ? entity['duration'] as int : 0;
+        final secs = durMs > 0 ? (durMs / 1000).round() : 210;
+        final mins = secs ~/ 60;
+        final rem = secs % 60;
+
+        tracks.add(MusicTrack(
+          id: 'sp_$id',
+          title: title,
+          artist: artist.isNotEmpty ? artist : 'Unknown Artist',
+          album: 'Spotify',
+          duration: '$mins:${rem < 10 ? '0' : ''}$rem',
+          durationSeconds: secs,
+          thumbnailUrl: coverUrl ?? '',
+          youtubeUrl: '',
+          isEmbeddableCandidate: false,
+          source: 'spotify',
+        ));
+      }
+
+      if (tracks.isEmpty) return null;
+
+      // Pre-warm stream cache for the first 8 imported Spotify tracks in background
+      prefetchTracks(tracks, limit: 8);
+
+      return Playlist(
+        id: 'spotify_${id}_${DateTime.now().millisecondsSinceEpoch}',
+        name: title,
+        description: 'Imported from Spotify (${tracks.length} tracks)',
+        coverUrl: coverUrl,
+        createdAt: DateTime.now().toIso8601String(),
+        tracks: tracks,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   void dispose() {

@@ -1,6 +1,12 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import type { MusicTrack } from '../types';
-import { Play, Heart, Plus } from 'lucide-react';
+import { Play, Heart, Plus, Download, CheckCircle, Loader2 } from 'lucide-react';
+import { getTrackArtwork, handleTrackImageError } from '../utils/artwork';
+import {
+  isOfflineTrack,
+  downloadTrackForOffline,
+  removeOfflineTrack,
+} from '../services/offlineStorage';
 
 interface TrackCardProps {
   track: MusicTrack;
@@ -19,6 +25,52 @@ export const TrackCard: React.FC<TrackCardProps> = ({
   onToggleLike,
   onOpenAddToPlaylist,
 }) => {
+  const [isDownloaded, setIsDownloaded] = useState<boolean>(false);
+  const [isDownloading, setIsDownloading] = useState<boolean>(false);
+
+  useEffect(() => {
+    let isCurrent = true;
+    isOfflineTrack(track.id).then((downloaded) => {
+      if (isCurrent) setIsDownloaded(downloaded);
+    });
+
+    const handleOfflineUpdate = (e: any) => {
+      if (e.detail?.id === track.id) {
+        setIsDownloaded(e.detail.action === 'added');
+      }
+    };
+    window.addEventListener('seeder:offline-updated', handleOfflineUpdate);
+
+    return () => {
+      isCurrent = false;
+      window.removeEventListener('seeder:offline-updated', handleOfflineUpdate);
+    };
+  }, [track.id]);
+
+  const handleToggleDownload = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (isDownloading) return;
+
+    if (isDownloaded) {
+      try {
+        await removeOfflineTrack(track.id);
+        setIsDownloaded(false);
+      } catch (err) {
+        console.warn('Failed to remove offline track:', err);
+      }
+    } else {
+      setIsDownloading(true);
+      try {
+        await downloadTrackForOffline(track);
+        setIsDownloaded(true);
+      } catch (err) {
+        console.warn('Failed to download track for offline:', err);
+      } finally {
+        setIsDownloading(false);
+      }
+    }
+  };
+
   return (
     <div
       className={`pro-media-card ${isActive ? 'is-active-playback' : ''}`}
@@ -27,14 +79,11 @@ export const TrackCard: React.FC<TrackCardProps> = ({
     >
       <div className="media-card-cover-wrapper">
         <img
-          src={track.thumbnailUrl}
+          src={getTrackArtwork(track)}
           alt={track.title}
           className="media-card-image"
           loading="lazy"
-          onError={(e) => {
-            (e.target as HTMLImageElement).src =
-              'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&auto=format&fit=crop&q=60';
-          }}
+          onError={(e) => handleTrackImageError(e, track)}
         />
 
         {track.duration && (
@@ -83,6 +132,28 @@ export const TrackCard: React.FC<TrackCardProps> = ({
             <Heart size={16} fill={isLiked ? 'var(--accent-primary)' : 'none'} />
           </button>
         )}
+
+        {/* Offline Download Action */}
+        <button
+          type="button"
+          className={`media-quick-action-btn ${isDownloaded ? 'is-offline-saved' : ''}`}
+          onClick={handleToggleDownload}
+          title={
+            isDownloading
+              ? 'Downloading for offline...'
+              : isDownloaded
+              ? 'Downloaded (saved offline) • Click to remove'
+              : 'Download for offline playback'
+          }
+        >
+          {isDownloading ? (
+            <Loader2 size={15} className="spin-slow" />
+          ) : isDownloaded ? (
+            <CheckCircle size={15} color="#22c55e" />
+          ) : (
+            <Download size={15} />
+          )}
+        </button>
 
         {onOpenAddToPlaylist && (
           <button

@@ -50,7 +50,9 @@ export const LoginSuccessConnectedReveal: React.FC<LoginSuccessConnectedRevealPr
     user.username || user.displayName || (user.email ? user.email.split('@')[0] : 'Your account');
 
   const providerLabel =
-    user.provider === 'twitter'
+    user.provider === 'phone'
+      ? 'Verified via Mobile OTP'
+      : user.provider === 'twitter'
       ? 'Connected with X'
       : user.provider === 'google'
       ? 'Connected with Google'

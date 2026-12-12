@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { Playlist, MusicTrack } from '../types';
 import { searchTracks, resolveSpotifyUrl } from '../services/api';
+import { DEFAULT_ALBUM_ART } from '../utils/artwork';
 
 interface SpotifyImportModalProps {
   isOpen: boolean;
@@ -50,10 +51,12 @@ export const SpotifyImportModal: React.FC<SpotifyImportModalProps> = ({
   );
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const prevIsOpenRef = useRef(false);
+  const mouseDownOnBackdropRef = useRef(false);
 
-  // Initialize modal state on open
+  // Initialize modal state ONLY when modal transitions from closed to open
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !prevIsOpenRef.current) {
       setSpotifyUrl('');
       setIsLoading(false);
       setLoadStatus('');
@@ -79,7 +82,8 @@ export const SpotifyImportModal: React.FC<SpotifyImportModalProps> = ({
 
       setTimeout(() => inputRef.current?.focus(), 80);
     }
-  }, [isOpen, initialPlaylistId, playlists]);
+    prevIsOpenRef.current = isOpen;
+  }, [isOpen, initialPlaylistId]);
 
   if (!isOpen) return null;
 
@@ -103,31 +107,41 @@ export const SpotifyImportModal: React.FC<SpotifyImportModalProps> = ({
 
   // Resolve Spotify URL and search YouTube Music catalog
   const handleFetchTracks = async (overrideUrl?: string) => {
-    const urlToFetch = (overrideUrl !== undefined ? overrideUrl : spotifyUrl).trim();
+    const raw = (overrideUrl !== undefined ? overrideUrl : spotifyUrl).trim();
+    const urlToFetch = raw.replace(/^['"`]+|['"`]+$/g, '').trim();
 
     if (!urlToFetch) {
-      setErrorMessage('Please paste a Spotify link.');
+      setErrorMessage('Please paste a YouTube or Spotify playlist link.');
+      return;
+    }
+
+    if (urlToFetch.includes('collection/tracks')) {
+      setErrorMessage(
+        "Spotify's 'Liked Songs' is private to your account and cannot be read via a link. In Spotify, select your tracks (Ctrl+A) -> right-click 'Add to other playlist' -> create a playlist, then copy and paste that playlist link here!"
+      );
       return;
     }
 
     setErrorMessage(null);
     setIsLoading(true);
     setLoadProgress(15);
-    setLoadStatus('Fetching playlist details from Spotify...');
+    setLoadStatus('Fetching playlist details...');
 
     try {
       const data = await resolveSpotifyUrl(urlToFetch);
 
       if (!data.tracks || data.tracks.length === 0) {
-        throw new Error('No tracks found in this Spotify link.');
+        throw new Error('No tracks found in this playlist link.');
       }
 
+      const isYt = data.type === 'youtube';
+
       if (destinationType === 'new') {
-        setNewPlaylistName(data.title || 'Spotify Import');
+        setNewPlaylistName(data.title || (isYt ? 'YouTube Import' : 'Spotify Import'));
       }
 
       setLoadProgress(60);
-      setLoadStatus(`Imported ${data.tracks.length} tracks from Spotify.`);
+      setLoadStatus(`Imported ${data.tracks.length} tracks.`);
 
       const formatDuration = (secs?: number) => {
         if (!secs || secs <= 0) return '3:30';
@@ -136,11 +150,14 @@ export const SpotifyImportModal: React.FC<SpotifyImportModalProps> = ({
         return `${m}:${s < 10 ? '0' : ''}${s}`;
       };
 
-      // Instantly map all resolved Spotify tracks with rich metadata
-      // On-demand audio stream resolution in PlayerTestPanel resolves playable streams when clicked
+      // Map resolved tracks
+      // For YouTube playlists, tracks already have 11-char videoId and are immediately playable!
       const matched: MatchedItem[] = data.tracks.map((t, idx) => {
         const durSecs = t.duration || 210;
-        const cleanId = `sp_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`;
+        const isDirectYt = Boolean(t.videoId && t.videoId.length === 11);
+        const cleanId = isDirectYt
+          ? t.videoId!
+          : `sp_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`;
         const q = t.artist ? `${t.title} ${t.artist}` : t.title;
 
         return {
@@ -150,14 +167,15 @@ export const SpotifyImportModal: React.FC<SpotifyImportModalProps> = ({
             id: cleanId,
             title: t.title,
             artist: t.artist || 'Unknown Artist',
-            album: data.title || 'Spotify Playlist',
+            album: data.title || (isYt ? 'YouTube Playlist' : 'Spotify Playlist'),
             duration: formatDuration(durSecs),
             durationSeconds: durSecs,
-            thumbnailUrl:
-              'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=300&auto=format&fit=crop&q=80',
-            youtubeUrl: `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
-            isEmbeddableCandidate: false, // on-demand stream resolution resolves 11-char ID dynamically when played
-            source: 'spotify',
+            thumbnailUrl: t.thumbnailUrl || data.coverUrl || DEFAULT_ALBUM_ART,
+            youtubeUrl: isDirectYt
+              ? `https://www.youtube.com/watch?v=${cleanId}`
+              : `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
+            isEmbeddableCandidate: isDirectYt,
+            source: isYt ? 'youtube' : 'spotify',
           },
           selected: true,
         };
@@ -168,8 +186,8 @@ export const SpotifyImportModal: React.FC<SpotifyImportModalProps> = ({
       setIsLoading(false);
       setLoadStatus('');
     } catch (err: any) {
-      console.error('Spotify import error:', err);
-      setErrorMessage(err.message || 'Failed to import tracks from this Spotify URL.');
+      console.error('Playlist import error:', err);
+      setErrorMessage(err.message || 'Failed to import tracks from this playlist URL.');
       setIsLoading(false);
       setLoadStatus('');
     }
@@ -181,13 +199,10 @@ export const SpotifyImportModal: React.FC<SpotifyImportModalProps> = ({
       if (navigator.clipboard?.readText) {
         const text = await navigator.clipboard.readText();
         if (text && text.trim()) {
-          const trimmed = text.trim();
-          setSpotifyUrl(trimmed);
+          const sanitized = text.trim().replace(/^['"`]+|['"`]+$/g, '').trim();
+          setSpotifyUrl(sanitized);
           setErrorMessage(null);
-          // Auto-fetch immediately if user pastes a spotify link
-          if (trimmed.includes('spotify.com') || trimmed.startsWith('spotify:')) {
-            handleFetchTracks(trimmed);
-          }
+          handleFetchTracks(sanitized);
         }
       }
     } catch {
@@ -245,14 +260,19 @@ export const SpotifyImportModal: React.FC<SpotifyImportModalProps> = ({
   return (
     <div
       className="spotify-import-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
+      onMouseDown={(e) => {
+        mouseDownOnBackdropRef.current = e.target === e.currentTarget;
+      }}
+      onMouseUp={(e) => {
+        if (mouseDownOnBackdropRef.current && e.target === e.currentTarget && !isLoading) {
           onClose();
         }
+        mouseDownOnBackdropRef.current = false;
       }}
     >
       <div
         className="spotify-import-card"
+        onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-labelledby="spotify-import-title"
@@ -265,10 +285,10 @@ export const SpotifyImportModal: React.FC<SpotifyImportModalProps> = ({
             </div>
             <div>
               <h2 id="spotify-import-title" className="spotify-import-title">
-                Import from Spotify
+                Import Playlist
               </h2>
               <p className="spotify-import-subtitle">
-                Paste any playlist, album, or track link to import
+                Paste any YouTube, YouTube Music, or Spotify playlist link
               </p>
             </div>
           </div>
@@ -289,13 +309,23 @@ export const SpotifyImportModal: React.FC<SpotifyImportModalProps> = ({
           <div className="spotify-import-input-wrap">
             <input
               ref={inputRef}
-              type="url"
+              type="text"
               className="spotify-import-input"
-              placeholder="Paste Spotify link here..."
+              placeholder="Paste YouTube or Spotify playlist link (e.g. music.youtube.com/playlist?list=...)"
               value={spotifyUrl}
               onChange={(e) => {
-                setSpotifyUrl(e.target.value);
+                const val = e.target.value.replace(/^['"`]+|['"`]+$/g, '');
+                setSpotifyUrl(val);
                 if (errorMessage) setErrorMessage(null);
+              }}
+              onPaste={(e) => {
+                const pasted = e.clipboardData?.getData('text') || '';
+                if (pasted) {
+                  const sanitized = pasted.trim().replace(/^['"`]+|['"`]+$/g, '').trim();
+                  setSpotifyUrl(sanitized);
+                  if (errorMessage) setErrorMessage(null);
+                  setTimeout(() => handleFetchTracks(sanitized), 20);
+                }
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
@@ -322,6 +352,7 @@ export const SpotifyImportModal: React.FC<SpotifyImportModalProps> = ({
               className="spotify-import-fetch-btn"
               onClick={() => handleFetchTracks()}
               disabled={isLoading || !spotifyUrl.trim()}
+              title="Fetch playlist tracks from Spotify link"
             >
               {isLoading ? (
                 <>
@@ -329,7 +360,7 @@ export const SpotifyImportModal: React.FC<SpotifyImportModalProps> = ({
                   <span>Loading...</span>
                 </>
               ) : (
-                <span>Import</span>
+                <span>Load Songs</span>
               )}
             </button>
           </div>

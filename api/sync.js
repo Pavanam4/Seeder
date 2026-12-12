@@ -45,6 +45,10 @@ module.exports = async (req, res) => {
       user: userEntry.profile,
       playlists: userEntry.playlists || [],
       likedTracks: userEntry.likedTracks || [],
+      recentTracks: userEntry.recentTracks || [],
+      pinnedPlaylistIds: userEntry.pinnedPlaylistIds || [],
+      musicLanguage: userEntry.musicLanguage || 'all',
+      theme: userEntry.theme || 'noir',
       playbackSession: userEntry.playbackSession || null,
       updatedAt: userEntry.updatedAt,
     });
@@ -70,6 +74,10 @@ module.exports = async (req, res) => {
         },
         playlists: [],
         likedTracks: [],
+        recentTracks: [],
+        pinnedPlaylistIds: [],
+        musicLanguage: 'all',
+        theme: 'noir',
         updatedAt: now,
       };
       db.users[userId] = userEntry;
@@ -81,7 +89,19 @@ module.exports = async (req, res) => {
     if (Array.isArray(req.body?.likedTracks)) {
       userEntry.likedTracks = req.body.likedTracks;
     }
-    if (req.body?.playbackSession) {
+    if (Array.isArray(req.body?.recentTracks)) {
+      userEntry.recentTracks = req.body.recentTracks.slice(0, 50);
+    }
+    if (Array.isArray(req.body?.pinnedPlaylistIds)) {
+      userEntry.pinnedPlaylistIds = req.body.pinnedPlaylistIds;
+    }
+    if (typeof req.body?.musicLanguage === 'string') {
+      userEntry.musicLanguage = req.body.musicLanguage;
+    }
+    if (typeof req.body?.theme === 'string') {
+      userEntry.theme = req.body.theme;
+    }
+    if (req.body?.playbackSession !== undefined) {
       userEntry.playbackSession = req.body.playbackSession;
     }
     userEntry.updatedAt = now;

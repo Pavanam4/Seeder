@@ -20,16 +20,24 @@ class Playlist {
   });
 
   factory Playlist.fromJson(Map<String, dynamic> json) {
+    final rawTracks = json['tracks'] as List<dynamic>? ?? [];
+    final parsedTracks = <MusicTrack>[];
+    for (final item in rawTracks) {
+      if (item is Map<String, dynamic>) {
+        parsedTracks.add(MusicTrack.fromJson(item));
+      } else if (item is Map) {
+        parsedTracks.add(MusicTrack.fromJson(Map<String, dynamic>.from(item)));
+      }
+    }
+
     return Playlist(
-      id: json['id'] ?? '',
-      name: json['name'] ?? 'Playlist',
-      description: json['description'] ?? '',
-      coverUrl: json['coverUrl'],
-      createdAt: json['createdAt'] ?? DateTime.now().toIso8601String(),
-      isCustom: json['isCustom'] ?? true,
-      tracks: (json['tracks'] as List<dynamic>? ?? [])
-          .map((t) => MusicTrack.fromJson(t as Map<String, dynamic>))
-          .toList(),
+      id: (json['id'] ?? '').toString(),
+      name: (json['name'] ?? 'Playlist').toString(),
+      description: (json['description'] ?? '').toString(),
+      coverUrl: json['coverUrl']?.toString(),
+      createdAt: (json['createdAt'] ?? DateTime.now().toIso8601String()).toString(),
+      isCustom: json['isCustom'] is bool ? json['isCustom'] as bool : true,
+      tracks: parsedTracks,
     );
   }
 

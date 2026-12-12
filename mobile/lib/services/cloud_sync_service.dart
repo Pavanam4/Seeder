@@ -1,0 +1,796 @@
+import 'dart:convert';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import '../models/playlist.dart';
+import '../models/track.dart';
+import 'download_service.dart';
+import 'storage_service.dart';
+
+class CloudUserProfile {
+  final String id;
+  final String displayName;
+  final String? email;
+  final String? phoneNumber;
+  final String provider;
+  final String? photoUrl;
+
+  const CloudUserProfile({
+    required this.id,
+    required this.displayName,
+    this.email,
+    this.phoneNumber,
+    required this.provider,
+    this.photoUrl,
+  });
+
+  factory CloudUserProfile.fromJson(Map<String, dynamic> json) {
+    return CloudUserProfile(
+      id: (json['id'] ?? '').toString(),
+      displayName: (json['displayName'] ?? 'Listener').toString(),
+      email: json['email']?.toString(),
+      phoneNumber: json['phoneNumber']?.toString(),
+      provider: (json['provider'] ?? 'google').toString(),
+      photoUrl: json['photoUrl']?.toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'displayName': displayName,
+        if (email != null) 'email': email,
+        if (phoneNumber != null) 'phoneNumber': phoneNumber,
+        'provider': provider,
+        if (photoUrl != null) 'photoUrl': photoUrl,
+      };
+}
+
+class CloudSyncService {
+  static const String _firebaseProjectId = 'playmusic-1bcca';
+  static const String _firebaseApiKey = 'AIzaSyBiZwzcE6V5HV_GZXX5VU_Vgx4E0kIKnZc';
+  static const String _userProfileKey = 'seeder_cloud_user_profile_v1';
+  static const String _idTokenKey = 'seeder_cloud_id_token_v1';
+  static const String _musicLanguageKey = 'seeder_cloud_music_language_v1';
+  static const String _languageSelectedKey = 'seeder_language_selected_v1';
+  static const String _guestSkippedKey = 'seeder_guest_skipped_v1';
+
+  static final CloudSyncService _instance = CloudSyncService._internal();
+  factory CloudSyncService() => _instance;
+  CloudSyncService._internal();
+
+  final GoogleSignIn _googleSignIn = GoogleSignIn(scopes: ['email', 'profile']);
+  String? _cachedIdToken;
+  final ValueNotifier<CloudUserProfile?> userNotifier = ValueNotifier<CloudUserProfile?>(null);
+  final ValueNotifier<bool> isSyncingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<String?> lastSyncErrorNotifier = ValueNotifier<String?>(null);
+  final ValueNotifier<DateTime?> lastSyncedAtNotifier = ValueNotifier<DateTime?>(null);
+  final ValueNotifier<String> musicLanguageNotifier = ValueNotifier<String>('all');
+  final ValueNotifier<bool> hasSelectedLanguageNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> hasSkippedLoginNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<({MusicTrack track, int positionMs, int updatedAtMs})?> lastPlaybackNotifier =
+      ValueNotifier<({MusicTrack track, int positionMs, int updatedAtMs})?>(null);
+
+  bool _initialized = false;
+  bool _authListenerAttached = false;
+  static const String _refreshTokenKey = 'seeder_cloud_refresh_token_v1';
+
+  Uri _userDocUri(String userId, {List<String>? updateFields}) {
+    final encodedId = Uri.encodeComponent(userId);
+    final base =
+        'https://firestore.googleapis.com/v1/projects/$_firebaseProjectId/databases/(default)/documents/users/$encodedId';
+    if (updateFields != null && updateFields.isNotEmpty) {
+      final mask = updateFields.map((f) => 'updateMask.fieldPaths=${Uri.encodeQueryComponent(f)}').join('&');
+      return Uri.parse('$base?$mask');
+    }
+    return Uri.parse(base);
+  }
+
+  Future<Map<String, String>> _firestoreHeaders() async {
+    final headers = <String, String>{'Content-Type': 'application/json'};
+    try {
+      final idToken = await FirebaseAuth.instance.currentUser?.getIdToken() ?? _cachedIdToken;
+      if (idToken != null && idToken.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $idToken';
+      }
+    } catch (_) {
+      if (_cachedIdToken != null && _cachedIdToken!.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $_cachedIdToken';
+      }
+    }
+    return headers;
+  }
+
+  CloudUserProfile _formatFirebaseUser(User user) {
+    final isGoogle = user.providerData.any((p) => p.providerId == 'google.com');
+    final isPhone = user.providerData.any((p) => p.providerId == 'phone') ||
+        (user.phoneNumber != null && user.phoneNumber!.isNotEmpty);
+
+    // Canonical user ID matching web app formatFirebaseUser()
+    final canonicalId = (user.email != null && user.email!.isNotEmpty)
+        ? 'google:${user.email!.toLowerCase()}'
+        : (user.phoneNumber != null && user.phoneNumber!.isNotEmpty)
+            ? 'phone:${user.phoneNumber}'
+            : user.uid;
+
+    final fallbackName = (user.phoneNumber != null && user.phoneNumber!.length >= 4)
+        ? 'Listener ${user.phoneNumber!.substring(user.phoneNumber!.length - 4)}'
+        : (user.email?.split('@').first ?? 'Listener');
+
+    return CloudUserProfile(
+      id: canonicalId,
+      displayName: (user.displayName != null && user.displayName!.trim().isNotEmpty)
+          ? user.displayName!.trim()
+          : fallbackName,
+      email: user.email,
+      phoneNumber: user.phoneNumber,
+      provider: isGoogle ? 'google' : isPhone ? 'phone' : 'email',
+      photoUrl: user.photoURL,
+    );
+  }
+
+  Future<void> init() async {
+    if (_initialized) return;
+
+    CloudUserProfile? restoredUser;
+    SharedPreferences? prefs;
+
+    // 1. Always restore locally persisted session FIRST so Firebase hiccups never log the user out
+    try {
+      prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      _initialized = true;
+
+      hasSkippedLoginNotifier.value = prefs.getBool(_guestSkippedKey) ?? false;
+      hasSelectedLanguageNotifier.value = prefs.getBool(_languageSelectedKey) ?? false;
+      _cachedIdToken = prefs.getString(_idTokenKey);
+
+      final savedLang = prefs.getString(_musicLanguageKey);
+      if (savedLang != null && savedLang.isNotEmpty) {
+        musicLanguageNotifier.value = savedLang;
+      }
+
+      final rawUser = prefs.getString(_userProfileKey);
+      if (rawUser != null && rawUser.isNotEmpty) {
+        final decoded = jsonDecode(rawUser) as Map<String, dynamic>;
+        final user = CloudUserProfile.fromJson(decoded);
+        if (user.id.isNotEmpty) {
+          restoredUser = user;
+          userNotifier.value = user;
+          hasSkippedLoginNotifier.value = true;
+        }
+      }
+    } catch (_) {}
+
+    // 2. Check FirebaseAuth in its own try/catch (never clears a locally persisted session)
+    try {
+      final fbUser = FirebaseAuth.instance.currentUser;
+      if (fbUser != null) {
+        final profile = _formatFirebaseUser(fbUser);
+        restoredUser = profile;
+        userNotifier.value = profile;
+        hasSkippedLoginNotifier.value = true;
+        if (prefs != null) {
+          await prefs.setString(_userProfileKey, jsonEncode(profile.toJson()));
+          await prefs.setBool(_guestSkippedKey, true);
+        }
+      }
+
+      // Listen for FirebaseAuth session restoration after cold start without ever
+      // wiping userNotifier on transient null emissions (only explicit signOut clears it).
+      if (!_authListenerAttached) {
+        _authListenerAttached = true;
+        FirebaseAuth.instance.authStateChanges().listen((User? user) async {
+          if (user != null) {
+            final profile = _formatFirebaseUser(user);
+            final changed = userNotifier.value?.id != profile.id;
+            userNotifier.value = profile;
+            hasSkippedLoginNotifier.value = true;
+            try {
+              final p = await SharedPreferences.getInstance();
+              await p.setString(_userProfileKey, jsonEncode(profile.toJson()));
+              await p.setBool(_guestSkippedKey, true);
+            } catch (_) {}
+            if (changed) {
+              await StorageService().reloadForActiveUser();
+              await DownloadService().reloadForActiveUser();
+              pullFromCloud(profile.id);
+            }
+          }
+        });
+      }
+    } catch (_) {}
+
+    // 3. Fallback: recover Google session silently if nothing was restored yet
+    if (restoredUser == null) {
+      try {
+        final googleUser = await _googleSignIn.signInSilently();
+        if (googleUser != null) {
+          final fallbackProfile = CloudUserProfile(
+            id: 'google:${googleUser.email.toLowerCase()}',
+            displayName: (googleUser.displayName != null && googleUser.displayName!.trim().isNotEmpty)
+                ? googleUser.displayName!.trim()
+                : googleUser.email.split('@').first,
+            email: googleUser.email,
+            provider: 'google',
+            photoUrl: googleUser.photoUrl,
+          );
+          restoredUser = fallbackProfile;
+          userNotifier.value = fallbackProfile;
+          hasSkippedLoginNotifier.value = true;
+          if (prefs != null) {
+            await prefs.setString(_userProfileKey, jsonEncode(fallbackProfile.toJson()));
+            await prefs.setBool(_guestSkippedKey, true);
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (restoredUser != null) {
+      pullFromCloud(restoredUser.id);
+    }
+  }
+
+  Future<void> continueAsGuest() async {
+    hasSkippedLoginNotifier.value = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_guestSkippedKey, true);
+    } catch (_) {}
+  }
+
+  Future<void> markLanguageSelected() async {
+    hasSelectedLanguageNotifier.value = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_languageSelectedKey, true);
+    } catch (_) {}
+  }
+
+  Future<void> saveMusicLanguage(String lang) async {
+    musicLanguageNotifier.value = lang;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_musicLanguageKey, lang);
+    } catch (_) {}
+    if (userNotifier.value != null) {
+      await pushToCloud(musicLanguage: lang);
+    }
+  }
+
+  /// Real Google Sign-In via google_sign_in + FirebaseAuth
+  Future<({bool success, String? error})> signInWithGoogle() async {
+    try {
+      final googleUser = await _googleSignIn.signIn();
+      if (googleUser == null) {
+        return (success: false, error: 'Google sign-in was cancelled.');
+      }
+
+      final googleAuth = await googleUser.authentication;
+      if (googleAuth.idToken == null && googleAuth.accessToken == null) {
+        return (success: false, error: 'Google did not return an auth token.');
+      }
+
+      final credential = GoogleAuthProvider.credential(
+        accessToken: googleAuth.accessToken,
+        idToken: googleAuth.idToken,
+      );
+
+      final userCred = await FirebaseAuth.instance.signInWithCredential(credential);
+      final fbUser = userCred.user;
+      if (fbUser == null) {
+        return (success: false, error: 'Firebase sign-in returned no user.');
+      }
+
+      final profile = _formatFirebaseUser(fbUser);
+      return _completeSignIn(profile);
+    } on PlatformException catch (e) {
+      final msg = '${e.code} ${e.message ?? ''}';
+      if (msg.contains('10') || msg.contains('DEVELOPER_ERROR') || msg.contains('sign_in_failed')) {
+        // Fallback to Firebase Auth Web OAuth (now works with Android App ID from google-services.json)
+        try {
+          final provider = GoogleAuthProvider()
+            ..addScope('email')
+            ..addScope('profile')
+            ..setCustomParameters({'prompt': 'select_account'});
+          final userCred = await FirebaseAuth.instance.signInWithProvider(provider);
+          final fbUser = userCred.user;
+          if (fbUser == null) {
+            return (success: false, error: 'Google sign-in returned no user.');
+          }
+          final profile = _formatFirebaseUser(fbUser);
+          return _completeSignIn(profile);
+        } on FirebaseAuthException catch (fbErr) {
+          return (success: false, error: fbErr.message ?? 'Google Sign-In failed.');
+        } catch (fbErr) {
+          return (success: false, error: fbErr.toString());
+        }
+      }
+      return (success: false, error: e.message ?? 'Google Sign-In failed.');
+    } on FirebaseAuthException catch (e) {
+      return (success: false, error: e.message ?? 'Firebase Google Sign-In failed.');
+    } catch (e) {
+      return (success: false, error: e.toString());
+    }
+  }
+
+  /// Real Firebase Email + Password Sign-In / Sign-Up via Firebase Auth REST API
+  /// (Works with the same playmusic-1bcca Firebase users without needing an Android App ID)
+  Future<({bool success, String? error})> signInWithEmailPassword(
+    String rawEmail,
+    String password, {
+    bool isSignUp = false,
+    String? displayName,
+  }) async {
+    final email = rawEmail.trim().toLowerCase();
+    if (!email.contains('@') || !email.contains('.')) {
+      return (success: false, error: 'Please enter a valid email address.');
+    }
+    if (password.length < 6) {
+      return (success: false, error: 'Password must be at least 6 characters.');
+    }
+
+    try {
+      final endpoint = isSignUp ? 'accounts:signUp' : 'accounts:signInWithPassword';
+      final res = await http
+          .post(
+            Uri.parse('https://identitytoolkit.googleapis.com/v1/$endpoint?key=$_firebaseApiKey'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'email': email,
+              'password': password,
+              'returnSecureToken': true,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      if (res.statusCode != 200) {
+        final errMsg = (data['error']?['message'] ?? 'Authentication failed.').toString();
+        if (errMsg.contains('INVALID_LOGIN_CREDENTIALS') || errMsg.contains('INVALID_PASSWORD') || errMsg.contains('EMAIL_NOT_FOUND')) {
+          return (success: false, error: 'Incorrect email or password.');
+        }
+        if (errMsg.contains('EMAIL_EXISTS')) {
+          return (success: false, error: 'An account with this email already exists. Try Sign In.');
+        }
+        return (success: false, error: errMsg);
+      }
+
+      final idToken = data['idToken']?.toString();
+      final refreshToken = data['refreshToken']?.toString();
+      if (idToken != null && idToken.isNotEmpty) {
+        _cachedIdToken = idToken;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_idTokenKey, idToken);
+        if (refreshToken != null && refreshToken.isNotEmpty) {
+          await prefs.setString(_refreshTokenKey, refreshToken);
+        }
+      }
+
+      if (isSignUp && displayName != null && displayName.trim().isNotEmpty && idToken != null) {
+        http.post(
+          Uri.parse('https://identitytoolkit.googleapis.com/v1/accounts:update?key=$_firebaseApiKey'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'idToken': idToken, 'displayName': displayName.trim()}),
+        ).catchError((_) => http.Response('', 500));
+      }
+
+      final resolvedName = (displayName != null && displayName.trim().isNotEmpty)
+          ? displayName.trim()
+          : (data['displayName']?.toString().trim().isNotEmpty == true)
+              ? data['displayName'].toString().trim()
+              : email.split('@').first;
+
+      final profile = CloudUserProfile(
+        id: 'google:$email',
+        displayName: resolvedName,
+        email: email,
+        provider: 'email',
+      );
+
+      return _completeSignIn(profile);
+    } catch (e) {
+      return (success: false, error: 'Network error: ${e.toString()}');
+    }
+  }
+
+  /// Send Firebase Password Reset email via REST API
+  Future<({bool success, String? error})> sendPasswordReset(String rawEmail) async {
+    final email = rawEmail.trim().toLowerCase();
+    if (!email.contains('@') || !email.contains('.')) {
+      return (success: false, error: 'Enter your email address first.');
+    }
+    try {
+      final res = await http
+          .post(
+            Uri.parse('https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=$_firebaseApiKey'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'requestType': 'PASSWORD_RESET', 'email': email}),
+          )
+          .timeout(const Duration(seconds: 8));
+
+      if (res.statusCode == 200) {
+        return (success: true, error: null);
+      }
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      return (success: false, error: (data['error']?['message'] ?? 'Could not send reset email.').toString());
+    } catch (e) {
+      return (success: false, error: e.toString());
+    }
+  }
+
+  Future<({bool success, String? error})> _completeSignIn(CloudUserProfile profile) async {
+    userNotifier.value = profile;
+    hasSkippedLoginNotifier.value = true;
+    // Persist profile immediately before any secondary reload so it is guaranteed on disk
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_userProfileKey, jsonEncode(profile.toJson()));
+      await prefs.setBool(_guestSkippedKey, true);
+      await StorageService().saveUserId(profile.id);
+    } catch (_) {}
+    try {
+      await StorageService().reloadForActiveUser();
+      await DownloadService().reloadForActiveUser();
+    } catch (_) {}
+
+    final pulled = await pullFromCloud(profile.id);
+    if (!pulled) {
+      final storage = StorageService();
+      final playlists = await storage.getPlaylists();
+      final liked = await storage.getLikedTracks();
+      final recent = await storage.getRecentTracks();
+      await pushToCloud(
+        profile: profile,
+        playlists: playlists,
+        likedTracks: liked,
+        recentTracks: recent,
+        musicLanguage: musicLanguageNotifier.value,
+      );
+    }
+    return (success: true, error: null);
+  }
+
+  Future<void> signOut() async {
+    final prevUid = userNotifier.value?.id;
+    userNotifier.value = null;
+    hasSkippedLoginNotifier.value = false;
+    hasSelectedLanguageNotifier.value = false;
+    lastPlaybackNotifier.value = null;
+    _cachedIdToken = null;
+    lastSyncedAtNotifier.value = null;
+    lastSyncErrorNotifier.value = null;
+    try {
+      await _googleSignIn.signOut();
+    } catch (_) {}
+    try {
+      await FirebaseAuth.instance.signOut();
+    } catch (_) {}
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_userProfileKey);
+      await prefs.remove(_idTokenKey);
+      await prefs.remove(_refreshTokenKey);
+      await prefs.remove('seeder_last_playback_v1');
+      if (prevUid != null && prevUid.isNotEmpty) {
+        final safe = prevUid.replaceAll(RegExp(r'[^a-zA-Z0-9_@.-]'), '_');
+        await prefs.remove('seeder_last_playback_$safe');
+      }
+      await prefs.setBool(_guestSkippedKey, false);
+      await prefs.setBool(_languageSelectedKey, false);
+    } catch (_) {}
+    await StorageService().reloadForActiveUser();
+    await DownloadService().reloadForActiveUser();
+  }
+
+  Future<bool> pullFromCloud([String? overrideUserId]) async {
+    final userId = overrideUserId ?? userNotifier.value?.id;
+    if (userId == null || userId.isEmpty) return false;
+
+    isSyncingNotifier.value = true;
+    lastSyncErrorNotifier.value = null;
+
+    try {
+      final headers = await _firestoreHeaders();
+      var res = await http
+          .get(_userDocUri(userId), headers: headers)
+          .timeout(const Duration(seconds: 8));
+
+      // If cached token expired (401/403), retry without stale Authorization header
+      if ((res.statusCode == 401 || res.statusCode == 403) && headers.containsKey('Authorization')) {
+        res = await http
+            .get(_userDocUri(userId), headers: const {'Content-Type': 'application/json'})
+            .timeout(const Duration(seconds: 8));
+      }
+
+      // Fallback: check FirebaseAuth uid doc if canonical google:<email> doc wasn't found
+      if (res.statusCode == 404) {
+        final fbUid = FirebaseAuth.instance.currentUser?.uid;
+        if (fbUid != null && fbUid.isNotEmpty && fbUid != userId) {
+          final uidRes = await http
+              .get(_userDocUri(fbUid), headers: headers)
+              .timeout(const Duration(seconds: 8));
+          if (uidRes.statusCode == 200) {
+            res = uidRes;
+          }
+        }
+      }
+
+      if (res.statusCode == 404) {
+        isSyncingNotifier.value = false;
+        return false;
+      }
+      if (res.statusCode != 200) {
+        lastSyncErrorNotifier.value = 'Cloud sync returned ${res.statusCode}';
+        isSyncingNotifier.value = false;
+        return false;
+      }
+
+      final doc = jsonDecode(res.body) as Map<String, dynamic>;
+      final fields = doc['fields'] as Map<String, dynamic>? ?? {};
+      final decoded = <String, dynamic>{};
+      fields.forEach((k, v) {
+        decoded[k] = _fromFirestoreValue(v);
+      });
+
+      final storage = StorageService();
+
+      if (decoded['profile'] is Map<String, dynamic>) {
+        final cloudProfile = CloudUserProfile.fromJson(decoded['profile'] as Map<String, dynamic>);
+        if (cloudProfile.id.isNotEmpty) {
+          userNotifier.value = cloudProfile;
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_userProfileKey, jsonEncode(cloudProfile.toJson()));
+        }
+      }
+
+      final localPlaylists = await storage.getPlaylists();
+      final cloudPlaylistsRaw = decoded['playlists'] as List<dynamic>? ?? [];
+      final cloudPlaylists = cloudPlaylistsRaw
+          .whereType<Map<String, dynamic>>()
+          .map(Playlist.fromJson)
+          .toList();
+
+      final mergedPlaylists = <Playlist>[...cloudPlaylists];
+      for (final local in localPlaylists) {
+        if (!mergedPlaylists.any((c) => c.id == local.id || c.name.toLowerCase() == local.name.toLowerCase())) {
+          mergedPlaylists.add(local);
+        }
+      }
+      await storage.savePlaylistsLocalOnly(mergedPlaylists);
+
+      final localLikes = await storage.getLikedTracks();
+      final cloudLikesRaw = decoded['likedTracks'] as List<dynamic>? ?? [];
+      final cloudLikes = cloudLikesRaw
+          .whereType<Map<String, dynamic>>()
+          .map(MusicTrack.fromJson)
+          .toList();
+
+      final mergedLikes = <MusicTrack>[...cloudLikes];
+      for (final local in localLikes) {
+        if (!mergedLikes.any((c) => c.id == local.id)) {
+          mergedLikes.add(local);
+        }
+      }
+      await storage.saveLikedTracksLocalOnly(mergedLikes);
+
+      final localRecent = await storage.getRecentTracks();
+      final cloudRecentRaw = decoded['recentTracks'] as List<dynamic>? ?? [];
+      final cloudRecent = cloudRecentRaw
+          .whereType<Map<String, dynamic>>()
+          .map(MusicTrack.fromJson)
+          .toList();
+
+      final mergedRecent = <MusicTrack>[...cloudRecent];
+      for (final local in localRecent) {
+        if (!mergedRecent.any((c) => c.id == local.id)) {
+          mergedRecent.add(local);
+        }
+      }
+      await storage.saveRecentTracksLocalOnly(mergedRecent.take(30).toList());
+
+      if (decoded['musicLanguage'] is String && (decoded['musicLanguage'] as String).isNotEmpty) {
+        final lang = decoded['musicLanguage'] as String;
+        musicLanguageNotifier.value = lang;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_musicLanguageKey, lang);
+      }
+
+      // Sync last played track + position using web-compatible `playbackSession` schema
+      final sessionRaw = decoded['playbackSession'] ?? decoded['playbackState'];
+      if (sessionRaw is Map<String, dynamic>) {
+        final cloudUpdated =
+            (sessionRaw['savedAt'] as num?)?.toInt() ??
+            (sessionRaw['updatedAtMs'] as num?)?.toInt() ??
+            0;
+        final posMs = sessionRaw['positionMs'] is num
+            ? (sessionRaw['positionMs'] as num).toInt()
+            : (((sessionRaw['position'] as num?)?.toDouble() ?? 0) * 1000).round();
+        final prefs = await SharedPreferences.getInstance();
+        final localRaw = prefs.getString('seeder_last_playback_v1');
+        int localUpdated = 0;
+        if (localRaw != null && localRaw.isNotEmpty) {
+          try {
+            final localPb = jsonDecode(localRaw) as Map<String, dynamic>;
+            localUpdated = (localPb['updatedAtMs'] as num?)?.toInt() ?? 0;
+          } catch (_) {}
+        }
+        if (cloudUpdated > localUpdated && sessionRaw['track'] is Map<String, dynamic>) {
+          final normalized = {
+            'track': sessionRaw['track'],
+            'positionMs': posMs,
+            'updatedAtMs': cloudUpdated,
+          };
+          await prefs.setString('seeder_last_playback_v1', jsonEncode(normalized));
+          lastPlaybackNotifier.value = (
+            track: MusicTrack.fromJson(sessionRaw['track'] as Map<String, dynamic>),
+            positionMs: posMs,
+            updatedAtMs: cloudUpdated,
+          );
+        }
+      }
+
+      lastSyncedAtNotifier.value = DateTime.now();
+      isSyncingNotifier.value = false;
+
+      if (mergedPlaylists.length > cloudPlaylists.length || mergedLikes.length > cloudLikes.length) {
+        pushToCloud(
+          playlists: mergedPlaylists,
+          likedTracks: mergedLikes,
+          recentTracks: mergedRecent.take(30).toList(),
+        );
+      }
+
+      return true;
+    } catch (e) {
+      lastSyncErrorNotifier.value = 'Sync error: ${e.toString()}';
+      isSyncingNotifier.value = false;
+      return false;
+    }
+  }
+
+  Future<void> pushPlaybackState(MusicTrack track, int positionMs) async {
+    if (userNotifier.value == null) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    await pushToCloud(
+      playbackSession: {
+        'track': track.toJson(),
+        'position': positionMs / 1000.0,
+        'positionMs': positionMs,
+        'savedAt': nowMs,
+        'deviceId': 'android_mobile',
+        'deviceName': 'Seeder Android',
+      },
+    );
+  }
+
+  Future<bool> pushToCloud({
+    CloudUserProfile? profile,
+    List<Playlist>? playlists,
+    List<MusicTrack>? likedTracks,
+    List<MusicTrack>? recentTracks,
+    String? musicLanguage,
+    Map<String, dynamic>? playbackSession,
+  }) async {
+    final userId = profile?.id ?? userNotifier.value?.id;
+    if (userId == null || userId.isEmpty) return false;
+
+    final fields = <String, dynamic>{};
+    final updateMask = <String>[];
+
+    if (profile != null) {
+      fields['profile'] = _toFirestoreValue(profile.toJson());
+      updateMask.add('profile');
+    }
+    if (playlists != null) {
+      fields['playlists'] = _toFirestoreValue(playlists.map((p) => p.toJson()).toList());
+      updateMask.add('playlists');
+    }
+    if (likedTracks != null) {
+      fields['likedTracks'] = _toFirestoreValue(likedTracks.map((t) => t.toJson()).toList());
+      updateMask.add('likedTracks');
+    }
+    if (recentTracks != null) {
+      fields['recentTracks'] = _toFirestoreValue(recentTracks.take(50).map((t) => t.toJson()).toList());
+      updateMask.add('recentTracks');
+    }
+    if (musicLanguage != null) {
+      fields['musicLanguage'] = _toFirestoreValue(musicLanguage);
+      updateMask.add('musicLanguage');
+    }
+    if (playbackSession != null) {
+      fields['playbackSession'] = _toFirestoreValue(playbackSession);
+      updateMask.add('playbackSession');
+    }
+
+    if (fields.isEmpty) return false;
+
+    fields['updatedAt'] = {'timestampValue': DateTime.now().toUtc().toIso8601String()};
+    updateMask.add('updatedAt');
+
+    try {
+      final headers = await _firestoreHeaders();
+      var res = await http
+          .patch(
+            _userDocUri(userId, updateFields: updateMask),
+            headers: headers,
+            body: jsonEncode({'fields': fields}),
+          )
+          .timeout(const Duration(seconds: 8));
+
+      // Retry without stale Authorization header on 401/403 (matching pullFromCloud behavior)
+      if ((res.statusCode == 401 || res.statusCode == 403) && headers.containsKey('Authorization')) {
+        res = await http
+            .patch(
+              _userDocUri(userId, updateFields: updateMask),
+              headers: const {'Content-Type': 'application/json'},
+              body: jsonEncode({'fields': fields}),
+            )
+            .timeout(const Duration(seconds: 8));
+      }
+
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        lastSyncedAtNotifier.value = DateTime.now();
+        lastSyncErrorNotifier.value = null;
+        return true;
+      }
+      lastSyncErrorNotifier.value = 'Sync error (${res.statusCode})';
+      return false;
+    } catch (_) {
+      lastSyncErrorNotifier.value = 'Network error during sync';
+      return false;
+    }
+  }
+
+  static Map<String, dynamic> _toFirestoreValue(dynamic value) {
+    if (value == null) return {'nullValue': null};
+    if (value is bool) return {'booleanValue': value};
+    if (value is int) return {'integerValue': value.toString()};
+    if (value is double) return {'doubleValue': value};
+    if (value is String) return {'stringValue': value};
+    if (value is List) {
+      return {
+        'arrayValue': {
+          'values': value.map(_toFirestoreValue).toList(),
+        }
+      };
+    }
+    if (value is Map) {
+      final mapped = <String, dynamic>{};
+      value.forEach((k, v) {
+        if (v != null) {
+          mapped[k.toString()] = _toFirestoreValue(v);
+        }
+      });
+      return {
+        'mapValue': {'fields': mapped}
+      };
+    }
+    return {'stringValue': value.toString()};
+  }
+
+  static dynamic _fromFirestoreValue(dynamic raw) {
+    if (raw is! Map<String, dynamic>) return null;
+    if (raw.containsKey('nullValue')) return null;
+    if (raw.containsKey('booleanValue')) return raw['booleanValue'];
+    if (raw.containsKey('integerValue')) return int.tryParse(raw['integerValue'].toString()) ?? 0;
+    if (raw.containsKey('doubleValue')) return (raw['doubleValue'] as num).toDouble();
+    if (raw.containsKey('stringValue')) return raw['stringValue'];
+    if (raw.containsKey('timestampValue')) return raw['timestampValue'];
+    if (raw.containsKey('arrayValue')) {
+      final values = (raw['arrayValue'] as Map<String, dynamic>?)?['values'] as List<dynamic>? ?? [];
+      return values.map(_fromFirestoreValue).toList();
+    }
+    if (raw.containsKey('mapValue')) {
+      final fields = (raw['mapValue'] as Map<String, dynamic>?)?['fields'] as Map<String, dynamic>? ?? {};
+      final out = <String, dynamic>{};
+      fields.forEach((k, v) {
+        out[k] = _fromFirestoreValue(v);
+      });
+      return out;
+    }
+    return null;
+  }
+}

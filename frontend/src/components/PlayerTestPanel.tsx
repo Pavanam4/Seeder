@@ -33,9 +33,16 @@ import {
   Video,
 } from 'lucide-react';
 import { fetchSyncedLyrics, type LyricLine } from '../services/lyrics';
-import { searchTracks } from '../services/api';
+import {
+  searchTracks,
+  resolveTrackStream,
+  getDirectVideoId,
+  getTrackStreamCacheKey,
+  TRACK_STREAM_CACHE,
+} from '../services/api';
 import { MusicQualityMenu, getQualityLabel } from './MusicQualityMenu';
 import { mobileBackgroundPlay } from '../services/mobileBackgroundPlay';
+import { getOfflineTrack, getOfflineAudioUrl } from '../services/offlineStorage';
 
 declare global {
   interface Window {
@@ -130,12 +137,22 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
     const progressTimerRef = useRef<number | null>(null);
     const lastLoadedVideoIdRef = useRef<string | null>(null);
     const initialSeekAppliedRef = useRef<boolean>(false);
+    const offlineAudioRef = useRef<HTMLAudioElement | null>(null);
+    const isOfflinePlayingRef = useRef<boolean>(false);
+    const [isOfflinePlaying, setIsOfflinePlaying] = useState<boolean>(false);
 
     // Dynamic stream resolver for tracks with browse/playlist IDs or non-embeddable flags
     const [resolvedVideoId, setResolvedVideoId] = useState<string | null>(null);
     const [isResolvingStream, setIsResolvingStream] = useState<boolean>(false);
     const onTrackResolvedRef = useRef(onTrackResolved);
     onTrackResolvedRef.current = onTrackResolved;
+    const resolveAbortRef = useRef<AbortController | null>(null);
+    const resolveSeqRef = useRef<number>(0);
+    const isSwitchingTrackRef = useRef<boolean>(false);
+    const isPlayerReadyRef = useRef<boolean>(false);
+    const latestResolvedVideoIdRef = useRef<string | null>(null);
+    latestResolvedVideoIdRef.current = resolvedVideoId;
+    const stuckRecoveryTimerRef = useRef<number | null>(null);
 
     // Music Quality Popover State
     const [showQualityMenu, setShowQualityMenu] = useState(false);
@@ -158,23 +175,26 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
       relatedSectionRef.current?.scrollIntoView({ behavior: 'smooth' });
     };
 
-    // Fetch related music for scroll-to-discover section
+    // Fetch related music for scroll-to-discover section (only when expanded, debounced)
     useEffect(() => {
-      if (!selectedTrack) {
-        setRelatedTracks([]);
+      if (!selectedTrack || !isExpanded) {
+        if (!selectedTrack) setRelatedTracks([]);
         return;
       }
       let isCurrent = true;
-      setIsLoadingRelated(true);
-      const queryTarget = selectedTrack.artist ? `${selectedTrack.artist} top songs` : selectedTrack.title;
-      searchTracks(queryTarget, 1, 12, 'ytmusicapi', 'songs')
-        .then((res) => {
-          if (isCurrent) {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => {
+        if (!isCurrent) return;
+        setIsLoadingRelated(true);
+        const queryTarget = selectedTrack.artist ? `${selectedTrack.artist} top songs` : selectedTrack.title;
+        searchTracks(queryTarget, 1, 12, 'ytmusicapi', 'songs', controller.signal)
+          .then((res) => {
+            if (!isCurrent) return;
             const filtered = res.items.filter((t) => t.id !== selectedTrack.id);
             if (filtered.length > 0) {
               setRelatedTracks(filtered);
             } else {
-              searchTracks('Trending Hits', 1, 10, 'ytmusicapi', 'songs')
+              searchTracks('Trending Hits', 1, 10, 'ytmusicapi', 'songs', controller.signal)
                 .then((fb) => {
                   if (isCurrent && fb.items.length > 0) {
                     setRelatedTracks(fb.items);
@@ -182,28 +202,29 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
                 })
                 .catch(() => {});
             }
-          }
-        })
-        .catch((err) => {
-          console.warn('Could not fetch related tracks in expanded mode:', err);
-          if (isCurrent) {
-            searchTracks('Top Hits', 1, 8, 'ytmusicapi', 'songs')
+          })
+          .catch((err) => {
+            if (err?.name === 'AbortError' || !isCurrent) return;
+            console.warn('Could not fetch related tracks in expanded mode:', err);
+            searchTracks('Top Hits', 1, 8, 'ytmusicapi', 'songs', controller.signal)
               .then((fb) => {
                 if (isCurrent && fb.items.length > 0) {
                   setRelatedTracks(fb.items);
                 }
               })
               .catch(() => {});
-          }
-        })
-        .finally(() => {
-          if (isCurrent) setIsLoadingRelated(false);
-        });
+          })
+          .finally(() => {
+            if (isCurrent) setIsLoadingRelated(false);
+          });
+      }, 350);
 
       return () => {
         isCurrent = false;
+        window.clearTimeout(timer);
+        controller.abort();
       };
-    }, [selectedTrack?.id, selectedTrack?.artist, selectedTrack?.title]);
+    }, [selectedTrack?.id, selectedTrack?.artist, selectedTrack?.title, isExpanded]);
 
     // Callbacks stored in refs to avoid re-triggering effects
     const onPlayerStateChangeRef = useRef(onPlayerStateChange);
@@ -260,6 +281,13 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
             Math.max(0, Math.round(volumeRef.current * multiplier))
           );
           internalPlayerRef.current.setVolume?.(calibratedVolume);
+        }
+
+        if (offlineAudioRef.current) {
+          offlineAudioRef.current.muted = isMutedRef.current;
+          offlineAudioRef.current.volume = isMutedRef.current
+            ? 0
+            : Math.min(1, Math.max(0, volumeRef.current / 100));
         }
       } catch (e) {}
     }, []);
@@ -467,7 +495,7 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
       }
     }, []);
 
-    // Fetch synchronized lyrics whenever selected track changes
+    // Fetch synchronized lyrics whenever selected track changes (debounced for rapid skipping)
     useEffect(() => {
       if (!selectedTrack) {
         setLyrics([]);
@@ -475,27 +503,31 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
       }
 
       let isCurrent = true;
-      setIsLoadingLyrics(true);
+      const timer = window.setTimeout(() => {
+        if (!isCurrent) return;
+        setIsLoadingLyrics(true);
 
-      fetchSyncedLyrics(
-        selectedTrack.title,
-        selectedTrack.artist,
-        selectedTrack.durationSeconds || duration || 0
-      )
-        .then((res) => {
-          if (isCurrent) {
-            setLyrics(res.lines);
-          }
-        })
-        .catch((err) => {
-          console.warn('Lyrics fetch failed:', err);
-        })
-        .finally(() => {
-          if (isCurrent) setIsLoadingLyrics(false);
-        });
+        fetchSyncedLyrics(
+          selectedTrack.title,
+          selectedTrack.artist,
+          selectedTrack.durationSeconds || duration || 0
+        )
+          .then((res) => {
+            if (isCurrent) {
+              setLyrics(res.lines);
+            }
+          })
+          .catch((err) => {
+            if (isCurrent) console.warn('Lyrics fetch failed:', err);
+          })
+          .finally(() => {
+            if (isCurrent) setIsLoadingLyrics(false);
+          });
+      }, 220);
 
       return () => {
         isCurrent = false;
+        window.clearTimeout(timer);
       };
     }, [selectedTrack?.id, selectedTrack?.title, selectedTrack?.artist]);
 
@@ -539,23 +571,20 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
           break;
         case 1:
           stateName = 'PLAYING';
+          isSwitchingTrackRef.current = false;
           userInitiatedPauseRef.current = false;
           onPlayerErrorChangeRef.current(null);
           applyLockedVolume();
           break;
         case 2:
           stateName = 'PAUSED';
-          if (!userInitiatedPauseRef.current && isPlayingRef.current) {
-            // Unintended pause triggered by tab switch, browser minimize, or viewport change
+          if (!userInitiatedPauseRef.current && isPlayingRef.current && !isSwitchingTrackRef.current) {
+            // Unintended pause triggered by tab switch, browser minimize, or screen lock
             try {
               internalPlayerRef.current?.playVideo?.();
             } catch (e) {}
-
             // In mobile / background tabs, NEVER report PAUSED if user didn't explicitly pause!
-            // Reporting PAUSED would set isPlaying to false, killing background audio and MediaSession.
-            if (document.hidden) {
-              return;
-            }
+            return;
           }
           break;
         case 3:
@@ -572,11 +601,16 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
       onPlayerStateChangeRef.current(stateName);
     }, []);
 
+    const selectedTrackRef = useRef(selectedTrack);
+    selectedTrackRef.current = selectedTrack;
+
     const handleError = useCallback((event: any) => {
       const errorCode = event.data;
       let title = 'Playback Error';
       let description = 'Unable to play this audio stream directly.';
       let isEmbedRestricted = false;
+      const currentTrackSnapshot = selectedTrackRef.current;
+      const currentVid = latestResolvedVideoIdRef.current;
 
       switch (errorCode) {
         case 2:
@@ -597,12 +631,13 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
           description = 'The copyright owner does not allow direct streaming of this specific video.';
           isEmbedRestricted = true;
           // Attempt automatic stream fallback for restricted embed:
-          if (selectedTrack) {
-            const fallbackQuery = `${selectedTrack.title} ${selectedTrack.artist || ''} audio`.trim();
+          if (currentTrackSnapshot) {
+            const fallbackQuery = `${currentTrackSnapshot.title} ${currentTrackSnapshot.artist || ''} audio`.trim();
             searchTracks(fallbackQuery, 1, 5, 'ytmusicapi', 'songs')
               .then((res) => {
+                if (selectedTrackRef.current?.id !== currentTrackSnapshot.id) return;
                 const alt = res.items.find(
-                  (t) => t.id && t.id.length === 11 && t.id !== resolvedVideoId && !t.id.startsWith('MPRE')
+                  (t) => t.id && t.id.length === 11 && t.id !== currentVid && !t.id.startsWith('MPRE')
                 );
                 if (alt) {
                   setResolvedVideoId(alt.id);
@@ -620,107 +655,168 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
         description,
         isEmbedRestricted,
       });
-    }, [selectedTrack, resolvedVideoId]);
+    }, []);
 
-    // Stream ID Resolution: Direct 11-char ID or Auto-resolve via search
+    // Stream ID Resolution: Direct 11-char ID or Auto-resolve via search or Local Offline Cache
     useEffect(() => {
+      let isCurrent = true;
+      const seq = ++resolveSeqRef.current;
+
+      // Cancel any previous in-flight search/resolution immediately
+      resolveAbortRef.current?.abort();
+      const controller = new AbortController();
+      resolveAbortRef.current = controller;
+
+      if (stuckRecoveryTimerRef.current) {
+        window.clearTimeout(stuckRecoveryTimerRef.current);
+        stuckRecoveryTimerRef.current = null;
+      }
+
+      // Suppress PAUSED auto-resume while switching tracks
+      isSwitchingTrackRef.current = true;
+
+      // Immediately silence any previous playing track while switching
+      try {
+        internalPlayerRef.current?.pauseVideo?.();
+        if (offlineAudioRef.current) {
+          offlineAudioRef.current.pause();
+        }
+      } catch (e) {}
+
       if (!selectedTrack) {
         setResolvedVideoId(null);
         setIsResolvingStream(false);
         lastLoadedVideoIdRef.current = null;
+        isOfflinePlayingRef.current = false;
+        setIsOfflinePlaying(false);
+        isSwitchingTrackRef.current = false;
         return;
       }
 
-      const trackId = selectedTrack.id;
-      const isDirectVideoId =
-        trackId &&
-        trackId.length === 11 &&
-        !trackId.startsWith('MPRE') &&
-        !trackId.startsWith('OLAK') &&
-        !trackId.startsWith('VL') &&
-        !trackId.includes(' ') &&
-        selectedTrack.isEmbeddableCandidate !== false;
+      let debounceTimer: number | null = null;
 
-      if (isDirectVideoId) {
-        setResolvedVideoId(trackId);
-        setIsResolvingStream(false);
-        return;
-      }
-
-      // Track ID is an album/browse ID or non-embeddable candidate: dynamically resolve to a playable 11-char video ID
-      let isCurrent = true;
-      setIsResolvingStream(true);
-      onPlayerStateChangeRef.current('BUFFERING');
-      onPlayerErrorChangeRef.current(null);
-
-      const query = `${selectedTrack.title} ${selectedTrack.artist || ''}`.trim();
-
-      searchTracks(query, 1, 5, 'ytmusicapi', 'songs')
-        .then((res) => {
-          if (!isCurrent) return;
-          const match = res.items.find(
-            (t) => t.id && t.id.length === 11 && !t.id.startsWith('MPRE') && !t.id.startsWith('OLAK')
-          );
-          if (match) {
-            setResolvedVideoId(match.id);
+      // 1. Check if track is available in local offline storage (IndexedDB)
+      getOfflineTrack(selectedTrack.id)
+        .then((offlineItem) => {
+          if (!isCurrent || resolveSeqRef.current !== seq) return;
+          if (offlineItem && offlineItem.audioBlob && offlineItem.audioBlob.size > 250000) {
+            const blobUrl = URL.createObjectURL(offlineItem.audioBlob);
+            if (offlineAudioRef.current) {
+              offlineAudioRef.current.src = blobUrl;
+              offlineAudioRef.current.currentTime =
+                initialStartTime && initialStartTime > 0 && !initialSeekAppliedRef.current
+                  ? initialStartTime
+                  : 0;
+              initialSeekAppliedRef.current = true;
+              offlineAudioRef.current.play().catch(() => {});
+            }
+            isOfflinePlayingRef.current = true;
+            isSwitchingTrackRef.current = false;
+            setIsOfflinePlaying(true);
+            setResolvedVideoId(null);
             setIsResolvingStream(false);
-            onTrackResolvedRef.current?.({
-              ...selectedTrack,
-              id: match.id,
-              duration: match.duration || selectedTrack.duration,
-              durationSeconds: match.durationSeconds || selectedTrack.durationSeconds,
-              thumbnailUrl: match.thumbnailUrl || selectedTrack.thumbnailUrl,
-              youtubeUrl: match.youtubeUrl || `https://www.youtube.com/watch?v=${match.id}`,
-              isEmbeddableCandidate: true,
-            });
-          } else {
-            return searchTracks(query, 1, 5, 'ytmusicapi');
+            onPlayerStateChangeRef.current('PLAYING');
+            onPlayerErrorChangeRef.current(null);
+            return;
           }
-        })
-        .then((fallbackRes) => {
-          if (!isCurrent || !fallbackRes) return;
-          const match = fallbackRes.items.find(
-            (t) => t.id && t.id.length === 11 && !t.id.startsWith('MPRE')
-          );
-          if (match) {
-            setResolvedVideoId(match.id);
-            setIsResolvingStream(false);
-            onTrackResolvedRef.current?.({
-              ...selectedTrack,
-              id: match.id,
-              duration: match.duration || selectedTrack.duration,
-              durationSeconds: match.durationSeconds || selectedTrack.durationSeconds,
-              thumbnailUrl: match.thumbnailUrl || selectedTrack.thumbnailUrl,
-              youtubeUrl: match.youtubeUrl || `https://www.youtube.com/watch?v=${match.id}`,
-              isEmbeddableCandidate: true,
-            });
-          } else {
+
+          // If device is offline and no offline track exists:
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            isSwitchingTrackRef.current = false;
             setIsResolvingStream(false);
             onPlayerStateChangeRef.current('UNSTARTED');
             onPlayerErrorChangeRef.current({
               code: 2,
-              title: 'Track Unavailable',
-              description: `Could not find an active stream for "${selectedTrack.title}".`,
+              title: 'Offline Mode',
+              description: `"${selectedTrack.title}" has not been downloaded for offline playback.`,
               isEmbedRestricted: false,
             });
+            return;
           }
+
+          // Not offline: proceed with online YouTube player
+          isOfflinePlayingRef.current = false;
+          setIsOfflinePlaying(false);
+
+          const directId = getDirectVideoId(selectedTrack);
+          if (directId) {
+            setResolvedVideoId(directId);
+            setIsResolvingStream(false);
+            return;
+          }
+
+          const cacheKey = getTrackStreamCacheKey(selectedTrack);
+          const cached = TRACK_STREAM_CACHE.get(cacheKey) || TRACK_STREAM_CACHE.get(selectedTrack.id);
+          if (cached) {
+            setResolvedVideoId(cached.id);
+            setIsResolvingStream(false);
+            onTrackResolvedRef.current?.({
+              ...selectedTrack,
+              id: cached.id,
+              duration: cached.duration || selectedTrack.duration,
+              durationSeconds: cached.durationSeconds || selectedTrack.durationSeconds,
+              thumbnailUrl: cached.thumbnailUrl || selectedTrack.thumbnailUrl,
+              youtubeUrl: cached.youtubeUrl || `https://www.youtube.com/watch?v=${cached.id}`,
+              isEmbeddableCandidate: true,
+            });
+            return;
+          }
+
+          // Clear stale video ID so switching back to a previous track always reloads cleanly
+          setResolvedVideoId(null);
+          lastLoadedVideoIdRef.current = null;
+          setIsResolvingStream(true);
+          onPlayerStateChangeRef.current('BUFFERING');
+          onPlayerErrorChangeRef.current(null);
+
+          // Short debounce (120ms) so rapid skipping cancels intermediate network lookups
+          debounceTimer = window.setTimeout(() => {
+            if (!isCurrent || resolveSeqRef.current !== seq || controller.signal.aborted) return;
+
+            resolveTrackStream(selectedTrack, controller.signal)
+              .then((resolved) => {
+                if (!isCurrent || resolveSeqRef.current !== seq || controller.signal.aborted) return;
+                if (resolved) {
+                  setResolvedVideoId(resolved.id);
+                  setIsResolvingStream(false);
+                  onTrackResolvedRef.current?.(resolved);
+                } else {
+                  isSwitchingTrackRef.current = false;
+                  setIsResolvingStream(false);
+                  onPlayerStateChangeRef.current('UNSTARTED');
+                  onPlayerErrorChangeRef.current({
+                    code: 2,
+                    title: 'Track Unavailable',
+                    description: `Could not find an active stream for "${selectedTrack.title}".`,
+                    isEmbedRestricted: false,
+                  });
+                }
+              })
+              .catch((err) => {
+                if (!isCurrent || resolveSeqRef.current !== seq || controller.signal.aborted) return;
+                isSwitchingTrackRef.current = false;
+                setIsResolvingStream(false);
+                onPlayerStateChangeRef.current('UNSTARTED');
+                onPlayerErrorChangeRef.current({
+                  code: 2,
+                  title: 'Playback Error',
+                  description: err?.message || 'Error resolving audio stream.',
+                  isEmbedRestricted: false,
+                });
+              });
+          }, 120);
         })
-        .catch((err) => {
-          if (!isCurrent) return;
-          setIsResolvingStream(false);
-          onPlayerStateChangeRef.current('UNSTARTED');
-          onPlayerErrorChangeRef.current({
-            code: 2,
-            title: 'Playback Error',
-            description: err?.message || 'Error resolving audio stream.',
-            isEmbedRestricted: false,
-          });
-        });
+        .catch(() => {});
 
       return () => {
         isCurrent = false;
+        if (debounceTimer !== null) {
+          window.clearTimeout(debounceTimer);
+        }
+        controller.abort();
       };
-    }, [selectedTrack?.id, selectedTrack?.title, selectedTrack?.artist]);
+    }, [selectedTrack?.id, selectedTrack?.title, selectedTrack?.artist, initialStartTime]);
+
 
     // Initialize or load video with highest bitrate possible & controls: 0 (No YouTube UI)
     useEffect(() => {
@@ -729,12 +825,39 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
       const trackId = resolvedVideoId;
 
       if (lastLoadedVideoIdRef.current === trackId) {
+        // If same video was already loaded (e.g. paused during switch), ensure it plays if expected
+        if (isPlayingRef.current && isPlayerReadyRef.current) {
+          try {
+            const pState = internalPlayerRef.current?.getPlayerState?.();
+            if (pState !== 1 && pState !== 3) {
+              internalPlayerRef.current?.playVideo?.();
+            }
+          } catch {}
+        }
+        isSwitchingTrackRef.current = false;
         return;
       }
 
       lastLoadedVideoIdRef.current = trackId;
 
+      const scheduleStuckRecovery = () => {
+        if (stuckRecoveryTimerRef.current) {
+          window.clearTimeout(stuckRecoveryTimerRef.current);
+        }
+        stuckRecoveryTimerRef.current = window.setTimeout(() => {
+          stuckRecoveryTimerRef.current = null;
+          if (!isPlayingRef.current || userInitiatedPauseRef.current || !isPlayerReadyRef.current) return;
+          try {
+            const pState = internalPlayerRef.current?.getPlayerState?.();
+            if (pState === -1 || pState === 5 || pState === 2) {
+              internalPlayerRef.current?.playVideo?.();
+            }
+          } catch {}
+        }, 700);
+      };
+
       if (!internalPlayerRef.current) {
+        isPlayerReadyRef.current = false;
         internalPlayerRef.current = new window.YT.Player('yt-player-target', {
           height: '100%',
           width: '100%',
@@ -757,6 +880,8 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
           },
           events: {
             onReady: (event: any) => {
+              isPlayerReadyRef.current = true;
+              isSwitchingTrackRef.current = false;
               try {
                 event.target.setPlaybackQuality(quality || 'highres');
                 if (isMutedRef.current) {
@@ -765,11 +890,25 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
                   event.target.unMute();
                   event.target.setVolume(volumeRef.current);
                 }
+                // If user already switched to another track while IFrame was booting, load the latest one
+                const latestId = latestResolvedVideoIdRef.current;
+                if (latestId && latestId !== trackId && typeof event.target.loadVideoById === 'function') {
+                  lastLoadedVideoIdRef.current = latestId;
+                  event.target.loadVideoById({
+                    videoId: latestId,
+                    startSeconds: 0,
+                    suggestedQuality: quality || 'highres',
+                  });
+                  scheduleStuckRecovery();
+                  return;
+                }
                 if (initialStartTime && initialStartTime > 0 && !initialSeekAppliedRef.current) {
                   initialSeekAppliedRef.current = true;
                   event.target.seekTo(initialStartTime, true);
                 }
-                event.target.playVideo();
+                if (isPlayingRef.current) {
+                  event.target.playVideo();
+                }
               } catch (e) {
                 console.warn('Autoplay error:', e);
               }
@@ -778,25 +917,24 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
             onError: handleError,
           },
         });
-      } else {
+      } else if (isPlayerReadyRef.current && typeof internalPlayerRef.current.loadVideoById === 'function') {
         try {
-          if (typeof internalPlayerRef.current.loadVideoById === 'function') {
-            const startSec =
-              initialStartTime && initialStartTime > 0 && !initialSeekAppliedRef.current
-                ? Math.floor(initialStartTime)
-                : 0;
-            if (startSec > 0) {
-              initialSeekAppliedRef.current = true;
-            }
-
-            internalPlayerRef.current.loadVideoById({
-              videoId: trackId,
-              startSeconds: startSec,
-              suggestedQuality: quality || 'highres',
-            });
-            applyLockedVolume();
-            internalPlayerRef.current.playVideo();
+          const startSec =
+            initialStartTime && initialStartTime > 0 && !initialSeekAppliedRef.current
+              ? Math.floor(initialStartTime)
+              : 0;
+          if (startSec > 0) {
+            initialSeekAppliedRef.current = true;
           }
+
+          isSwitchingTrackRef.current = false;
+          internalPlayerRef.current.loadVideoById({
+            videoId: trackId,
+            startSeconds: startSec,
+            suggestedQuality: quality || 'highres',
+          });
+          applyLockedVolume();
+          scheduleStuckRecovery();
         } catch (e) {
           console.warn('Video switch error:', e);
         }
@@ -825,6 +963,19 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
               const curVol = internalPlayerRef.current.getVolume();
               if (curVol !== undefined && Math.abs(curVol - volumeRef.current) > 1) {
                 internalPlayerRef.current.setVolume(volumeRef.current);
+              }
+            }
+
+            // Background recovery: if still marked playing but browser paused iframe, resume it
+            if (
+              !isOfflinePlayingRef.current &&
+              isPlayingRef.current &&
+              !userInitiatedPauseRef.current &&
+              typeof internalPlayerRef.current.getPlayerState === 'function'
+            ) {
+              const pState = internalPlayerRef.current.getPlayerState();
+              if (pState === 2) {
+                internalPlayerRef.current.playVideo?.();
               }
             }
           } catch {
@@ -880,12 +1031,20 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
           mobileBackgroundPlay.startKeepAlive(() => {
             if (isPlayingRef.current && !userInitiatedPauseRef.current) {
               try {
-                internalPlayerRef.current?.playVideo?.();
+                if (isOfflinePlayingRef.current) {
+                  offlineAudioRef.current?.play();
+                } else {
+                  internalPlayerRef.current?.playVideo?.();
+                }
               } catch (e) {}
             }
           });
           try {
-            internalPlayerRef.current?.playVideo?.();
+            if (isOfflinePlayingRef.current) {
+              offlineAudioRef.current?.play();
+            } else {
+              internalPlayerRef.current?.playVideo?.();
+            }
           } catch (e) {
             console.warn('Play error:', e);
           }
@@ -894,7 +1053,11 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
           userInitiatedPauseRef.current = true;
           mobileBackgroundPlay.stopKeepAlive();
           try {
-            internalPlayerRef.current?.pauseVideo?.();
+            if (isOfflinePlayingRef.current) {
+              offlineAudioRef.current?.pause();
+            } else {
+              internalPlayerRef.current?.pauseVideo?.();
+            }
           } catch (e) {
             console.warn('Pause error:', e);
           }
@@ -903,22 +1066,34 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
           userInitiatedPauseRef.current = true;
           mobileBackgroundPlay.stopKeepAlive();
           try {
-            internalPlayerRef.current?.stopVideo?.();
-            internalPlayerRef.current?.pauseVideo?.();
-            lastLoadedVideoIdRef.current = null;
+            if (isOfflinePlayingRef.current && offlineAudioRef.current) {
+              offlineAudioRef.current.pause();
+              offlineAudioRef.current.currentTime = 0;
+            } else {
+              internalPlayerRef.current?.stopVideo?.();
+              internalPlayerRef.current?.pauseVideo?.();
+              lastLoadedVideoIdRef.current = null;
+            }
           } catch (e) {
             console.warn('Stop error:', e);
           }
         },
         seek: (seconds: number) => {
           try {
-            internalPlayerRef.current?.seekTo?.(seconds, true);
+            if (isOfflinePlayingRef.current && offlineAudioRef.current) {
+              offlineAudioRef.current.currentTime = seconds;
+            } else {
+              internalPlayerRef.current?.seekTo?.(seconds, true);
+            }
           } catch (e) {
             console.warn('Seek error:', e);
           }
         },
         setVolume: (vol: number) => {
           try {
+            if (offlineAudioRef.current) {
+              offlineAudioRef.current.volume = isMutedRef.current ? 0 : Math.min(1, Math.max(0, vol / 100));
+            }
             internalPlayerRef.current?.setVolume?.(vol);
           } catch (e) {
             console.warn('Volume error:', e);
@@ -926,6 +1101,9 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
         },
         toggleMute: (muted: boolean) => {
           try {
+            if (offlineAudioRef.current) {
+              offlineAudioRef.current.muted = muted;
+            }
             if (muted) {
               internalPlayerRef.current?.mute?.();
             } else {
@@ -1446,6 +1624,53 @@ export const PlayerTestPanel = forwardRef<PlayerHandle, PlayerTestPanelProps>(
             )}
           </div>
         )}
+
+        {/* Dedicated Offline & Background Native HTML5 Audio Pipeline */}
+        <audio
+          ref={offlineAudioRef}
+          style={{ display: 'none' }}
+          preload="auto"
+          onTimeUpdate={() => {
+            if (isOfflinePlayingRef.current && offlineAudioRef.current) {
+              const cur = offlineAudioRef.current.currentTime || 0;
+              const tot = offlineAudioRef.current.duration || 0;
+              onTimeUpdateRef.current(cur, tot);
+            }
+          }}
+          onEnded={() => {
+            if (isOfflinePlayingRef.current) {
+              if (repeatModeRef.current === 'one' && offlineAudioRef.current) {
+                offlineAudioRef.current.currentTime = 0;
+                offlineAudioRef.current.play().catch(() => {});
+                onPlayerStateChangeRef.current('PLAYING');
+              } else {
+                onTrackEndedRef.current();
+              }
+            }
+          }}
+          onPlay={() => {
+            if (isOfflinePlayingRef.current) {
+              userInitiatedPauseRef.current = false;
+              onPlayerStateChangeRef.current('PLAYING');
+              onPlayerErrorChangeRef.current(null);
+            }
+          }}
+          onPause={() => {
+            if (isOfflinePlayingRef.current && userInitiatedPauseRef.current) {
+              onPlayerStateChangeRef.current('PAUSED');
+            }
+          }}
+          onError={() => {
+            if (isOfflinePlayingRef.current) {
+              onPlayerErrorChangeRef.current({
+                code: 5,
+                title: 'Offline Playback Error',
+                description: 'Could not play offline cached audio stream.',
+                isEmbedRestricted: false,
+              });
+            }
+          }}
+        />
       </div>
     );
   }
