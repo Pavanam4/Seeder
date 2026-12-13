@@ -19,6 +19,7 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { SettingsView } from './components/SettingsView';
 import { AuthModal } from './components/AuthModal';
 import { MobileQrApprovalView } from './components/MobileQrApprovalView';
+import { CarModeOverlay } from './components/CarModeOverlay';
 import type {
   MusicTrack,
   YTPlayerStateName,
@@ -133,6 +134,9 @@ export function App() {
     loadPinnedPlaylists(loadCurrentUser()?.id)
   );
   const [newReleases, setNewReleases] = useState<MusicTrack[]>([]);
+
+  // Car Mode full-screen overlay state
+  const [isCarMode, setIsCarMode] = useState<boolean>(false);
 
   // Toast Notification State
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -1640,6 +1644,7 @@ export function App() {
                   }
                 }}
                 onOpenSettings={() => navigateTo('settings')}
+                onOpenCarMode={() => setIsCarMode(true)}
                 languageTracks={languageTracks}
                 isLanguageLoading={isLanguageLoading}
                 madeForYouTracks={madeForYouTracks}
@@ -1823,6 +1828,7 @@ export function App() {
                 onLogout={handleLogout}
                 likedTracksCount={likedTracks.length}
                 playlistsCount={playlists.length}
+                onOpenCarMode={() => setIsCarMode(true)}
               />
             )}
           </main>
@@ -2069,6 +2075,30 @@ export function App() {
           onToggleQueue={() => setShowQueue(!showQueue)}
         />
       )}
+
+      {/* Full-Screen Driver-Friendly Car Mode Overlay */}
+      <CarModeOverlay
+        isOpen={isCarMode}
+        onClose={() => setIsCarMode(false)}
+        currentTrack={currentTrack}
+        isPlaying={isPlaying}
+        playerState={playerState}
+        currentTime={currentTime}
+        duration={duration}
+        isShuffle={isShuffle}
+        repeatMode={repeatMode}
+        isLiked={currentTrack ? likedTrackIds.has(currentTrack.id) : false}
+        onTogglePlay={handleTogglePlay}
+        onPrevTrack={handlePrevTrack}
+        onNextTrack={() => handleNextTrack(true)}
+        onSeek={handleSeek}
+        onToggleShuffle={() => {
+          setIsShuffle(!isShuffle);
+          showToast(!isShuffle ? 'Shuffle turned on' : 'Shuffle turned off');
+        }}
+        onCycleRepeat={handleCycleRepeat}
+        onToggleLike={(t) => handleToggleLike(t)}
+      />
 
       {/* Fixed Mobile Bottom Navigation Bar (No Premium Button, 4 Essential Tabs) */}
       <MobileBottomNav

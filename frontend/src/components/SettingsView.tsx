@@ -15,6 +15,8 @@ import {
   ArrowRight,
   Headphones,
   CheckCircle2,
+  Car,
+  Download,
 } from 'lucide-react';
 import type { ThemePalette, AudioQuality, AudioNormalizationMode, UserProfile } from '../types';
 
@@ -33,6 +35,7 @@ interface SettingsViewProps {
   onLogout?: () => void;
   likedTracksCount?: number;
   playlistsCount?: number;
+  onOpenCarMode?: () => void;
 }
 
 type SettingsCategory = 'account' | 'themes' | 'language' | 'quality' | 'normalization';
@@ -156,6 +159,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onLogout,
   likedTracksCount = 0,
   playlistsCount = 0,
+  onOpenCarMode,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsCategory>('account');
   const [copiedUid, setCopiedUid] = useState(false);
@@ -188,6 +192,39 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             Manage your account authentication, cloud playback synchronization, streaming fidelity, and acoustics
           </p>
         </div>
+      </div>
+
+      {/* Quick Actions: Car Mode & Android App Download */}
+      <div className="settings-quick-actions-row">
+        {onOpenCarMode && (
+          <button
+            type="button"
+            className="settings-quick-pill is-car"
+            onClick={onOpenCarMode}
+          >
+            <span className="settings-quick-icon is-car">
+              <Car size={18} />
+            </span>
+            <span className="settings-quick-text">
+              <strong>Car Mode</strong>
+              <small>Large driver-friendly player</small>
+            </span>
+          </button>
+        )}
+        <a
+          href="https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="settings-quick-pill is-download"
+        >
+          <span className="settings-quick-icon is-download">
+            <Download size={18} />
+          </span>
+          <span className="settings-quick-text">
+            <strong>Get Android App</strong>
+            <small>Direct APK • PC coming soon</small>
+          </span>
+        </a>
       </div>
 
       {/* Main Settings Body */}

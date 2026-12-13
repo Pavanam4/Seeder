@@ -13,6 +13,7 @@ import {
   Radio,
   Sparkles,
   Loader2,
+  Car,
 } from 'lucide-react';
 import type { Playlist, MusicTrack, ThemePalette } from '../types';
 import { searchTracks } from '../services/api';
@@ -123,6 +124,7 @@ interface HomeViewProps {
   onOpenLiked: () => void;
   onExploreQuery: (query: string, filter?: string) => void;
   onOpenSettings?: () => void;
+  onOpenCarMode?: () => void;
 }
 
 const FALLBACK_ARTWORK = DEFAULT_ALBUM_ART;
@@ -182,6 +184,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenLiked,
   onExploreQuery,
   onOpenSettings,
+  onOpenCarMode,
 }) => {
   // Compact dynamic greeting
   const getGreeting = () => {
@@ -354,12 +357,40 @@ export const HomeView: React.FC<HomeViewProps> = ({
     <div className="spotify-home-container">
       {/* Compact Header: Single-Row Greeting & Streamlined Language Changer */}
       <div className="home-compact-header">
+        {/* Mobile-only optimized top bar (avatar + greeting + Car Mode + Download dropdown) */}
+        <div className="mobile-home-top-bar">
+          <div className="mobile-home-top-left">
+            <div
+              className="mobile-header-avatar"
+              onClick={onOpenSettings}
+              role="button"
+              tabIndex={0}
+              title="Profile & Settings"
+              aria-label="Profile and Settings"
+            >
+              <span>P</span>
+            </div>
+            <span className="mobile-home-greeting-text">{getGreeting()}</span>
+          </div>
+          <div className="mobile-home-top-actions">
+            {onOpenCarMode && (
+              <button
+                type="button"
+                className="mobile-car-mode-pill"
+                onClick={onOpenCarMode}
+                aria-label="Open Car Mode"
+                title="Car Mode"
+              >
+                <Car size={15} />
+              </button>
+            )}
+            <DownloadMenu compact />
+          </div>
+        </div>
+
         <div className="home-greeting-area">
           <h1 className="home-greeting-heading">{getGreeting()}</h1>
           <span className="home-greeting-badge">Personalized Mix</span>
-          <div className="mobile-home-download-slot">
-            <DownloadMenu compact />
-          </div>
         </div>
 
         {/* Redesigned Streamlined Language & Region Selector */}
