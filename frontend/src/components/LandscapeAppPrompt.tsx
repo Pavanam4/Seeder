@@ -36,15 +36,18 @@ export const LandscapeAppPrompt: React.FC = () => {
   return (
     <div className="landscape-app-prompt" role="dialog" aria-modal="true" aria-label="Download Seeder App">
       <div className="landscape-app-card">
-        <div className="landscape-app-icon-badge">
-          <Smartphone size={32} />
-        </div>
-
-        <div className="landscape-app-text">
-          <h2>Download Seeder App to use this view</h2>
-          <p>
-            Landscape &amp; Car Mode work best in the native Android app — with offline downloads and background playback.
-          </p>
+        <div className="landscape-app-left">
+          <div className="landscape-app-icon-badge">
+            <Smartphone size={26} />
+          </div>
+          <div className="landscape-app-text">
+            <h2>Get Seeder for Landscape</h2>
+            <p>Full Car Mode, offline downloads &amp; background playback.</p>
+            <span className="landscape-pc-soon">
+              <Monitor size={12} />
+              PC App Coming Soon
+            </span>
+          </div>
         </div>
 
         <div className="landscape-app-actions">
@@ -54,23 +57,17 @@ export const LandscapeAppPrompt: React.FC = () => {
             rel="noopener noreferrer"
             className="landscape-app-download-btn"
           >
-            <Download size={18} />
-            <span>Download App (v{meta.version} • {meta.sizeMB})</span>
+            <Download size={16} />
+            <span>Download APK</span>
           </a>
-
-          <div className="landscape-app-subrow">
-            <span className="landscape-pc-soon">
-              <Monitor size={13} />
-              PC App Coming Soon
-            </span>
-            <button
-              type="button"
-              className="landscape-app-dismiss-btn"
-              onClick={() => setDismissed(true)}
-            >
-              Continue on Web
-            </button>
-          </div>
+          <span className="landscape-app-meta">v{meta.version} • {meta.sizeMB}</span>
+          <button
+            type="button"
+            className="landscape-app-dismiss-btn"
+            onClick={() => setDismissed(true)}
+          >
+            Continue on Web
+          </button>
         </div>
       </div>
     </div>

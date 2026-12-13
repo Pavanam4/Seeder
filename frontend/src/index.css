@@ -18256,3 +18256,115 @@ button {
     padding: 4px 8px;
   }
 }
+
+/* ==========================================================================
+   Polished Horizontal Landscape App Prompt & Clean Left Rail Label Fix
+   ========================================================================== */
+@media (orientation: landscape) and (max-height: 560px) {
+  /* Never show text label inside the narrow vertical left rail */
+  .mobile-bottom-nav .mobile-nav-item .mobile-nav-label,
+  .mobile-bottom-nav .mobile-nav-item.is-active .mobile-nav-label {
+    display: none !important;
+  }
+
+  .mobile-bottom-nav .mobile-nav-item.is-active {
+    flex: 0 0 auto !important;
+    width: 38px !important;
+    height: 38px !important;
+    padding: 0 !important;
+  }
+
+  /* Cover the entire viewport cleanly above rail & player */
+  .landscape-app-prompt {
+    z-index: 2000 !important;
+    padding: 12px 20px !important;
+    background: #07070d !important;
+    background-image: radial-gradient(circle at 18% 50%, rgba(124, 58, 237, 0.22), transparent 55%) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .landscape-app-card {
+    width: min(640px, 100%) !important;
+    max-height: calc(100dvh - 24px) !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    text-align: left !important;
+    gap: 20px !important;
+    padding: 18px 22px !important;
+    border-radius: 22px !important;
+    background: #13121c !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65) !important;
+    overflow: hidden !important;
+  }
+
+  .landscape-app-left {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .landscape-app-icon-badge {
+    width: 50px !important;
+    height: 50px !important;
+    border-radius: 15px !important;
+    flex-shrink: 0;
+  }
+
+  .landscape-app-text {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .landscape-app-text h2 {
+    margin: 0 !important;
+    font-size: 1.08rem !important;
+    line-height: 1.2 !important;
+  }
+
+  .landscape-app-text p {
+    margin: 0 !important;
+    font-size: 0.78rem !important;
+    line-height: 1.35 !important;
+    color: rgba(255, 255, 255, 0.64) !important;
+  }
+
+  .landscape-pc-soon {
+    margin-top: 2px;
+    font-size: 0.7rem !important;
+    color: rgba(255, 255, 255, 0.45) !important;
+  }
+
+  .landscape-app-actions {
+    width: auto !important;
+    flex-shrink: 0;
+    align-items: center !important;
+    gap: 5px !important;
+    margin-top: 0 !important;
+  }
+
+  .landscape-app-download-btn {
+    padding: 10px 20px !important;
+    font-size: 0.84rem !important;
+    box-shadow: none !important;
+    white-space: nowrap !important;
+  }
+
+  .landscape-app-meta {
+    font-size: 0.68rem;
+    color: rgba(255, 255, 255, 0.5);
+    font-weight: 600;
+  }
+
+  .landscape-app-dismiss-btn {
+    font-size: 0.72rem !important;
+    padding: 2px 6px !important;
+    opacity: 0.85;
+  }
+}
