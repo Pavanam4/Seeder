@@ -6,6 +6,7 @@ import {
   LogIn,
 } from 'lucide-react';
 import type { ThemePalette, ViewType, UserProfile } from '../types';
+import { DownloadMenu } from './DownloadMenu';
 
 interface TopNavProps {
   currentView: ViewType;
@@ -85,8 +86,10 @@ export const TopNav: React.FC<TopNavProps> = ({
         </span>
       </div>
 
-      {/* Right: User Profile / Sign In */}
+      {/* Right: Download Menu & User Profile / Sign In */}
       <div className="top-nav-right-group">
+        <DownloadMenu />
+
         {/* User Profile or Sign In Button */}
         {currentUser ? (
           <div

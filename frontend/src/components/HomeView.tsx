@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { DownloadMenu } from './DownloadMenu';
 import {
   Play,
   Heart,
@@ -356,6 +357,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="home-greeting-area">
           <h1 className="home-greeting-heading">{getGreeting()}</h1>
           <span className="home-greeting-badge">Personalized Mix</span>
+          <div className="mobile-home-download-slot">
+            <DownloadMenu compact />
+          </div>
         </div>
 
         {/* Redesigned Streamlined Language & Region Selector */}

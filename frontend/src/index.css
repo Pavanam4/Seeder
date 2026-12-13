@@ -16941,3 +16941,201 @@ button {
   border: 1px solid rgba(255, 255, 255, 0.08);
   line-height: 1.4;
 }
+
+/* ==========================================================================
+   Animated Download Dropdown Menu (Desktop PC & Mobile/Android)
+   ========================================================================== */
+.dl-menu-root {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  z-index: 120;
+}
+
+.dl-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(139, 92, 246, 0.38);
+  background: rgba(139, 92, 246, 0.14);
+  color: #f3e8ff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: background 0.2s ease, border-color 0.2s ease, transform 0.18s ease, box-shadow 0.2s ease;
+  white-space: nowrap;
+}
+
+.dl-trigger-btn:hover,
+.dl-trigger-btn.is-open {
+  background: rgba(139, 92, 246, 0.26);
+  border-color: rgba(167, 139, 250, 0.72);
+  box-shadow: 0 4px 18px rgba(139, 92, 246, 0.28);
+  transform: translateY(-1px);
+}
+
+.dl-trigger-chevron {
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dl-trigger-chevron.is-rotated {
+  transform: rotate(180deg);
+}
+
+.dl-dropdown-panel {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 280px;
+  padding: 10px;
+  border-radius: 18px;
+  background: rgba(18, 17, 29, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(139, 92, 246, 0.12);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  transform-origin: top right;
+  opacity: 0;
+  transform: translateY(-8px) scale(0.95);
+  pointer-events: none;
+  transition: opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1), transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dl-dropdown-panel.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.dl-dropdown-header {
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.45);
+  padding: 4px 10px 8px;
+}
+
+.dl-option-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 13px;
+  text-decoration: none;
+  color: #fff;
+  transition: background 0.18s ease, transform 0.16s ease;
+}
+
+.dl-option-row.is-android:hover {
+  background: rgba(29, 185, 84, 0.13);
+  transform: translateX(2px);
+}
+
+.dl-option-row.is-disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+
+.dl-option-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dl-option-icon.is-android {
+  background: rgba(29, 185, 84, 0.18);
+  color: #4ade80;
+}
+
+.dl-option-icon.is-pc {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.dl-option-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.dl-option-title {
+  font-size: 0.87rem;
+  font-weight: 700;
+  color: #fff;
+  line-height: 1.25;
+}
+
+.dl-option-meta {
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.56);
+  margin-top: 2px;
+}
+
+.dl-option-action {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dl-option-divider {
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+  margin: 6px 8px;
+}
+
+.dl-soon-badge {
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.78);
+  flex-shrink: 0;
+}
+
+/* Mobile-only Home slot (hidden on desktop where TopNav already shows it) */
+.mobile-home-download-slot {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .mobile-home-download-slot {
+    display: inline-flex;
+    margin-left: auto;
+  }
+
+  .home-greeting-area {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .dl-menu-root.is-compact .dl-trigger-btn {
+    padding: 5px 11px;
+    font-size: 0.76rem;
+    gap: 5px;
+  }
+
+  .dl-dropdown-panel {
+    width: min(275px, calc(100vw - 24px));
+    right: 0;
+  }
+}
