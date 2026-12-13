@@ -17702,3 +17702,189 @@ button {
     height: 60px;
   }
 }
+
+/* ==========================================================================
+   App-Style Floating Pill Bottom Switcher (Portrait) & Left Rail (Landscape)
+   ========================================================================== */
+@media (max-width: 768px) {
+  .mobile-bottom-nav {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    position: fixed !important;
+    left: 14px !important;
+    right: 14px !important;
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px)) !important;
+    width: auto !important;
+    height: 60px !important;
+    padding: 6px !important;
+    gap: 4px !important;
+    border-radius: 999px !important;
+    background: rgba(20, 19, 30, 0.96) !important;
+    border: 1px solid rgba(255, 255, 255, 0.09) !important;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65) !important;
+    backdrop-filter: blur(22px) !important;
+    -webkit-backdrop-filter: blur(22px) !important;
+    z-index: 300 !important;
+  }
+
+  .mobile-nav-item {
+    flex: 1 1 auto !important;
+    height: 46px !important;
+    flex-direction: row !important;
+    gap: 6px !important;
+    padding: 0 10px !important;
+    border-radius: 999px !important;
+    color: rgba(255, 255, 255, 0.62) !important;
+    background: transparent !important;
+    transition: background 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.2s ease,
+      transform 0.16s ease !important;
+  }
+
+  .mobile-nav-item .mobile-nav-label {
+    display: none !important;
+    font-size: 0.78rem !important;
+    font-weight: 800 !important;
+    white-space: nowrap !important;
+  }
+
+  .mobile-nav-item.is-active {
+    flex: 1.55 1 auto !important;
+    background: #ffffff !important;
+    color: #14131e !important;
+    box-shadow: 0 4px 16px rgba(255, 255, 255, 0.22) !important;
+  }
+
+  .mobile-nav-item.is-active .mobile-nav-label {
+    display: inline !important;
+    color: #14131e !important;
+  }
+
+  .mobile-nav-item.is-active .mobile-nav-icon {
+    color: #14131e !important;
+  }
+
+  /* Float MiniPlayer cleanly above the pill bottom switcher */
+  .pro-bottom-player {
+    left: 14px !important;
+    right: 14px !important;
+    bottom: calc(78px + env(safe-area-inset-bottom, 0px)) !important;
+    width: auto !important;
+    border-radius: 26px !important;
+    background: rgba(20, 19, 30, 0.96) !important;
+    border: 1px solid rgba(255, 255, 255, 0.09) !important;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.58) !important;
+    overflow: hidden !important;
+  }
+}
+
+/* Mobile Landscape (phones rotated sideways: e.g. 844x390, 915x412) */
+@media (orientation: landscape) and (max-height: 560px) {
+  /* Hide desktop sidebar & extra stacked chrome so songs have full vertical room */
+  .pro-sidebar,
+  .sidebar {
+    display: none !important;
+  }
+
+  .pro-top-nav {
+    display: none !important;
+  }
+
+  .mobile-home-top-bar {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 10px;
+    margin-bottom: 10px;
+    padding: 4px 2px 0;
+  }
+
+  .home-greeting-area {
+    display: none !important;
+  }
+
+  .home-lang-changer-wrapper .mobile-header-avatar {
+    display: none !important;
+  }
+
+  /* Push main content right of the floating left rail & above compact MiniPlayer */
+  .main-content,
+  .pro-main-content,
+  .content-scroll-area {
+    margin-left: 0 !important;
+    padding-left: 80px !important;
+    padding-right: 14px !important;
+    padding-bottom: 72px !important;
+  }
+
+  /* Left Floating Vertical Dark Pill Rail (matching Android app landscape Car Mode) */
+  .mobile-bottom-nav {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    position: fixed !important;
+    top: 10px !important;
+    bottom: 10px !important;
+    left: 10px !important;
+    right: auto !important;
+    width: 58px !important;
+    height: auto !important;
+    padding: 10px 6px !important;
+    gap: 10px !important;
+    border-radius: 30px !important;
+    background: rgba(20, 19, 30, 0.96) !important;
+    border: 1px solid rgba(255, 255, 255, 0.09) !important;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65) !important;
+    backdrop-filter: blur(22px) !important;
+    -webkit-backdrop-filter: blur(22px) !important;
+    z-index: 300 !important;
+  }
+
+  .mobile-nav-item {
+    width: 44px !important;
+    height: 44px !important;
+    flex: 0 0 auto !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    color: rgba(255, 255, 255, 0.62) !important;
+    background: transparent !important;
+  }
+
+  .mobile-nav-item .mobile-nav-label {
+    display: none !important;
+  }
+
+  .mobile-nav-item.is-active {
+    background: #ffffff !important;
+    color: #14131e !important;
+    box-shadow: 0 4px 16px rgba(255, 255, 255, 0.24) !important;
+  }
+
+  .mobile-nav-item.is-active .mobile-nav-icon {
+    color: #14131e !important;
+  }
+
+  /* Compact Floating Pill MiniPlayer docked beside the left rail */
+  .pro-bottom-player {
+    position: fixed !important;
+    left: 80px !important;
+    right: 12px !important;
+    bottom: 8px !important;
+    width: auto !important;
+    height: 50px !important;
+    min-height: 50px !important;
+    padding: 4px 14px !important;
+    border-radius: 26px !important;
+    background: rgba(20, 19, 30, 0.96) !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.62) !important;
+    overflow: hidden !important;
+    z-index: 290 !important;
+  }
+}
