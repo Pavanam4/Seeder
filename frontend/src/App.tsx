@@ -20,6 +20,7 @@ import { SettingsView } from './components/SettingsView';
 import { AuthModal } from './components/AuthModal';
 import { MobileQrApprovalView } from './components/MobileQrApprovalView';
 import { CarModeOverlay } from './components/CarModeOverlay';
+import { LandscapeAppPrompt } from './components/LandscapeAppPrompt';
 import type {
   MusicTrack,
   YTPlayerStateName,
@@ -2081,6 +2082,9 @@ export function App() {
           onToggleQueue={() => setShowQueue(!showQueue)}
         />
       )}
+
+      {/* Prompt mobile web users in landscape to download the native Android app */}
+      <LandscapeAppPrompt />
 
       {/* Full-Screen Driver-Friendly Car Mode Overlay */}
       <CarModeOverlay
