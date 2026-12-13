@@ -17888,3 +17888,242 @@ button {
     z-index: 290 !important;
   }
 }
+
+/* ==========================================================================
+   Compact Mobile Cross-Device Notification & Deep Landscape Optimization
+   ========================================================================== */
+@media (max-width: 768px) {
+  .continuous-sync-banner {
+    position: fixed !important;
+    left: 14px !important;
+    right: 14px !important;
+    bottom: calc(146px + env(safe-area-inset-bottom, 0px)) !important;
+    top: auto !important;
+    padding: 8px 10px 8px 12px !important;
+    border-radius: 16px !important;
+    gap: 8px !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    max-width: calc(100vw - 28px) !important;
+    background: rgba(20, 19, 30, 0.96) !important;
+    border: 1px solid rgba(139, 92, 246, 0.28) !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55) !important;
+    z-index: 320 !important;
+  }
+
+  .continuous-sync-info {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    gap: 2px !important;
+  }
+
+  .continuous-sync-badge {
+    font-size: 0.68rem !important;
+    font-weight: 700 !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+
+  .continuous-sync-title {
+    font-size: 0.76rem !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+
+  .continuous-sync-actions {
+    flex-shrink: 0 !important;
+    gap: 6px !important;
+  }
+
+  .continuous-sync-resume-btn {
+    padding: 5px 11px !important;
+    font-size: 0.72rem !important;
+    border-radius: 999px !important;
+    white-space: nowrap !important;
+  }
+
+  .continuous-sync-close-btn {
+    width: 24px !important;
+    height: 24px !important;
+    border-radius: 999px !important;
+  }
+}
+
+/* Deep Mobile Landscape Optimization: Cards, Left Rail, Sync Banner & Expanded Song Mode */
+@media (orientation: landscape) and (max-height: 560px) {
+  .main-content,
+  .pro-main-content,
+  .content-scroll-area {
+    padding-left: 68px !important;
+    padding-right: 12px !important;
+    padding-bottom: 64px !important;
+  }
+
+  /* Sleek compact left vertical rail */
+  .mobile-bottom-nav {
+    top: 8px !important;
+    bottom: 8px !important;
+    left: 8px !important;
+    width: 50px !important;
+    padding: 8px 4px !important;
+    gap: 6px !important;
+    border-radius: 26px !important;
+  }
+
+  .mobile-nav-item {
+    width: 38px !important;
+    height: 38px !important;
+  }
+
+  .mobile-nav-item .mobile-nav-icon {
+    width: 19px !important;
+    height: 19px !important;
+  }
+
+  /* Compact MiniPlayer pill beside rail */
+  .pro-bottom-player {
+    left: 68px !important;
+    right: 10px !important;
+    bottom: 8px !important;
+    height: 46px !important;
+    min-height: 46px !important;
+  }
+
+  /* Compact cross-device notification pill in landscape */
+  .continuous-sync-banner {
+    position: fixed !important;
+    left: 68px !important;
+    right: 12px !important;
+    bottom: 60px !important;
+    top: auto !important;
+    max-width: 420px !important;
+    margin-left: auto !important;
+    padding: 6px 10px !important;
+    border-radius: 14px !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 8px !important;
+    z-index: 320 !important;
+  }
+
+  .continuous-sync-badge {
+    font-size: 0.65rem !important;
+  }
+
+  .continuous-sync-title {
+    font-size: 0.72rem !important;
+  }
+
+  .continuous-sync-resume-btn {
+    padding: 4px 10px !important;
+    font-size: 0.7rem !important;
+  }
+
+  /* Compact Home top bar & cards so multiple shelves/cards fit cleanly */
+  .spotify-home-container {
+    padding: 4px 0 18px !important;
+  }
+
+  .mobile-home-top-bar {
+    margin-bottom: 6px !important;
+    padding: 2px 0 0 !important;
+  }
+
+  .mobile-home-greeting-text {
+    font-size: 0.98rem !important;
+  }
+
+  .home-lang-pill {
+    padding: 4px 10px !important;
+    font-size: 0.72rem !important;
+  }
+
+  .home-section-header,
+  .shelf-header {
+    margin: 8px 0 6px !important;
+  }
+
+  .home-section-title,
+  .shelf-title {
+    font-size: 0.95rem !important;
+  }
+
+  .music-media-card,
+  .home-media-card {
+    width: 118px !important;
+    min-width: 118px !important;
+    padding: 7px !important;
+    border-radius: 12px !important;
+  }
+
+  .media-card-artwork {
+    border-radius: 9px !important;
+  }
+
+  .media-card-title {
+    font-size: 0.74rem !important;
+    line-height: 1.2 !important;
+  }
+
+  .media-card-subtitle {
+    font-size: 0.66rem !important;
+  }
+
+  .home-quick-grid,
+  .quick-access-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  /* Expanded Song Opened Mode — sleek 2-column landscape layout */
+  .audio-engine-root.theater-expanded-active {
+    padding: 8px 16px 10px !important;
+    overflow: hidden !important;
+  }
+
+  .theater-expanded-active .theater-top-bar,
+  .theater-expanded-active .theater-header {
+    min-height: 36px !important;
+    padding: 2px 0 6px !important;
+  }
+
+  .theater-expanded-active .theater-center-stage {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 24px !important;
+    height: calc(100vh - 60px) !important;
+    max-height: calc(100dvh - 60px) !important;
+    padding: 0 12px !important;
+    overflow: hidden !important;
+  }
+
+  .theater-expanded-active .theater-artwork-container,
+  .theater-expanded-active .theater-video-container,
+  .theater-expanded-active .theater-media-box {
+    max-width: min(44vw, 250px) !important;
+    max-height: calc(100dvh - 96px) !important;
+    border-radius: 18px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .theater-expanded-active .theater-info-controls,
+  .theater-expanded-active .theater-side-panel,
+  .theater-expanded-active .theater-right-pane {
+    flex: 1 1 auto !important;
+    max-width: 440px !important;
+    min-width: 0 !important;
+  }
+
+  .theater-expanded-active .theater-track-title {
+    font-size: 1.25rem !important;
+  }
+
+  .theater-expanded-active .theater-track-artist {
+    font-size: 0.85rem !important;
+  }
+}

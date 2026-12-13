@@ -153,6 +153,7 @@ export function App() {
 
   // Continuous Cross-Device Sync State (Listening notice from another phone or laptop)
   const [remoteSessionNotice, setRemoteSessionNotice] = useState<PlaybackSession | null>(null);
+  const remoteNoticeDismissedUntilRef = useRef<number>(0);
 
   // Continuous Playback Persistence State
   const initialPlaybackSession = useRef<PlaybackSession | null>(loadPlaybackSession());
@@ -392,7 +393,8 @@ export function App() {
       if (
         cloudData.playbackSession?.track?.id &&
         cloudData.playbackSession.deviceId !== getDeviceId() &&
-        Date.now() - (cloudData.playbackSession.savedAt || 0) < 86400000
+        Date.now() - (cloudData.playbackSession.savedAt || 0) < 86400000 &&
+        Date.now() >= remoteNoticeDismissedUntilRef.current
       ) {
         setRemoteSessionNotice(cloudData.playbackSession);
       }
@@ -2023,15 +2025,19 @@ export function App() {
                   }
                   showToast(`Resumed "${remoteSessionNotice.track.title}" from other device!`, 'success');
                 }
+                remoteNoticeDismissedUntilRef.current = Date.now() + 60 * 60 * 1000;
                 setRemoteSessionNotice(null);
               }}
             >
-              Continue Playing
+              Resume
             </button>
             <button
               type="button"
               className="continuous-sync-close-btn"
-              onClick={() => setRemoteSessionNotice(null)}
+              onClick={() => {
+                remoteNoticeDismissedUntilRef.current = Date.now() + 60 * 60 * 1000;
+                setRemoteSessionNotice(null);
+              }}
               aria-label="Dismiss banner"
             >
               <X size={14} />
