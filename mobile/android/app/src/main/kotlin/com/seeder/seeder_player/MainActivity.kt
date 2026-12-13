@@ -60,6 +60,17 @@ class MainActivity : AudioServiceActivity() {
                             result.error("INVALID_URL", "URL is empty", null)
                         }
                     }
+                    "showNotification" -> {
+                        val id = call.argument<Int>("id") ?: 5001
+                        val title = call.argument<String>("title") ?: "Seeder"
+                        val body = call.argument<String>("body") ?: ""
+                        if (body.isNotBlank()) {
+                            SeederBackgroundCheckService.showNotification(this, id, title, body)
+                            result.success(true)
+                        } else {
+                            result.success(false)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -67,6 +78,8 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SeederBackgroundCheckService.ensureChannel(this)
+        SeederBackgroundCheckService.schedule(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED

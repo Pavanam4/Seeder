@@ -4,18 +4,21 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class AppUpdateInfo {
   final String version;
   final int buildNumber;
   final String apkUrl;
   final String notes;
+  final String sizeLabel;
 
   const AppUpdateInfo({
     required this.version,
     required this.buildNumber,
     required this.apkUrl,
     required this.notes,
+    this.sizeLabel = '',
   });
 
   factory AppUpdateInfo.fromJson(Map<String, dynamic> json) {
@@ -24,6 +27,19 @@ class AppUpdateInfo {
       buildNumber: (json['buildNumber'] as num?)?.toInt() ?? 0,
       apkUrl: (json['apkUrl'] ?? '').toString().trim(),
       notes: (json['notes'] ?? '').toString().trim(),
+      sizeLabel: (json['sizeMB'] ?? json['apkSize'] ?? '').toString().trim(),
+    );
+  }
+
+  factory AppUpdateInfo.fromFirestoreFields(Map<String, dynamic> fields) {
+    String getStr(String k) => (fields[k]?['stringValue'] ?? '').toString().trim();
+    int getInt(String k) => int.tryParse((fields[k]?['integerValue'] ?? '').toString()) ?? 0;
+    return AppUpdateInfo(
+      version: getStr('version'),
+      buildNumber: getInt('buildNumber'),
+      apkUrl: getStr('apkUrl'),
+      notes: getStr('notes'),
+      sizeLabel: getStr('sizeMB'),
     );
   }
 }
@@ -32,6 +48,8 @@ class UpdateService {
   static const String currentVersion = '1.6.1';
   static const int currentBuildNumber = 3;
   static const String _manifestUrl = 'https://seeder-07.vercel.app/version.json';
+  static const String _firestoreBase =
+      'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents';
   static const MethodChannel _channel = MethodChannel('com.seeder.seeder_player/updater');
 
   static final UpdateService _instance = UpdateService._internal();
@@ -54,26 +72,100 @@ class UpdateService {
     await checkForUpdates(silent: true);
   }
 
+  Future<void> showLocalNotification({
+    required int id,
+    required String title,
+    required String body,
+  }) async {
+    try {
+      await _channel.invokeMethod('showNotification', {
+        'id': id,
+        'title': title,
+        'body': body,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> checkAdminNotifications() async {
+    try {
+      final res = await http
+          .get(Uri.parse('$_firestoreBase/seeder_notifications?pageSize=5'))
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode != 200) return;
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final docs = data['documents'] as List? ?? [];
+      if (docs.isEmpty) return;
+
+      String newestId = '';
+      String newestTime = '';
+      String newestTitle = '';
+      String newestBody = '';
+      for (final d in docs) {
+        if (d is! Map) continue;
+        final id = (d['name']?.toString() ?? '').split('/').last;
+        final fields = d['fields'] as Map<String, dynamic>? ?? {};
+        final created = fields['createdAt']?['stringValue']?.toString() ?? '';
+        if (created.compareTo(newestTime) > 0) {
+          newestTime = created;
+          newestId = id;
+          newestTitle = fields['title']?['stringValue']?.toString() ?? 'Seeder';
+          newestBody = fields['body']?['stringValue']?.toString() ?? '';
+        }
+      }
+
+      if (newestId.isEmpty || newestBody.isEmpty) return;
+      final prefs = await SharedPreferences.getInstance();
+      final lastSeen = prefs.getString('seeder_last_notif_id') ?? '';
+      if (newestId != lastSeen) {
+        await showLocalNotification(id: 5002, title: newestTitle, body: newestBody);
+        await prefs.setString('seeder_last_notif_id', newestId);
+      }
+    } catch (_) {}
+  }
+
   Future<AppUpdateInfo?> checkForUpdates({bool silent = false}) async {
     if (isCheckingNotifier.value) return availableUpdateNotifier.value;
     isCheckingNotifier.value = true;
     if (!silent) statusMessageNotifier.value = null;
 
-    try {
-      final res = await http
-          .get(
-            Uri.parse('$_manifestUrl?t=${DateTime.now().millisecondsSinceEpoch}'),
-            headers: const {'Cache-Control': 'no-cache'},
-          )
-          .timeout(const Duration(seconds: 6));
+    // Check for any admin push notifications in parallel
+    checkAdminNotifications();
 
-      if (res.statusCode != 200) {
-        if (!silent) statusMessageNotifier.value = 'Could not check updates right now.';
-        return null;
+    try {
+      AppUpdateInfo? info;
+
+      // 1. Prefer live update config published from Seeder Admin Panel (Firestore)
+      try {
+        final fsRes = await http
+            .get(Uri.parse('$_firestoreBase/seeder_config/update'))
+            .timeout(const Duration(seconds: 5));
+        if (fsRes.statusCode == 200) {
+          final fsData = jsonDecode(fsRes.body) as Map<String, dynamic>;
+          final fields = fsData['fields'] as Map<String, dynamic>?;
+          if (fields != null && fields.isNotEmpty) {
+            info = AppUpdateInfo.fromFirestoreFields(fields);
+          }
+        }
+      } catch (_) {}
+
+      // 2. Fallback to hosted version.json manifest
+      if (info == null || info.apkUrl.isEmpty) {
+        final res = await http
+            .get(
+              Uri.parse('$_manifestUrl?t=${DateTime.now().millisecondsSinceEpoch}'),
+              headers: const {'Cache-Control': 'no-cache'},
+            )
+            .timeout(const Duration(seconds: 6));
+
+        if (res.statusCode != 200) {
+          if (!silent) statusMessageNotifier.value = 'Could not check updates right now.';
+          return null;
+        }
+
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        info = AppUpdateInfo.fromJson(data);
       }
 
-      final data = jsonDecode(res.body) as Map<String, dynamic>;
-      final info = AppUpdateInfo.fromJson(data);
       lastCheckedAtNotifier.value = DateTime.now();
 
       final hasNewBuild = info.buildNumber > currentBuildNumber;
@@ -82,7 +174,20 @@ class UpdateService {
 
       if ((hasNewBuild || hasNewVersion) && info.apkUrl.isNotEmpty) {
         availableUpdateNotifier.value = info;
-        if (!silent) statusMessageNotifier.value = 'Update v${info.version} is ready to download.';
+        final sizePart = info.sizeLabel.isNotEmpty ? ' (${info.sizeLabel})' : '';
+        if (!silent) statusMessageNotifier.value = 'Update v${info.version}$sizePart is ready to download.';
+
+        // Fire a standard Android notification once per new build
+        final prefs = await SharedPreferences.getInstance();
+        final lastNotified = prefs.getInt('seeder_last_notified_build') ?? 0;
+        if (info.buildNumber > lastNotified) {
+          await showLocalNotification(
+            id: 5001,
+            title: 'Seeder Update Available • v${info.version}',
+            body: 'Tap to open Seeder and install the new update$sizePart.',
+          );
+          await prefs.setInt('seeder_last_notified_build', info.buildNumber);
+        }
         return info;
       } else {
         availableUpdateNotifier.value = null;

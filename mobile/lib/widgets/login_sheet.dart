@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../screens/help_feedback_screen.dart';
 import '../screens/login_screen.dart';
 import '../screens/settings_screen.dart';
 import '../services/app_settings_service.dart';
@@ -198,6 +199,30 @@ class _ProfileMenuPage extends StatelessWidget {
                     Navigator.of(context).pop();
                   },
                 ),
+              ),
+              _MenuPillTile(
+                icon: Icons.help_outline_rounded,
+                iconColor: const Color(0xFFa78bfa),
+                title: 'Help & Feedback',
+                subtitle: 'Report a bug, song issue, or send an idea',
+                onTap: () {
+                  Navigator.of(context).push(
+                    PageRouteBuilder(
+                      transitionDuration: const Duration(milliseconds: 260),
+                      pageBuilder: (_, __, ___) => const HelpFeedbackScreen(),
+                      transitionsBuilder: (_, animation, __, child) {
+                        final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+                        return FadeTransition(
+                          opacity: curved,
+                          child: ScaleTransition(
+                            scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+                            child: child,
+                          ),
+                        );
+                      },
+                    ),
+                  );
+                },
               ),
             ],
           );

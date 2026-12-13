@@ -66,85 +66,244 @@ class MusicService {
         .trim();
   }
 
-  /// Resolve direct AAC/MP4 stream URLs from JioSaavn (respects Streaming Quality).
-  Future<List<Uri>> _fetchJioSaavnCandidates(String rawQuery) async {
-    final cleaned = _cleanSongQuery(rawQuery);
-    if (cleaned.isEmpty) return [];
+  /// Decode common HTML entities in API song titles.
+  String _decodeHtml(String input) {
+    return input
+        .replaceAll('&amp;', '&')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#039;', "'")
+        .replaceAll('&#39;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>');
+  }
 
-    // Try a shorter title-focused query too if the full query is very long
-    final words = cleaned.split(' ').where((w) => w.length > 1).toList();
-    final query = words.length > 6 ? words.take(6).join(' ') : cleaned;
+  /// Build ordered bitrate URLs on JioSaavn's fast unsigned `aac.saavncdn.com` CDN.
+  List<Uri> _buildSaavnQualityUrls(String baseUrlOrPath) {
+    final uri = Uri.tryParse(baseUrlOrPath);
+    if (uri == null || uri.path.isEmpty) return [];
+    final match = RegExp(r'^(.+)_\d+(\.mp4|\.m4a)$').firstMatch(uri.path);
+    final quality = AppSettingsService().streamingQualityNotifier.value;
+    final preferredOrder = quality == StreamingQuality.low
+        ? ['96', '48', '160', '320']
+        : quality == StreamingQuality.normal
+            ? ['160', '96', '320', '48']
+            : ['320', '160', '96', '48'];
 
-    final res = await http
-        .get(Uri.parse(
-          'https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${Uri.encodeComponent(query)}&limit=5',
-        ))
-        .timeout(const Duration(seconds: 8));
-    if (res.statusCode != 200) return [];
+    final urls = <Uri>[];
+    if (match != null) {
+      final prefix = match.group(1)!;
+      final ext = match.group(2)!;
+      for (final b in preferredOrder) {
+        urls.add(Uri.parse('https://aac.saavncdn.com${prefix}_$b$ext'));
+      }
+    } else {
+      urls.add(Uri.parse('https://aac.saavncdn.com${uri.path}'));
+    }
+    return urls;
+  }
 
-    final data = jsonDecode(res.body);
-    final results = data['data']?['results'] as List? ?? [];
-    if (results.isEmpty) return [];
+  /// Build candidate search queries from raw YouTube title/artist (most specific -> broadest).
+  List<String> _buildSearchQueries(String rawQuery) {
+    final queries = <String>[];
+    void addUnique(String q) {
+      final trimmed = q.trim();
+      if (trimmed.isNotEmpty && !queries.contains(trimmed)) {
+        queries.add(trimmed);
+      }
+    }
 
-    // Pick best matching result by overlapping words in title/artist
-    final queryTokens = words
+    // If rawQuery contains a separator like " - " or " | ", extract the song-title side first
+    final primarySegment = rawQuery.split(RegExp(r'\s*[-|•]\s*')).first;
+    final cleanedFull = _cleanSongQuery(rawQuery);
+    final cleanedPrimary = _cleanSongQuery(primarySegment);
+
+    final fullWords = cleanedFull.split(' ').where((w) => w.length > 1).toList();
+    if (fullWords.isNotEmpty) {
+      addUnique(fullWords.length > 6 ? fullWords.take(6).join(' ') : fullWords.join(' '));
+    }
+
+    final primaryWords = cleanedPrimary.split(' ').where((w) => w.length > 1).toList();
+    if (primaryWords.isNotEmpty) {
+      addUnique(primaryWords.length > 4 ? primaryWords.take(4).join(' ') : primaryWords.join(' '));
+      if (primaryWords.length > 2) {
+        addUnique(primaryWords.take(2).join(' '));
+      }
+      if (primaryWords.first.length >= 3) {
+        addUnique(primaryWords.first);
+      }
+    } else if (fullWords.length > 2) {
+      addUnique(fullWords.take(2).join(' '));
+    }
+
+    return queries;
+  }
+
+  /// Score how well a candidate song title/artist matches the cleaned search query tokens.
+  int _scoreMatch(String title, String subtitle, Set<String> queryTokens) {
+    final normTitle = _decodeHtml(title).toLowerCase();
+    final haystack = '$normTitle ${_decodeHtml(subtitle).toLowerCase()}';
+    var score = 0;
+    for (final tok in queryTokens) {
+      if (normTitle.contains(tok)) {
+        score += 3;
+      } else if (haystack.contains(tok)) {
+        score += 1;
+      }
+    }
+    return score;
+  }
+
+  /// Direct JioSaavn resolver (zero proxy, ~0.5-1s total, HTTP 206 unsigned `aac.saavncdn.com` CDN).
+  Future<List<Uri>> _fetchDirectJioSaavnCandidates(String rawQuery) async {
+    final queries = _buildSearchQueries(rawQuery);
+    if (queries.isEmpty) return [];
+
+    final allTokens = queries.first
+        .split(' ')
         .map((w) => w.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), ''))
         .where((w) => w.length >= 3)
         .toSet();
 
-    Map<String, dynamic>? best;
-    int bestScore = -1;
-    for (final item in results) {
-      if (item is! Map<String, dynamic>) continue;
-      final name = (item['name']?.toString() ?? '').toLowerCase();
-      final artists = (item['primaryArtists']?.toString() ?? '').toLowerCase();
-      final haystack = '$name $artists';
-      int score = 0;
-      for (final tok in queryTokens) {
-        if (name.contains(tok)) {
-          score += 3;
-        } else if (haystack.contains(tok)) {
-          score += 1;
+    for (final query in queries.take(3)) {
+      try {
+        final searchRes = await http
+            .get(
+              Uri.parse(
+                'https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&q=${Uri.encodeComponent(query)}&p=1&n=6',
+              ),
+              headers: const {
+                'User-Agent':
+                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36',
+              },
+            )
+            .timeout(const Duration(seconds: 5));
+        if (searchRes.statusCode != 200) continue;
+
+        final data = jsonDecode(searchRes.body);
+        final results = data['results'] as List? ?? [];
+        if (results.isEmpty) continue;
+
+        Map<String, dynamic>? best;
+        int bestScore = -1;
+        for (final item in results) {
+          if (item is! Map<String, dynamic>) continue;
+          final moreInfo = item['more_info'] as Map<String, dynamic>?;
+          final encUrl = moreInfo?['encrypted_media_url']?.toString() ?? '';
+          if (encUrl.isEmpty) continue;
+          final title = item['title']?.toString() ?? '';
+          final subtitle = item['subtitle']?.toString() ?? '';
+          final score = _scoreMatch(title, subtitle, allTokens);
+          if (score > bestScore) {
+            bestScore = score;
+            best = item;
+          }
         }
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        best = item;
+
+        // Accept best match if it shares at least one keyword (or on the final broadened retry, top result)
+        if (best == null) continue;
+        final isLastBroadRetry = query == queries.last && queries.length > 1;
+        if (allTokens.isNotEmpty && bestScore == 0 && !isLastBroadRetry) continue;
+
+        final encUrl = (best['more_info'] as Map<String, dynamic>)['encrypted_media_url'].toString();
+        final authRes = await http
+            .get(
+              Uri.parse(
+                'https://www.jiosaavn.com/api.php?__call=song.generateAuthToken&url=${Uri.encodeQueryComponent(encUrl)}&bitrate=160&api_version=4&_format=json&ctx=web6dot0&_marker=0',
+              ),
+              headers: const {
+                'User-Agent':
+                    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36',
+              },
+            )
+            .timeout(const Duration(seconds: 5));
+        if (authRes.statusCode != 200) continue;
+
+        final authData = jsonDecode(authRes.body);
+        final authUrl = authData['auth_url']?.toString() ?? '';
+        if (authUrl.isEmpty) continue;
+
+        final urls = _buildSaavnQualityUrls(authUrl);
+        if (urls.isNotEmpty) return urls;
+      } catch (_) {
+        // Try next broadened query
       }
     }
+    return [];
+  }
 
-    // Require at least a partial match so unrelated tracks don't play
-    if (best == null || (queryTokens.isNotEmpty && bestScore == 0)) return [];
+  /// Resolve direct AAC/MP4 stream URLs from JioSaavn (direct official API first, proxy fallback).
+  Future<List<Uri>> _fetchJioSaavnCandidates(String rawQuery) async {
+    final direct = await _fetchDirectJioSaavnCandidates(rawQuery);
+    if (direct.isNotEmpty) return direct;
 
-    final downloadUrls = best['downloadUrl'] as List? ?? [];
-    if (downloadUrls.isEmpty) return [];
+    final queries = _buildSearchQueries(rawQuery);
+    if (queries.isEmpty) return [];
 
-    final quality = AppSettingsService().streamingQualityNotifier.value;
-    final preferredOrder = quality == StreamingQuality.low
-        ? ['96kbps', '48kbps', '160kbps', '320kbps']
-        : quality == StreamingQuality.normal
-            ? ['160kbps', '96kbps', '320kbps', '48kbps']
-            : ['320kbps', '160kbps', '96kbps', '48kbps'];
+    final queryTokens = queries.first
+        .split(' ')
+        .map((w) => w.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), ''))
+        .where((w) => w.length >= 3)
+        .toSet();
 
-    final urls = <Uri>[];
-    for (final q in preferredOrder) {
-      for (final entry in downloadUrls) {
-        if (entry is Map &&
-            entry['quality']?.toString() == q &&
-            (entry['link']?.toString() ?? '').isNotEmpty) {
-          final uri = Uri.parse(entry['link'].toString());
-          if (!urls.contains(uri)) urls.add(uri);
+    for (final query in queries.take(2)) {
+      try {
+        final res = await http
+            .get(Uri.parse(
+              'https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${Uri.encodeComponent(query)}&limit=5',
+            ))
+            .timeout(const Duration(seconds: 7));
+        if (res.statusCode != 200) continue;
+
+        final data = jsonDecode(res.body);
+        final results = data['data']?['results'] as List? ?? [];
+        if (results.isEmpty) continue;
+
+        Map<String, dynamic>? best;
+        int bestScore = -1;
+        for (final item in results) {
+          if (item is! Map<String, dynamic>) continue;
+          final name = item['name']?.toString() ?? '';
+          final artists = item['primaryArtists']?.toString() ?? '';
+          final score = _scoreMatch(name, artists, queryTokens);
+          if (score > bestScore) {
+            bestScore = score;
+            best = item;
+          }
         }
-      }
+
+        if (best == null || (queryTokens.isNotEmpty && bestScore == 0)) continue;
+
+        final downloadUrls = best['downloadUrl'] as List? ?? [];
+        if (downloadUrls.isEmpty) continue;
+
+        final quality = AppSettingsService().streamingQualityNotifier.value;
+        final preferredOrder = quality == StreamingQuality.low
+            ? ['96kbps', '48kbps', '160kbps', '320kbps']
+            : quality == StreamingQuality.normal
+                ? ['160kbps', '96kbps', '320kbps', '48kbps']
+                : ['320kbps', '160kbps', '96kbps', '48kbps'];
+
+        final urls = <Uri>[];
+        for (final q in preferredOrder) {
+          for (final entry in downloadUrls) {
+            if (entry is Map &&
+                entry['quality']?.toString() == q &&
+                (entry['link']?.toString() ?? '').isNotEmpty) {
+              final uri = Uri.parse(entry['link'].toString());
+              if (!urls.contains(uri)) urls.add(uri);
+            }
+          }
+        }
+        for (final entry in downloadUrls.reversed) {
+          if (entry is Map && (entry['link']?.toString() ?? '').isNotEmpty) {
+            final uri = Uri.parse(entry['link'].toString());
+            if (!urls.contains(uri)) urls.add(uri);
+          }
+        }
+        if (urls.isNotEmpty) return urls;
+      } catch (_) {}
     }
-    // Append any remaining links as fallbacks
-    for (final entry in downloadUrls.reversed) {
-      if (entry is Map && (entry['link']?.toString() ?? '').isNotEmpty) {
-        final uri = Uri.parse(entry['link'].toString());
-        if (!urls.contains(uri)) urls.add(uri);
-      }
-    }
-    return urls;
+    return [];
   }
 
   /// High-performance multi-engine search:

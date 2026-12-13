@@ -83,13 +83,16 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   }
 
   Future<bool> _hasInternet() async {
-    try {
-      final result = await InternetAddress.lookup('google.com')
-          .timeout(const Duration(seconds: 2));
-      return result.isNotEmpty && result.first.rawAddress.isNotEmpty;
-    } catch (_) {
-      return false;
+    for (final host in const ['google.com', 'cloudflare.com', 'www.jiosaavn.com']) {
+      try {
+        final result = await InternetAddress.lookup(host)
+            .timeout(const Duration(seconds: 3));
+        if (result.isNotEmpty && result.first.rawAddress.isNotEmpty) {
+          return true;
+        }
+      } catch (_) {}
     }
+    return false;
   }
 
   Future<void> _restoreLastPlayback() async {
@@ -305,6 +308,45 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _emitCurrentState();
   }
 
+  /// Quickly verify a stream URL actually responds with 200/206 before handing it to ExoPlayer.
+  /// This prevents feeding dead/403/hanging URLs into just_audio (which can corrupt its state machine).
+  Future<bool> _preflightStreamUrl(Uri uri) async {
+    final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 4);
+    try {
+      final req = await client.getUrl(uri).timeout(const Duration(seconds: 4));
+      req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1024');
+      req.headers.set(
+        HttpHeaders.userAgentHeader,
+        'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Mobile Safari/537.36',
+      );
+      final res = await req.close().timeout(const Duration(seconds: 4));
+      await res.drain<void>().catchError((_) {});
+      final ok = res.statusCode == 200 || res.statusCode == 206;
+      debugPrint('[SEEDER_AUDIO] preflight host=${uri.host} status=${res.statusCode}');
+      return ok;
+    } catch (e) {
+      debugPrint('[SEEDER_AUDIO] preflight host=${uri.host} ERR=$e');
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  // Serializes setAudioSource/stop calls so just_audio never collides on its native player UUID.
+  Future<void> _playerMutex = Future.value();
+  Future<T> _runOnPlayer<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _playerMutex = _playerMutex.catchError((_) {}).then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
   // Play a specific track with optional surrounding queue
   Future<void> playTrack(MusicTrack track, [List<MusicTrack>? newQueue, Duration? initialPosition]) async {
     final generation = ++_playGeneration;
@@ -331,11 +373,13 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     _emitCurrentState();
     StorageService().addRecentTrack(track);
 
-    // Immediately silence previous track without waiting, then stop cleanly
-    _player.pause();
-    try {
-      await _player.stop().timeout(const Duration(milliseconds: 500));
-    } catch (_) {}
+    // Silence previous track immediately via pause (never cut off stop() with a short timeout,
+    // which causes just_audio's "Platform player already exists" bug!).
+    await _runOnPlayer(() async {
+      try {
+        await _player.pause();
+      } catch (_) {}
+    });
     if (_playGeneration != generation) return;
 
     // 0. Instant Offline Playback if track was downloaded locally (never touches network!)
@@ -350,11 +394,15 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       if (_playGeneration != generation) return;
       try {
         statusNotifier.value = null;
-        await _player.setAudioSource(
-          AudioSource.file(localPath),
-          initialPosition: startPos > Duration.zero ? startPos : null,
-        );
-        if (_playGeneration != generation) return;
+        final ok = await _runOnPlayer(() async {
+          if (_playGeneration != generation) return false;
+          await _player.setAudioSource(
+            AudioSource.file(localPath),
+            initialPosition: startPos > Duration.zero ? startPos : null,
+          );
+          return true;
+        });
+        if (!ok || _playGeneration != generation) return;
         _isResolvingTrack = false;
         mediaItem.add(track.toMediaItem(streamUri: Uri.file(localPath)));
         _player.play();
@@ -389,18 +437,33 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
 
     Future<bool> tryPlayCandidates(List<Uri> uris) async {
       debugPrint('[SEEDER_AUDIO] tryPlayCandidates count=${uris.length} for ${track.id}');
+      final failedHosts = <String>{};
       for (int i = 0; i < uris.length; i++) {
         final streamUri = uris[i];
         if (_playGeneration != generation) return true;
+        if (failedHosts.contains(streamUri.host)) {
+          debugPrint('[SEEDER_AUDIO] skipping cached failed host=${streamUri.host} (#$i)');
+          continue;
+        }
         try {
-          debugPrint('[SEEDER_AUDIO] trying candidate #$i host=${streamUri.host} itag=${streamUri.queryParameters['itag']}');
-          await _player
-              .setAudioSource(
-                AudioSource.uri(streamUri),
-                initialPosition: startPos > Duration.zero ? startPos : null,
-              )
-              .timeout(const Duration(seconds: 10));
+          // Verify URL responds 200/206 in pure Dart before touching ExoPlayer
+          final reachable = await _preflightStreamUrl(streamUri);
           if (_playGeneration != generation) return true;
+          if (!reachable) {
+            failedHosts.add(streamUri.host);
+            continue;
+          }
+
+          debugPrint('[SEEDER_AUDIO] trying candidate #$i host=${streamUri.host} itag=${streamUri.queryParameters['itag']}');
+          final loaded = await _runOnPlayer(() async {
+            if (_playGeneration != generation) return false;
+            await _player.setAudioSource(
+              AudioSource.uri(streamUri),
+              initialPosition: startPos > Duration.zero ? startPos : null,
+            );
+            return true;
+          });
+          if (!loaded || _playGeneration != generation) return true;
           _isResolvingTrack = false;
           statusNotifier.value = null;
           mediaItem.add(track.toMediaItem(streamUri: streamUri));
@@ -416,10 +479,7 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           return true;
         } catch (e) {
           debugPrint('[SEEDER_AUDIO] candidate #$i FAILED: $e');
-          // Stop cleanly so a timed-out setAudioSource does not cause "Platform player already exists"
-          try {
-            await _player.stop().timeout(const Duration(milliseconds: 400));
-          } catch (_) {}
+          failedHosts.add(streamUri.host);
         }
       }
       return false;

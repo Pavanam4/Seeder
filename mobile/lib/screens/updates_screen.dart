@@ -89,9 +89,9 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
                                 ),
                               ),
                               const SizedBox(height: 3),
-                              const Text(
-                                'Installed: v${UpdateService.currentVersion} (build ${UpdateService.currentBuildNumber})',
-                                style: TextStyle(
+                              Text(
+                                'Installed: v${UpdateService.currentVersion} (build ${UpdateService.currentBuildNumber})${update != null && update.sizeLabel.isNotEmpty ? ' • Size: ${update.sizeLabel}' : ''}',
+                                style: const TextStyle(
                                   fontSize: 12.5,
                                   color: AppTheme.textSecondary,
                                 ),
@@ -169,7 +169,7 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
                                 ),
                                 icon: const Icon(Icons.download_rounded),
                                 label: Text(
-                                  'Get Update (v${update.version})',
+                                  'Get Update (v${update.version}${update.sizeLabel.isNotEmpty ? ' • ${update.sizeLabel}' : ''})',
                                   style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
                                 ),
                                 onPressed: () => _updates.downloadAndInstallUpdate(update),
