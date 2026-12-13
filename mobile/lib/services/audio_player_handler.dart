@@ -243,7 +243,7 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         try {
           await _player
               .setAudioSource(AudioSource.uri(uri), initialPosition: resumePos)
-              .timeout(const Duration(seconds: 6));
+              .timeout(const Duration(seconds: 10));
           if (_playGeneration != errorGen || currentTrack?.id != track.id) return;
           mediaItem.add(track.toMediaItem(streamUri: uri));
           _player.play();
@@ -399,7 +399,7 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
                 AudioSource.uri(streamUri),
                 initialPosition: startPos > Duration.zero ? startPos : null,
               )
-              .timeout(const Duration(seconds: 6));
+              .timeout(const Duration(seconds: 10));
           if (_playGeneration != generation) return true;
           _isResolvingTrack = false;
           statusNotifier.value = null;

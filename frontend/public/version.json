@@ -1,6 +1,6 @@
 {
-  "version": "1.6.0",
-  "buildNumber": 2,
+  "version": "1.6.1",
+  "buildNumber": 3,
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Compact, sleek Create Playlist dialog, improved in-app updater, and performance polish."
+  "notes": "Fixed song playback errors with resilient multi-source streaming (YouTube, Invidious, JioSaavn) and better timeout handling."
 }

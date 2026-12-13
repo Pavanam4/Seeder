@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt;
@@ -15,16 +16,136 @@ class MusicService {
   final Map<String, Future<List<Uri>>> _inFlightStreams = {};
 
   static const List<String> _invidiousHosts = [
+    'https://yt.chocolatemoo53.com',
     'https://inv.nadeko.net',
-    'https://invidious.jing.rocks',
     'https://invidious.nerdvpn.de',
     'https://iv.ggtyler.dev',
   ];
 
   static const List<String> _pipedHosts = [
     'https://api.piped.private.coffee',
-    'https://pipedapi.tokhmi.xyz',
   ];
+
+  /// Race multiple futures and return the FIRST one that completes successfully
+  /// (ignoring any fast errors from blocked/dead hosts). Unlike [Future.any],
+  /// a single rejection does NOT abort the other in-flight requests.
+  Future<T?> _raceForFirst<T>(List<Future<T?>> futures) {
+    if (futures.isEmpty) return Future.value(null);
+    final completer = Completer<T?>();
+    var remaining = futures.length;
+
+    for (final future in futures) {
+      future.then((value) {
+        if (value != null && !completer.isCompleted) {
+          completer.complete(value);
+          return;
+        }
+        remaining--;
+        if (remaining == 0 && !completer.isCompleted) {
+          completer.complete(null);
+        }
+      }).catchError((_) {
+        remaining--;
+        if (remaining == 0 && !completer.isCompleted) {
+          completer.complete(null);
+        }
+      });
+    }
+    return completer.future;
+  }
+
+  /// Strip YouTube video noise so fallback music catalogs match the actual song.
+  String _cleanSongQuery(String raw) {
+    return raw
+        .replaceAll(RegExp(r'\([^)]*(official|video|audio|lyric|lyrical|hd|4k|full song|mv|visualizer)[^)]*\)', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'\[[^\]]*(official|video|audio|lyric|lyrical|hd|4k|full song|mv|visualizer)[^\]]*\]', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'\b(official video|official audio|lyrical video|lyric video|full video|video song|audio song|music video|topic)\b', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'[|•]'), ' ')
+        .replaceAll(RegExp(r'@[A-Za-z0-9_]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  /// Resolve direct AAC/MP4 stream URLs from JioSaavn (respects Streaming Quality).
+  Future<List<Uri>> _fetchJioSaavnCandidates(String rawQuery) async {
+    final cleaned = _cleanSongQuery(rawQuery);
+    if (cleaned.isEmpty) return [];
+
+    // Try a shorter title-focused query too if the full query is very long
+    final words = cleaned.split(' ').where((w) => w.length > 1).toList();
+    final query = words.length > 6 ? words.take(6).join(' ') : cleaned;
+
+    final res = await http
+        .get(Uri.parse(
+          'https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${Uri.encodeComponent(query)}&limit=5',
+        ))
+        .timeout(const Duration(seconds: 8));
+    if (res.statusCode != 200) return [];
+
+    final data = jsonDecode(res.body);
+    final results = data['data']?['results'] as List? ?? [];
+    if (results.isEmpty) return [];
+
+    // Pick best matching result by overlapping words in title/artist
+    final queryTokens = words
+        .map((w) => w.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), ''))
+        .where((w) => w.length >= 3)
+        .toSet();
+
+    Map<String, dynamic>? best;
+    int bestScore = -1;
+    for (final item in results) {
+      if (item is! Map<String, dynamic>) continue;
+      final name = (item['name']?.toString() ?? '').toLowerCase();
+      final artists = (item['primaryArtists']?.toString() ?? '').toLowerCase();
+      final haystack = '$name $artists';
+      int score = 0;
+      for (final tok in queryTokens) {
+        if (name.contains(tok)) {
+          score += 3;
+        } else if (haystack.contains(tok)) {
+          score += 1;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+
+    // Require at least a partial match so unrelated tracks don't play
+    if (best == null || (queryTokens.isNotEmpty && bestScore == 0)) return [];
+
+    final downloadUrls = best['downloadUrl'] as List? ?? [];
+    if (downloadUrls.isEmpty) return [];
+
+    final quality = AppSettingsService().streamingQualityNotifier.value;
+    final preferredOrder = quality == StreamingQuality.low
+        ? ['96kbps', '48kbps', '160kbps', '320kbps']
+        : quality == StreamingQuality.normal
+            ? ['160kbps', '96kbps', '320kbps', '48kbps']
+            : ['320kbps', '160kbps', '96kbps', '48kbps'];
+
+    final urls = <Uri>[];
+    for (final q in preferredOrder) {
+      for (final entry in downloadUrls) {
+        if (entry is Map &&
+            entry['quality']?.toString() == q &&
+            (entry['link']?.toString() ?? '').isNotEmpty) {
+          final uri = Uri.parse(entry['link'].toString());
+          if (!urls.contains(uri)) urls.add(uri);
+        }
+      }
+    }
+    // Append any remaining links as fallbacks
+    for (final entry in downloadUrls.reversed) {
+      if (entry is Map && (entry['link']?.toString() ?? '').isNotEmpty) {
+        final uri = Uri.parse(entry['link'].toString());
+        if (!urls.contains(uri)) urls.add(uri);
+      }
+    }
+    return urls;
+  }
 
   /// High-performance multi-engine search:
   /// 1. Direct YoutubeExplode Search (fast & reliable)
@@ -613,7 +734,7 @@ class MusicService {
         }),
       ];
       try {
-        return await Future.any(remoteTasks);
+        return await _raceForFirst(remoteTasks);
       } catch (_) {}
 
       return null;
@@ -733,17 +854,61 @@ class MusicService {
       return urls;
     }
 
-    try {
-      // Race androidVr, ios, and android in parallel so the fastest working client wins immediately.
-      final fastest = await Future.any([
-        extractWithClients([yt.YoutubeApiClient.androidVr]),
-        extractWithClients([yt.YoutubeApiClient.ios]),
-        extractWithClients([yt.YoutubeApiClient.android]),
-      ]);
-      candidates.addAll(fastest);
-    } catch (_) {}
+    // 1. Primary: Race all working audio extractors in parallel (returns on FIRST success;
+    //    rejections from blocked/dead hosts never cancel the other in-flight requests!)
+    final raceTasks = <Future<List<Uri>?>>[];
 
-    // 2. If primary extraction failed, immediately gather Piped / Invidious / JioSaavn fallbacks
+    if (targetId.length == 11) {
+      raceTasks.add(
+        extractWithClients([yt.YoutubeApiClient.androidVr]).then<List<Uri>?>((u) => u.isNotEmpty ? u : null),
+      );
+      raceTasks.add(
+        extractWithClients([yt.YoutubeApiClient.ios]).then<List<Uri>?>((u) => u.isNotEmpty ? u : null),
+      );
+      raceTasks.add(
+        extractWithClients([yt.YoutubeApiClient.android]).then<List<Uri>?>((u) => u.isNotEmpty ? u : null),
+      );
+
+      // Working Invidious cluster in parallel
+      for (final host in _invidiousHosts) {
+        raceTasks.add(() async {
+          final res = await http
+              .get(Uri.parse('$host/api/v1/videos/$targetId'))
+              .timeout(const Duration(seconds: 6));
+          if (res.statusCode != 200) return null;
+          final data = jsonDecode(res.body);
+          final adaptive = data['adaptiveFormats'] as List? ?? [];
+          final audioList = adaptive
+              .where((f) => (f['type'] as String? ?? '').startsWith('audio/'))
+              .toList();
+          if (audioList.isEmpty) return null;
+          final quality = AppSettingsService().streamingQualityNotifier.value;
+          audioList.sort((a, b) => quality == StreamingQuality.low
+              ? (a['bitrate'] as int? ?? 0).compareTo(b['bitrate'] as int? ?? 0)
+              : (b['bitrate'] as int? ?? 0).compareTo(a['bitrate'] as int? ?? 0));
+          final urls = audioList
+              .map((f) => f['url']?.toString() ?? '')
+              .where((u) => u.isNotEmpty)
+              .map(Uri.parse)
+              .toList();
+          return urls.isNotEmpty ? urls : null;
+        }());
+      }
+    }
+
+    // JioSaavn direct AAC/MP4 stream resolver in parallel (fast ~0.8-2.5s, respects quality setting)
+    if (fallbackQuery != null && fallbackQuery.trim().isNotEmpty) {
+      raceTasks.add(
+        _fetchJioSaavnCandidates(fallbackQuery).then<List<Uri>?>((u) => u.isNotEmpty ? u : null),
+      );
+    }
+
+    final fastest = await _raceForFirst(raceTasks);
+    if (fastest != null && fastest.isNotEmpty) {
+      candidates.addAll(fastest);
+    }
+
+    // 2. If primary race produced nothing, run fallback sweep (Piped / Invidious / JioSaavn)
     if (candidates.isEmpty) {
       candidates.addAll(
         await getFallbackStreamCandidates(targetId, fallbackQuery: fallbackQuery),
@@ -753,7 +918,7 @@ class MusicService {
     return candidates;
   }
 
-  /// Fallback stream extractor (Piped + Invidious + JioSaavn) used when primary YouTube streams fail or 403
+  /// Fallback stream extractor (Piped + Invidious + JioSaavn) used when primary streams fail or 403
   Future<List<Uri>> getFallbackStreamCandidates(String videoId, {String? fallbackQuery}) async {
     final candidates = <Uri>[];
     String targetId = videoId;
@@ -768,67 +933,70 @@ class MusicService {
       } catch (_) {}
     }
 
+    // Run JioSaavn first/in parallel with Piped & Invidious using safe _raceForFirst
+    final fallbackTasks = <Future<List<Uri>?>>[];
+
+    if (fallbackQuery != null && fallbackQuery.trim().isNotEmpty) {
+      fallbackTasks.add(
+        _fetchJioSaavnCandidates(fallbackQuery).then<List<Uri>?>((u) => u.isNotEmpty ? u : null),
+      );
+    }
+
     if (targetId.length == 11) {
-      final fallbackTasks = <Future<Uri>>[
-        ..._pipedHosts.map((host) async {
-          final res = await http
-              .get(Uri.parse('$host/streams/$targetId'))
-              .timeout(const Duration(seconds: 3));
-          if (res.statusCode != 200) throw Exception('Piped $host failed');
-          final data = jsonDecode(res.body);
-          final streams = data['audioStreams'] as List? ?? [];
-          if (streams.isEmpty) throw Exception('No Piped streams');
-          final url = streams[0]['url'] as String?;
-          if (url == null || url.isEmpty) throw Exception('Empty Piped url');
-          return Uri.parse(url);
-        }),
-        ..._invidiousHosts.map((host) async {
+      for (final host in _invidiousHosts) {
+        fallbackTasks.add(() async {
           final res = await http
               .get(Uri.parse('$host/api/v1/videos/$targetId'))
-              .timeout(const Duration(seconds: 3));
-          if (res.statusCode != 200) throw Exception('Invidious $host failed');
+              .timeout(const Duration(seconds: 6));
+          if (res.statusCode != 200) return null;
           final data = jsonDecode(res.body);
           final adaptive = data['adaptiveFormats'] as List? ?? [];
           final audioList = adaptive
               .where((f) => (f['type'] as String? ?? '').startsWith('audio/'))
               .toList();
-          if (audioList.isEmpty) throw Exception('No Invidious audio');
+          if (audioList.isEmpty) return null;
           audioList.sort((a, b) => (b['bitrate'] as int? ?? 0).compareTo(a['bitrate'] as int? ?? 0));
-          final url = audioList[0]['url'] as String?;
-          if (url == null || url.isEmpty) throw Exception('Empty Invidious url');
-          return Uri.parse(url);
-        }),
-      ];
+          final urls = audioList
+              .map((f) => f['url']?.toString() ?? '')
+              .where((u) => u.isNotEmpty)
+              .map(Uri.parse)
+              .toList();
+          return urls.isNotEmpty ? urls : null;
+        }());
+      }
 
-      try {
-        final fastestUri = await Future.any(fallbackTasks);
-        if (!candidates.contains(fastestUri)) {
-          candidates.add(fastestUri);
-        }
-      } catch (_) {}
+      for (final host in _pipedHosts) {
+        fallbackTasks.add(() async {
+          final res = await http
+              .get(Uri.parse('$host/streams/$targetId'))
+              .timeout(const Duration(seconds: 5));
+          if (res.statusCode != 200) return null;
+          final data = jsonDecode(res.body);
+          final streams = data['audioStreams'] as List? ?? [];
+          if (streams.isEmpty) return null;
+          final urls = streams
+              .map((s) => s['url']?.toString() ?? '')
+              .where((u) => u.isNotEmpty)
+              .map(Uri.parse)
+              .toList();
+          return urls.isNotEmpty ? urls : null;
+        }());
+      }
     }
 
-    // Fast 3s last-resort JioSaavn fallback (only if Piped & Invidious both failed)
+    final firstWorking = await _raceForFirst(fallbackTasks);
+    if (firstWorking != null && firstWorking.isNotEmpty) {
+      for (final uri in firstWorking) {
+        if (!candidates.contains(uri)) candidates.add(uri);
+      }
+    }
+
+    // Extra direct JioSaavn retry if first sweep came up empty
     if (candidates.isEmpty && fallbackQuery != null && fallbackQuery.trim().isNotEmpty) {
       try {
-        final res = await http.get(
-          Uri.parse(
-            'https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=${Uri.encodeComponent(fallbackQuery.trim())}&limit=1',
-          ),
-        ).timeout(const Duration(seconds: 3));
-        if (res.statusCode == 200) {
-          final data = jsonDecode(res.body);
-          final results = data['data']?['results'] as List? ?? [];
-          if (results.isNotEmpty) {
-            final urls = results[0]['downloadUrl'] as List? ?? [];
-            if (urls.isNotEmpty) {
-              final link = urls.last['link'] as String?;
-              if (link != null && link.isNotEmpty) {
-                final uri = Uri.parse(link);
-                if (!candidates.contains(uri)) candidates.add(uri);
-              }
-            }
-          }
+        final saavnUrls = await _fetchJioSaavnCandidates(fallbackQuery);
+        for (final uri in saavnUrls) {
+          if (!candidates.contains(uri)) candidates.add(uri);
         }
       } catch (_) {}
     }

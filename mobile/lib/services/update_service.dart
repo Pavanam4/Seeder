@@ -29,8 +29,8 @@ class AppUpdateInfo {
 }
 
 class UpdateService {
-  static const String currentVersion = '1.6.0';
-  static const int currentBuildNumber = 2;
+  static const String currentVersion = '1.6.1';
+  static const int currentBuildNumber = 3;
   static const String _manifestUrl = 'https://seeder-07.vercel.app/version.json';
   static const MethodChannel _channel = MethodChannel('com.seeder.seeder_player/updater');
 
