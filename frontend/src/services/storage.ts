@@ -904,6 +904,11 @@ export async function revokeCurrentWebSession(user: UserProfile): Promise<void> 
         }),
       }
     );
+    try {
+      localStorage.removeItem(WEB_DEVICE_ID_KEY);
+    } catch {
+      // ignore
+    }
   } catch {
     // ignore
   }
@@ -1010,6 +1015,13 @@ export async function checkQrLoginSessionApi(sessionId: string): Promise<{
         provider: 'google',
         createdAt: new Date().toISOString(),
       };
+      // Bind this browser's persistent device ID to the QR session ID so mobile
+      // Devices -> Terminate revokes the exact session this laptop is polling.
+      try {
+        localStorage.setItem(WEB_DEVICE_ID_KEY, `web_${sessionId}`);
+      } catch {
+        // ignore storage errors
+      }
       saveCurrentUser(user);
       broadcastSyncEvent('all');
       return { success: true, status: 'approved', user };

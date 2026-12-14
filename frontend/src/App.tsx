@@ -1057,16 +1057,29 @@ export function App() {
       registerCurrentWebSession(currentUser).catch(() => {});
     };
 
-    const checkRevoked = async () => {
+    const checkRevoked = async (): Promise<boolean> => {
       const revoked = await isCurrentWebSessionRevoked(currentUser);
       if (!cancelled && revoked) {
         handleLogout();
+        return true;
       }
+      return false;
     };
 
-    register();
-    const revokeTimer = setInterval(checkRevoked, 15000);
-    const heartbeatTimer = setInterval(register, 120000);
+    // Check revocation BEFORE re-registering so a terminated device signs out on refresh too
+    (async () => {
+      const wasRevoked = await checkRevoked();
+      if (!cancelled && !wasRevoked) {
+        register();
+      }
+    })();
+
+    const revokeTimer = setInterval(() => {
+      checkRevoked();
+    }, 5000);
+    const heartbeatTimer = setInterval(() => {
+      register();
+    }, 120000);
     const onFocus = () => {
       checkRevoked();
     };
