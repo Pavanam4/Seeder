@@ -239,6 +239,16 @@ class DeviceSessionService {
     return sessions;
   }
 
+  /// Marks this phone's own session as revoked on logout so web won't ask for a mobile code.
+  Future<void> revokeCurrentSession(CloudUserProfile user) async {
+    try {
+      final deviceId = await getOrCreateDeviceId();
+      final userId = _userKey(user);
+      final docId = _safeDocId(userId, deviceId);
+      await terminateSession(docId);
+    } catch (_) {}
+  }
+
   /// Marks a remote session as revoked so the untrusted device gets signed out.
   Future<bool> terminateSession(String docId) async {
     try {

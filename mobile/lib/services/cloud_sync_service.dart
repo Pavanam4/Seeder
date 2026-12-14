@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/playlist.dart';
 import '../models/track.dart';
+import 'device_session_service.dart';
 import 'download_service.dart';
 import 'storage_service.dart';
 
@@ -454,7 +455,11 @@ class CloudSyncService {
   }
 
   Future<void> signOut() async {
-    final prevUid = userNotifier.value?.id;
+    final prevUser = userNotifier.value;
+    final prevUid = prevUser?.id;
+    if (prevUser != null) {
+      await DeviceSessionService().revokeCurrentSession(prevUser);
+    }
     userNotifier.value = null;
     hasSkippedLoginNotifier.value = false;
     hasSelectedLanguageNotifier.value = false;
