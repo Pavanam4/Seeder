@@ -68,6 +68,9 @@ import {
   loadCurrentUser,
   saveCurrentUser,
   logoutUser,
+  registerCurrentWebSession,
+  isCurrentWebSessionRevoked,
+  revokeCurrentWebSession,
   loadPlaybackSession,
   savePlaybackSession,
   clearPlaybackSession,
@@ -1044,9 +1047,43 @@ export function App() {
     return () => clearInterval(interval);
   }, [isPlaying, currentTrack?.id, currentUser?.id]);
 
+  // Register this web/PC session in Firestore so Mobile -> Profile -> Devices shows it,
+  // and immediately sign out if this session is terminated from mobile.
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let cancelled = false;
+
+    const register = () => {
+      registerCurrentWebSession(currentUser).catch(() => {});
+    };
+
+    const checkRevoked = async () => {
+      const revoked = await isCurrentWebSessionRevoked(currentUser);
+      if (!cancelled && revoked) {
+        handleLogout();
+      }
+    };
+
+    register();
+    const revokeTimer = setInterval(checkRevoked, 15000);
+    const heartbeatTimer = setInterval(register, 120000);
+    const onFocus = () => {
+      checkRevoked();
+    };
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      cancelled = true;
+      clearInterval(revokeTimer);
+      clearInterval(heartbeatTimer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [currentUser?.id, currentUser?.email]);
+
   const handleLogout = () => {
     // 0. Ensure all active playlists and liked songs are saved to account & cloud before logging out
     if (currentUser?.id) {
+      revokeCurrentWebSession(currentUser).catch(() => {});
       savePlaylists(playlists, currentUser.id);
       saveLikedTracks(likedTracks, currentUser.id);
       saveRecentTracks(recentTracks, currentUser.id);

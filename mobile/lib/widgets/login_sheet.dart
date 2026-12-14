@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import '../screens/devices_screen.dart';
 import '../screens/help_feedback_screen.dart';
 import '../screens/login_screen.dart';
 import '../screens/qr_scanner_screen.dart';
 import '../screens/settings_screen.dart';
 import '../services/app_settings_service.dart';
 import '../services/cloud_sync_service.dart';
+import '../services/device_session_service.dart';
 import '../services/download_service.dart';
 import '../theme/app_theme.dart';
 
@@ -12,6 +14,10 @@ Future<void> showLoginSheet(BuildContext context) async {
   final cloudSync = CloudSyncService();
   await cloudSync.init();
   await AppSettingsService().init();
+  final activeUser = cloudSync.userNotifier.value;
+  if (activeUser != null) {
+    DeviceSessionService().registerCurrentSession(activeUser);
+  }
   if (!context.mounted) return;
 
   await Navigator.of(context).push(
@@ -152,6 +158,14 @@ class _ProfileMenuPage extends StatelessWidget {
                           title: 'Settings',
                           subtitle: 'Quality, language & account',
                           onTap: () => _pushFadeScale(context, const SettingsScreen()),
+                        ),
+                        const _RowDivider(),
+                        _GroupedRow(
+                          icon: Icons.devices_rounded,
+                          iconColor: AppTheme.accentLight,
+                          title: 'Devices',
+                          subtitle: 'Manage active sessions',
+                          onTap: () => _pushFadeScale(context, const DevicesScreen()),
                         ),
                         const _RowDivider(),
                         ValueListenableBuilder(

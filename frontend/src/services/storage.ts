@@ -776,6 +776,139 @@ export async function verifyEmailOtpApi(
 const QR_FIRESTORE_BASE =
   'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents/seeder_qr_sessions';
 
+const SESSIONS_FIRESTORE_BASE =
+  'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents/seeder_sessions';
+
+const WEB_DEVICE_ID_KEY = 'seeder_web_device_id_v1';
+
+function getOrCreateWebDeviceId(): string {
+  try {
+    let id = localStorage.getItem(WEB_DEVICE_ID_KEY);
+    if (!id) {
+      const bytes = new Uint8Array(6);
+      if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+        crypto.getRandomValues(bytes);
+      } else {
+        for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+      }
+      id = `web_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+      localStorage.setItem(WEB_DEVICE_ID_KEY, id);
+    }
+    return id;
+  } catch {
+    return `web_${Date.now().toString(36)}`;
+  }
+}
+
+function getWebDeviceName(): string {
+  if (typeof navigator === 'undefined') return 'Web Browser';
+  const ua = navigator.userAgent || '';
+  let browser = 'Browser';
+  if (/Edg\//i.test(ua)) browser = 'Edge';
+  else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera';
+  else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = 'Chrome';
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+  else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
+
+  let os = 'Web';
+  if (/Windows/i.test(ua)) os = 'Windows PC';
+  else if (/Macintosh|Mac OS X/i.test(ua)) os = 'Mac';
+  else if (/Android/i.test(ua)) os = 'Android Browser';
+  else if (/iPhone|iPad/i.test(ua)) os = 'iOS Browser';
+  else if (/Linux/i.test(ua)) os = 'Linux PC';
+
+  return `${browser} on ${os}`;
+}
+
+function getSessionUserKey(user: UserProfile): string {
+  if (user.email && user.email.trim()) {
+    return `google:${user.email.trim().toLowerCase()}`;
+  }
+  return `uid:${user.id}`;
+}
+
+function getSessionDocId(user: UserProfile, deviceId: string): string {
+  const cleanUser = getSessionUserKey(user).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const cleanDevice = deviceId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  return `${cleanUser}__${cleanDevice}`;
+}
+
+/**
+ * Registers or heartbeats this web browser in Firestore seeder_sessions
+ * so it appears under Profile -> Devices on mobile.
+ */
+export async function registerCurrentWebSession(user: UserProfile): Promise<void> {
+  try {
+    const deviceId = getOrCreateWebDeviceId();
+    const userId = getSessionUserKey(user);
+    const docId = getSessionDocId(user, deviceId);
+    const now = new Date().toISOString();
+    const isDesktop = /Windows|Macintosh|Linux/i.test(navigator?.userAgent || '') && !/Android|iPhone|iPad/i.test(navigator?.userAgent || '');
+
+    await fetch(`${SESSIONS_FIRESTORE_BASE}/${encodeURIComponent(docId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          userId: fsString(userId),
+          deviceId: fsString(deviceId),
+          deviceName: fsString(getWebDeviceName()),
+          platform: fsString(isDesktop ? 'desktop' : 'web'),
+          status: fsString('active'),
+          lastActive: fsString(now),
+          createdAt: fsString(now),
+        },
+      }),
+    });
+  } catch {
+    // ignore network errors silently
+  }
+}
+
+/**
+ * Checks whether this web device was terminated remotely from mobile Devices screen.
+ */
+export async function isCurrentWebSessionRevoked(user: UserProfile): Promise<boolean> {
+  try {
+    const deviceId = getOrCreateWebDeviceId();
+    const docId = getSessionDocId(user, deviceId);
+    const res = await fetch(`${SESSIONS_FIRESTORE_BASE}/${encodeURIComponent(docId)}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return false;
+    const doc = await res.json().catch(() => null);
+    const status = readFsString(doc?.fields, 'status');
+    return status === 'revoked';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Marks this web device session revoked on normal logout.
+ */
+export async function revokeCurrentWebSession(user: UserProfile): Promise<void> {
+  try {
+    const deviceId = getOrCreateWebDeviceId();
+    const docId = getSessionDocId(user, deviceId);
+    await fetch(
+      `${SESSIONS_FIRESTORE_BASE}/${encodeURIComponent(docId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=revokedAt`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            status: fsString('revoked'),
+            revokedAt: fsString(new Date().toISOString()),
+          },
+        }),
+      }
+    );
+  } catch {
+    // ignore
+  }
+}
+
 function fsString(value: string) {
   return { stringValue: value };
 }

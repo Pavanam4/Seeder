@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../services/cloud_sync_service.dart';
+import '../services/device_session_service.dart';
 import '../theme/app_theme.dart';
 import 'login_screen.dart';
 
@@ -254,6 +255,11 @@ class _QrScannerScreenState extends State<QrScannerScreen>
           .timeout(const Duration(seconds: 10));
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
+        await DeviceSessionService().registerWebQrSession(
+          user: user,
+          qrSessionId: session.sessionId,
+          hostLabel: session.hostLabel,
+        );
         return null;
       }
       return 'Could not approve session (${response.statusCode})';
