@@ -7,6 +7,7 @@ import '../services/music_service.dart';
 import '../services/audio_player_handler.dart';
 import '../services/storage_service.dart';
 import '../widgets/add_to_playlist_sheet.dart';
+import '../widgets/wave_pull_refresh.dart';
 
 class SearchScreen extends StatefulWidget {
   final AudioPlayerHandler audioHandler;
@@ -308,11 +309,12 @@ class _SearchScreenState extends State<SearchScreen> {
     }
 
     // Default state: Recent Searches + Search-Based + Moods + Languages + Trending
-    return RefreshIndicator(
-      color: AppTheme.accent,
-      backgroundColor: AppTheme.surface,
+    return WavePullRefresh(
       onRefresh: _loadRecommendations,
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
         padding: const EdgeInsets.only(bottom: 24),
         children: [
           if (_recentSearches.isNotEmpty) ...[

@@ -11,6 +11,7 @@ import 'services/storage_service.dart';
 import 'screens/language_onboarding_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/main_shell.dart';
+import 'widgets/login_connected_overlay.dart';
 
 late AudioPlayerHandler _audioHandler;
 
@@ -62,49 +63,91 @@ Future<void> main() async {
   runApp(SeederMobileApp(audioHandler: _audioHandler));
 }
 
-class SeederMobileApp extends StatelessWidget {
+class SeederMobileApp extends StatefulWidget {
   final AudioPlayerHandler audioHandler;
 
   const SeederMobileApp({super.key, required this.audioHandler});
 
   @override
-  Widget build(BuildContext context) {
-    final cloudSync = CloudSyncService();
+  State<SeederMobileApp> createState() => _SeederMobileAppState();
+}
 
+class _SeederMobileAppState extends State<SeederMobileApp> {
+  final CloudSyncService _cloudSync = CloudSyncService();
+  String? _lastUserId;
+  CloudUserProfile? _connectedRevealUser;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastUserId = _cloudSync.userNotifier.value?.id;
+    _cloudSync.userNotifier.addListener(_onUserChanged);
+  }
+
+  void _onUserChanged() {
+    final user = _cloudSync.userNotifier.value;
+    if (user != null && user.id != _lastUserId) {
+      setState(() => _connectedRevealUser = user);
+    }
+    _lastUserId = user?.id;
+  }
+
+  @override
+  void dispose() {
+    _cloudSync.userNotifier.removeListener(_onUserChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Seeder Music',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,
-      home: ValueListenableBuilder<CloudUserProfile?>(
-        valueListenable: cloudSync.userNotifier,
-        builder: (_, user, __) => ValueListenableBuilder<bool>(
-          valueListenable: cloudSync.hasSkippedLoginNotifier,
-          builder: (_, skipped, __) => ValueListenableBuilder<bool>(
-            valueListenable: cloudSync.hasSelectedLanguageNotifier,
-            builder: (_, langSelected, __) {
-              final Widget screen;
-              if (user == null && !skipped) {
-                screen = const LoginScreen(key: ValueKey('login_screen'));
-              } else if (!langSelected) {
-                screen = LanguageOnboardingScreen(
-                  key: const ValueKey('language_screen'),
-                  onDone: () {},
-                );
-              } else {
-                screen = MainShell(
-                  key: const ValueKey('main_shell'),
-                  audioHandler: audioHandler,
-                );
-              }
-              return AnimatedSwitcher(
-                duration: const Duration(milliseconds: 380),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeInCubic,
-                child: screen,
-              );
-            },
+      home: Stack(
+        children: [
+          ValueListenableBuilder<CloudUserProfile?>(
+            valueListenable: _cloudSync.userNotifier,
+            builder: (_, user, __) => ValueListenableBuilder<bool>(
+              valueListenable: _cloudSync.hasSkippedLoginNotifier,
+              builder: (_, skipped, __) => ValueListenableBuilder<bool>(
+                valueListenable: _cloudSync.hasSelectedLanguageNotifier,
+                builder: (_, langSelected, __) {
+                  final Widget screen;
+                  if (user == null && !skipped) {
+                    screen = const LoginScreen(key: ValueKey('login_screen'));
+                  } else if (!langSelected) {
+                    screen = LanguageOnboardingScreen(
+                      key: const ValueKey('language_screen'),
+                      onDone: () {},
+                    );
+                  } else {
+                    screen = MainShell(
+                      key: const ValueKey('main_shell'),
+                      audioHandler: widget.audioHandler,
+                    );
+                  }
+                  return AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 380),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    child: screen,
+                  );
+                },
+              ),
+            ),
           ),
-        ),
+          if (_connectedRevealUser != null)
+            LoginConnectedOverlay(
+              key: ValueKey('connected_${_connectedRevealUser!.id}'),
+              user: _connectedRevealUser!,
+              onComplete: () {
+                if (mounted) {
+                  setState(() => _connectedRevealUser = null);
+                }
+              },
+            ),
+        ],
       ),
     );
   }

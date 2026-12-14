@@ -7,8 +7,10 @@ import '../services/audio_player_handler.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/storage_service.dart';
 import '../widgets/add_to_playlist_sheet.dart';
+import '../widgets/home_in_app_widgets.dart';
 import '../widgets/login_sheet.dart';
 import '../widgets/podcast_player_sheet.dart';
+import '../widgets/wave_pull_refresh.dart';
 
 class HomeScreen extends StatefulWidget {
   final AudioPlayerHandler audioHandler;
@@ -233,20 +235,29 @@ class _HomeScreenState extends State<HomeScreen> {
     return 'Good Evening';
   }
 
+  Future<void> _handlePullRefresh() async {
+    if (_isPodcastMode) {
+      await _loadPodcasts(_podcastSearchController.text);
+    } else {
+      await _loadFeeds(showLoading: false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
-        child: RefreshIndicator(
-          color: AppTheme.accent,
-          backgroundColor: AppTheme.surface,
-          onRefresh: _loadFeeds,
+        child: WavePullRefresh(
+          onRefresh: _handlePullRefresh,
           child: Builder(
             builder: (context) {
               final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
               return ListView(
                 controller: _scrollController,
+                physics: const AlwaysScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics(),
+                ),
                 padding: const EdgeInsets.only(bottom: 28),
                 children: [
                   // Header: Top-left round profile icon + Greeting
@@ -424,6 +435,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     itemBuilder: (context, index) => _buildPodcastCard(_podcasts[index]),
                   ),
               ] else ...[
+              // Interactive In-App Home Widgets (Spotlight, Quick Stats, Utility Pills)
+              HomeInAppWidgets(
+                audioHandler: widget.audioHandler,
+                trendingTracks: _trendingTracks,
+                recentTracks: _recentTracks,
+                isLandscape: isLandscape,
+              ),
+
               // Quick Picks 2-Column Spotify-style Grid
               if (_trendingTracks.isNotEmpty) ...[
                 Padding(

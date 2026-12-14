@@ -773,8 +773,31 @@ export async function verifyEmailOtpApi(
   }
 }
 
+const QR_FIRESTORE_BASE =
+  'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents/seeder_qr_sessions';
+
+function fsString(value: string) {
+  return { stringValue: value };
+}
+
+function readFsString(fields: Record<string, any> | undefined, key: string): string {
+  return fields?.[key]?.stringValue ?? '';
+}
+
+function generateQrSessionId(): string {
+  const bytes = new Uint8Array(12);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `qr_${Date.now().toString(36)}_${hex}`;
+}
+
 /**
- * Create a new QR login session
+ * Create a new QR login session backed by Firestore REST API
+ * (works on Vercel, localhost, and mobile without needing a custom backend).
  */
 export async function createQrLoginSessionApi(): Promise<{
   success: boolean;
@@ -782,32 +805,39 @@ export async function createQrLoginSessionApi(): Promise<{
   qrUrl?: string;
   error?: string;
 }> {
+  const sessionId = generateQrSessionId();
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://seeder-07.vercel.app';
+  const qrUrl = `${origin}/auth/qr?session=${sessionId}`;
+  const now = new Date();
+  const expires = new Date(now.getTime() + 5 * 60 * 1000);
+
   try {
-    const res = await fetch(`${API_BASE_URL}/api/auth/qr/create-session`, {
-      method: 'POST',
+    const res = await fetch(`${QR_FIRESTORE_BASE}/${encodeURIComponent(sessionId)}`, {
+      method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          status: fsString('pending'),
+          origin: fsString(origin),
+          createdAt: fsString(now.toISOString()),
+          expiresAt: fsString(expires.toISOString()),
+        },
+      }),
     });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success) {
-      return {
-        success: true,
-        sessionId: data.sessionId,
-        qrUrl: data.qrUrl,
-      };
+    if (res.ok) {
+      return { success: true, sessionId, qrUrl };
     }
     return { success: false, error: 'Could not create QR session.' };
   } catch (err) {
-    const fallbackSession = 'qr_' + Date.now().toString(36);
-    return {
-      success: true,
-      sessionId: fallbackSession,
-      qrUrl: `http://localhost:5173/auth/qr?session=${fallbackSession}`,
-    };
+    return { success: false, error: 'Network error creating QR session.' };
   }
 }
 
 /**
- * Poll QR code login status
+ * Poll QR code login status from Firestore REST API
  */
 export async function checkQrLoginSessionApi(sessionId: string): Promise<{
   success: boolean;
@@ -818,25 +848,48 @@ export async function checkQrLoginSessionApi(sessionId: string): Promise<{
   error?: string;
 }> {
   try {
-    const res = await fetch(`${API_BASE_URL}/api/auth/qr/status?sessionId=${encodeURIComponent(sessionId)}`);
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.status) {
-      if (data.status === 'approved' && data.user) {
-        saveCurrentUser(data.user);
-        if (data.playlists) savePlaylists(data.playlists, data.user.id);
-        if (data.likedTracks) saveLikedTracks(data.likedTracks, data.user.id);
-        broadcastSyncEvent('all');
-      }
-      return data;
+    const res = await fetch(`${QR_FIRESTORE_BASE}/${encodeURIComponent(sessionId)}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { success: false, status: 'pending' };
     }
-    return { success: false, status: 'pending' };
+    const doc = await res.json().catch(() => null);
+    const fields = doc?.fields as Record<string, any> | undefined;
+    const status = readFsString(fields, 'status') || 'pending';
+    const expiresAtStr = readFsString(fields, 'expiresAt');
+    if (status === 'pending' && expiresAtStr && Date.parse(expiresAtStr) < Date.now()) {
+      return { success: true, status: 'expired' };
+    }
+
+    if (status === 'approved') {
+      const email = readFsString(fields, 'email');
+      const name = readFsString(fields, 'name') || (email ? email.split('@')[0] : 'Seeder Listener');
+      const photoUrl = readFsString(fields, 'photoUrl') || undefined;
+      const userId = readFsString(fields, 'userId') || (email ? `google:${email}` : `qr:${sessionId}`);
+      const user: UserProfile = {
+        id: userId,
+        displayName: name,
+        email: email || undefined,
+        photoUrl:
+          photoUrl ||
+          `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name)}&backgroundColor=7c3aed,4f46e5&fontWeight=bold`,
+        provider: 'google',
+        createdAt: new Date().toISOString(),
+      };
+      saveCurrentUser(user);
+      broadcastSyncEvent('all');
+      return { success: true, status: 'approved', user };
+    }
+
+    return { success: true, status: 'pending' };
   } catch (err) {
     return { success: false, status: 'pending' };
   }
 }
 
 /**
- * Approve QR code login (Simulate Mobile Scan & Approve)
+ * Approve QR code login in Firestore REST API (works from mobile web approval screen too)
  */
 export async function approveQrLoginSessionApi(
   sessionId: string,
@@ -848,33 +901,50 @@ export async function approveQrLoginSessionApi(
   user?: UserProfile;
   error?: string;
 }> {
+  const user: UserProfile = {
+    id: `google:${email}`,
+    displayName: name,
+    email,
+    photoUrl:
+      photoUrl ||
+      `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name)}&backgroundColor=7c3aed,4f46e5&fontWeight=bold`,
+    provider: 'google',
+    createdAt: new Date().toISOString(),
+  };
+
   try {
-    const res = await fetch(`${API_BASE_URL}/api/auth/qr/approve`, {
-      method: 'POST',
+    const mask = [
+      'status',
+      'userId',
+      'email',
+      'name',
+      'photoUrl',
+      'approvedAt',
+    ]
+      .map((f) => `updateMask.fieldPaths=${f}`)
+      .join('&');
+    const res = await fetch(`${QR_FIRESTORE_BASE}/${encodeURIComponent(sessionId)}?${mask}`, {
+      method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId, email, name, photoUrl }),
+      body: JSON.stringify({
+        fields: {
+          status: fsString('approved'),
+          userId: fsString(user.id),
+          email: fsString(email),
+          name: fsString(name),
+          photoUrl: fsString(user.photoUrl || ''),
+          approvedAt: fsString(new Date().toISOString()),
+        },
+      }),
     });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success) {
-      if (data.user) {
-        saveCurrentUser(data.user);
-        broadcastSyncEvent('all');
-      }
-      return { success: true, user: data.user };
+    if (res.ok) {
+      saveCurrentUser(user);
+      broadcastSyncEvent('all');
+      return { success: true, user };
     }
-    return { success: false, error: data.error || 'Failed to approve QR session' };
+    return { success: false, error: 'Failed to approve QR session' };
   } catch (err: any) {
-    const user: UserProfile = {
-      id: `google:${email}`,
-      displayName: name,
-      email,
-      photoUrl: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name)}&backgroundColor=0c82ee,0056f7&fontWeight=bold`,
-      provider: 'google',
-      createdAt: new Date().toISOString(),
-    };
-    saveCurrentUser(user);
-    broadcastSyncEvent('all');
-    return { success: true, user };
+    return { success: false, error: 'Network error approving QR session' };
   }
 }
 

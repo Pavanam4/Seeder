@@ -8,6 +8,7 @@ import '../services/download_service.dart';
 import '../services/music_service.dart';
 import '../services/audio_player_handler.dart';
 import '../widgets/add_to_playlist_sheet.dart';
+import '../widgets/wave_pull_refresh.dart';
 import '../widgets/login_sheet.dart';
 
 class LibraryScreen extends StatefulWidget {
@@ -1044,11 +1045,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
-        child: RefreshIndicator(
-          color: AppTheme.accent,
-          backgroundColor: AppTheme.surface,
+        child: WavePullRefresh(
           onRefresh: _loadLibrary,
           child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
+            ),
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
             children: [
               Row(

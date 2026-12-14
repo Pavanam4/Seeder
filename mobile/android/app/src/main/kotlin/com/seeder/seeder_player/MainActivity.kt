@@ -71,6 +71,14 @@ class MainActivity : AudioServiceActivity() {
                             result.success(false)
                         }
                     }
+                    "updateWidget" -> {
+                        val title = call.argument<String>("title") ?: "Seeder Music"
+                        val artist = call.argument<String>("artist") ?: "Tap to open player"
+                        val isPlaying = call.argument<Boolean>("isPlaying") ?: false
+                        val artUrl = call.argument<String>("artUrl")
+                        SeederPlayerWidgetProvider.updateState(this, title, artist, isPlaying, artUrl)
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }

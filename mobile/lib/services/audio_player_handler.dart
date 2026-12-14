@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart';
@@ -160,8 +161,29 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     await session.configure(const AudioSessionConfiguration.music());
   }
 
+  static const MethodChannel _widgetChannel =
+      MethodChannel('com.seeder.seeder_player/updater');
+  String _lastWidgetSig = '';
+
+  void _syncHomeWidget(bool isPlaying) {
+    final track = currentTrack;
+    final title = track?.title ?? 'Seeder Music';
+    final artist = track?.artist ?? 'Tap to open player';
+    final artUrl = track?.thumbnailUrl ?? '';
+    final sig = '$title|$artist|$isPlaying|$artUrl';
+    if (sig == _lastWidgetSig) return;
+    _lastWidgetSig = sig;
+    _widgetChannel.invokeMethod('updateWidget', {
+      'title': title,
+      'artist': artist,
+      'isPlaying': isPlaying,
+      'artUrl': artUrl,
+    }).catchError((_) => null);
+  }
+
   void _emitCurrentState() {
     final isPlaying = _player.playing;
+    _syncHomeWidget(isPlaying);
     final processingState = _player.processingState;
     final mappedState = (_isResolvingTrack && processingState == ProcessingState.idle)
         ? AudioProcessingState.loading
