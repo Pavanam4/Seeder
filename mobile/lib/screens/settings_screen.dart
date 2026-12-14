@@ -6,6 +6,7 @@ import '../services/music_service.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import 'login_screen.dart';
+import 'logout_key_screen.dart';
 import 'updates_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -256,6 +257,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800),
                 ),
                 onPressed: () async {
+                  final allowed = await showLogoutKeyPrompt(context, user.id);
+                  if (!allowed || !context.mounted) return;
                   await _cloudSync.signOut();
                   if (context.mounted) Navigator.of(context).popUntil((r) => r.isFirst);
                 },

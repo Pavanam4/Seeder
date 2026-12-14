@@ -79,6 +79,40 @@ class MainActivity : AudioServiceActivity() {
                         SeederPlayerWidgetProvider.updateState(this, title, artist, isPlaying, artUrl)
                         result.success(true)
                     }
+                    "hasNotificationPermission" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            val granted = ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            result.success(granted)
+                        } else {
+                            result.success(true)
+                        }
+                    }
+                    "requestNotificationPermission" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                1001
+                            )
+                        }
+                        result.success(true)
+                    }
+                    "openNotificationSettings" -> {
+                        try {
+                            val intent = Intent().apply {
+                                action = android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
+                                putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("SETTINGS_FAILED", e.message, null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

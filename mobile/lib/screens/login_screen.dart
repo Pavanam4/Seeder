@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../services/cloud_sync_service.dart';
 import '../theme/app_theme.dart';
 
@@ -501,15 +504,88 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
   bool _isSignUp = false;
   bool _obscurePassword = true;
   bool _isSubmitting = false;
+  bool _awaitingVerification = false;
+  bool _checkingVerified = false;
+  int _resendCooldown = 0;
+  Timer? _resendTimer;
   String? _errorText;
   String? _infoText;
 
   @override
   void dispose() {
+    _resendTimer?.cancel();
     _emailController.dispose();
     _passwordController.dispose();
     _nameController.dispose();
     super.dispose();
+  }
+
+  void _startResendCooldown() {
+    _resendTimer?.cancel();
+    setState(() => _resendCooldown = 30);
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_resendCooldown <= 1) {
+        timer.cancel();
+        setState(() => _resendCooldown = 0);
+      } else {
+        setState(() => _resendCooldown--);
+      }
+    });
+  }
+
+  Future<void> _sendVerificationEmail() async {
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null && !user.emailVerified) {
+        await user.sendEmailVerification();
+      }
+      _startResendCooldown();
+      if (mounted) {
+        setState(() {
+          _errorText = null;
+          _infoText = 'Verification email sent.';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorText = 'Could not send email yet. Wait a moment and try again.');
+      }
+    }
+  }
+
+  Future<void> _checkEmailVerified() async {
+    setState(() {
+      _checkingVerified = true;
+      _errorText = null;
+      _infoText = null;
+    });
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      await user?.reload();
+      final refreshed = FirebaseAuth.instance.currentUser;
+      if (!mounted) return;
+      if (refreshed != null && refreshed.emailVerified) {
+        HapticFeedback.mediumImpact();
+        setState(() => _checkingVerified = false);
+        widget.onSuccess();
+      } else {
+        setState(() {
+          _checkingVerified = false;
+          _errorText = 'Not verified yet. Open the link we sent to your inbox.';
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _checkingVerified = false;
+          _errorText = 'Could not check status. Check your internet.';
+        });
+      }
+    }
   }
 
   Future<void> _submit() async {
@@ -530,6 +606,16 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
     setState(() => _isSubmitting = false);
 
     if (res.success) {
+      final fbUser = FirebaseAuth.instance.currentUser;
+      if (fbUser != null && !fbUser.emailVerified) {
+        setState(() {
+          _awaitingVerification = true;
+          _errorText = null;
+          _infoText = null;
+        });
+        await _sendVerificationEmail();
+        return;
+      }
       widget.onSuccess();
     } else {
       setState(() => _errorText = res.error);
@@ -552,6 +638,189 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (_awaitingVerification) {
+      return Scaffold(
+        backgroundColor: const Color(0xFF0A0A0F),
+        body: Stack(
+          children: [
+            Positioned(
+              top: -120,
+              left: -80,
+              right: -80,
+              height: 300,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      center: const Alignment(0, -0.3),
+                      radius: 0.95,
+                      colors: [
+                        AppTheme.accent.withValues(alpha: 0.24),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
+                child: Column(
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Material(
+                        color: Colors.white.withValues(alpha: 0.06),
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () => setState(() {
+                            _awaitingVerification = false;
+                            _errorText = null;
+                            _infoText = null;
+                          }),
+                          child: const SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: Icon(Icons.arrow_back_rounded, color: Colors.white, size: 20),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    Container(
+                      width: 68,
+                      height: 68,
+                      decoration: BoxDecoration(
+                        color: AppTheme.accent.withValues(alpha: 0.16),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: AppTheme.accentLight.withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.mark_email_unread_outlined,
+                        color: AppTheme.accentLight,
+                        size: 32,
+                      ),
+                    ),
+                    const SizedBox(height: 22),
+                    const Text(
+                      'Verify your email',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 27,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.8,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'We sent a verification link to',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.65),
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF14131E),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                      ),
+                      child: Text(
+                        _emailController.text.trim(),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      'Open your inbox, tap the link, then continue below.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.52),
+                        fontSize: 12.5,
+                      ),
+                    ),
+                    if (_errorText != null) ...[
+                      const SizedBox(height: 14),
+                      Text(
+                        _errorText!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Color(0xFFF87171), fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                    if (_infoText != null) ...[
+                      const SizedBox(height: 14),
+                      Text(
+                        _infoText!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Color(0xFF4ADE80), fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                    const Spacer(),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 54,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: const Color(0xFF0A0A0F),
+                          shape: const StadiumBorder(),
+                          elevation: 0,
+                        ),
+                        onPressed: _checkingVerified ? null : _checkEmailVerified,
+                        child: _checkingVerified
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  color: Color(0xFF0A0A0F),
+                                ),
+                              )
+                            : const Text(
+                                "I've verified — Continue",
+                                style: TextStyle(
+                                  color: Color(0xFF0A0A0F),
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextButton(
+                      onPressed: _resendCooldown > 0 ? null : _sendVerificationEmail,
+                      child: Text(
+                        _resendCooldown > 0
+                            ? 'Resend email in ${_resendCooldown}s'
+                            : 'Resend verification email',
+                        style: TextStyle(
+                          color: _resendCooldown > 0
+                              ? Colors.white38
+                              : AppTheme.accentLight,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: const Color(0xFF0A0A0F),
       appBar: AppBar(
