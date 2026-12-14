@@ -21,6 +21,7 @@ import {
   createMobileLoginChallenge,
   checkMobileLoginChallenge,
   verifyMobileLoginChallengeCode,
+  setPendingMobile2FA,
 } from '../services/storage';
 import {
   isFirebaseConfigured,
@@ -158,15 +159,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       if (status === 'approved') {
         clearInterval(poller);
         const { pendingUser, pendingPlaylists, pendingLikedTracks } = mobileChallenge;
+        setPendingMobile2FA(false);
         setMobileChallenge(null);
         triggerSuccess(pendingUser, pendingPlaylists, pendingLikedTracks);
       } else if (status === 'denied') {
         clearInterval(poller);
+        setPendingMobile2FA(false);
         setMobileChallenge(null);
         setStep('email');
         setAuthError('Sign-in was denied from your phone.');
       } else if (status === 'expired') {
         clearInterval(poller);
+        setPendingMobile2FA(false);
         setAuthError('Security code expired. Please sign in again.');
       }
     }, 2500);
@@ -291,6 +295,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setIsVerifyingCode(false);
         if (res.success) {
           const { pendingUser, pendingPlaylists, pendingLikedTracks } = mobileChallenge;
+          setPendingMobile2FA(false);
           setMobileChallenge(null);
           triggerSuccess(pendingUser, pendingPlaylists, pendingLikedTracks);
         } else {
@@ -394,6 +399,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     if (hasFirebase) {
       try {
+        // Hold off App.tsx's onAuthStateSubscription until we verify whether a mobile 2FA code is required
+        setPendingMobile2FA(true);
         const fbResult = await signInWithGoogleFirebase();
         if (fbResult.success && fbResult.user) {
           // If this account has an active mobile app session, require 6-digit code / phone approval
@@ -417,6 +424,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             }
           }
 
+          setPendingMobile2FA(false);
           setIsGoogleLoading(false);
           triggerSuccess(fbResult.user, currentPlaylists, currentLikedTracks);
           fetchUserDataFromFirestore(fbResult.user.id)
@@ -438,10 +446,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           err.includes('closed-by-user');
 
         if (isCancelled) {
+          setPendingMobile2FA(false);
           setIsGoogleLoading(false);
           return;
         }
+        setPendingMobile2FA(false);
       } catch (e: any) {
+        setPendingMobile2FA(false);
         if (
           e.code === 'auth/cancelled-popup-request' ||
           e.code === 'auth/popup-closed-by-user' ||
@@ -682,6 +693,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   type="button"
                   className="deep-auth-back-link"
                   onClick={() => {
+                    setPendingMobile2FA(false);
                     setStep('email');
                     setMobileChallenge(null);
                     setAuthError(null);

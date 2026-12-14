@@ -779,6 +779,28 @@ const QR_FIRESTORE_BASE =
 const SESSIONS_FIRESTORE_BASE =
   'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents/seeder_sessions';
 
+const PENDING_2FA_KEY = 'seeder_pending_2fa_v1';
+let pending2faInMemory = false;
+
+export function setPendingMobile2FA(pending: boolean): void {
+  pending2faInMemory = pending;
+  try {
+    if (pending) sessionStorage.setItem(PENDING_2FA_KEY, '1');
+    else sessionStorage.removeItem(PENDING_2FA_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function isPendingMobile2FA(): boolean {
+  if (pending2faInMemory) return true;
+  try {
+    return sessionStorage.getItem(PENDING_2FA_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 const LOGIN_CHALLENGES_BASE =
   'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents/seeder_login_challenges';
 

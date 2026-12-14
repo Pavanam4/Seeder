@@ -71,6 +71,7 @@ import {
   registerCurrentWebSession,
   isCurrentWebSessionRevoked,
   revokeCurrentWebSession,
+  isPendingMobile2FA,
   loadPlaybackSession,
   savePlaybackSession,
   clearPlaybackSession,
@@ -970,7 +971,8 @@ export function App() {
   useEffect(() => {
     if (!isFirebaseConfigured()) return;
     const unsubscribeAuth = onAuthStateSubscription((fbUser) => {
-      if (fbUser) {
+      // Never auto-login while a 6-digit mobile security code challenge is pending
+      if (fbUser && !isPendingMobile2FA()) {
         setCurrentUser(fbUser);
         saveCurrentUser(fbUser);
       }
