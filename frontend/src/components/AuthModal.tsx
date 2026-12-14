@@ -17,6 +17,10 @@ import {
   createQrLoginSessionApi,
   checkQrLoginSessionApi,
   signInWithGoogleApi,
+  hasActiveMobileSession,
+  createMobileLoginChallenge,
+  checkMobileLoginChallenge,
+  verifyMobileLoginChallengeCode,
 } from '../services/storage';
 import {
   isFirebaseConfigured,
@@ -69,6 +73,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [isEmailSending, setIsEmailSending] = useState(false);
   const [isVerifyingCode, setIsVerifyingCode] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+
+  // Mobile 2FA security challenge for Google login
+  const [mobileChallenge, setMobileChallenge] = useState<{
+    challengeId: string;
+    pendingUser: UserProfile;
+    pendingPlaylists?: Playlist[];
+    pendingLikedTracks?: MusicTrack[];
+  } | null>(null);
 
   // Success Transition
   const [successSession, setSuccessSession] = useState<{
@@ -134,8 +146,32 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setIsEmailSending(false);
       setIsVerifyingCode(false);
       setStep('email');
+      setMobileChallenge(null);
     }
   }, [isOpen]);
+
+  // Poll mobile security challenge so one-tap Approve or Deny on phone works immediately
+  useEffect(() => {
+    if (!isOpen || !mobileChallenge) return;
+    const poller = setInterval(async () => {
+      const status = await checkMobileLoginChallenge(mobileChallenge.challengeId);
+      if (status === 'approved') {
+        clearInterval(poller);
+        const { pendingUser, pendingPlaylists, pendingLikedTracks } = mobileChallenge;
+        setMobileChallenge(null);
+        triggerSuccess(pendingUser, pendingPlaylists, pendingLikedTracks);
+      } else if (status === 'denied') {
+        clearInterval(poller);
+        setMobileChallenge(null);
+        setStep('email');
+        setAuthError('Sign-in was denied from your phone.');
+      } else if (status === 'expired') {
+        clearInterval(poller);
+        setAuthError('Security code expired. Please sign in again.');
+      }
+    }, 2500);
+    return () => clearInterval(poller);
+  }, [isOpen, mobileChallenge]);
 
   // QR Code Expiry Countdown & Live Polling
   useEffect(() => {
@@ -248,6 +284,25 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setAuthError(null);
     setIsVerifyingCode(true);
 
+    // Mobile security code verification mode (after Google login)
+    if (mobileChallenge) {
+      try {
+        const res = await verifyMobileLoginChallengeCode(mobileChallenge.challengeId, code);
+        setIsVerifyingCode(false);
+        if (res.success) {
+          const { pendingUser, pendingPlaylists, pendingLikedTracks } = mobileChallenge;
+          setMobileChallenge(null);
+          triggerSuccess(pendingUser, pendingPlaylists, pendingLikedTracks);
+        } else {
+          setAuthError(res.error || 'Invalid security code.');
+        }
+      } catch (err: any) {
+        setIsVerifyingCode(false);
+        setAuthError(err.message || 'Verification failed. Please retry.');
+      }
+      return;
+    }
+
     try {
       const res = await verifyEmailOtpApi(activeEmail || email, code, currentPlaylists, currentLikedTracks);
       setIsVerifyingCode(false);
@@ -341,6 +396,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       try {
         const fbResult = await signInWithGoogleFirebase();
         if (fbResult.success && fbResult.user) {
+          // If this account has an active mobile app session, require 6-digit code / phone approval
+          const needsMobileCode = await hasActiveMobileSession(fbResult.user);
+          if (needsMobileCode) {
+            const challenge = await createMobileLoginChallenge(fbResult.user);
+            if (challenge.success && challenge.challengeId) {
+              setIsGoogleLoading(false);
+              setActiveEmail(fbResult.user.email || fbResult.user.displayName);
+              setCodeDigits(['', '', '', '', '', '']);
+              setResendCountdown(30);
+              setCanResend(false);
+              setMobileChallenge({
+                challengeId: challenge.challengeId,
+                pendingUser: fbResult.user,
+                pendingPlaylists: currentPlaylists,
+                pendingLikedTracks: currentLikedTracks,
+              });
+              setStep('code');
+              return;
+            }
+          }
+
           setIsGoogleLoading(false);
           triggerSuccess(fbResult.user, currentPlaylists, currentLikedTracks);
           fetchUserDataFromFirestore(fbResult.user.id)
@@ -607,20 +683,32 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   className="deep-auth-back-link"
                   onClick={() => {
                     setStep('email');
+                    setMobileChallenge(null);
                     setAuthError(null);
                   }}
                 >
-                  ← Use another email
+                  ← {mobileChallenge ? 'Cancel sign-in' : 'Use another email'}
                 </button>
 
                 <div className="deep-auth-code-header">
-                  <h2 className="deep-auth-code-title">Check your email</h2>
+                  <h2 className="deep-auth-code-title">
+                    {mobileChallenge ? 'Check your phone' : 'Check your email'}
+                  </h2>
                   <p className="deep-auth-code-subtitle">
-                    We sent a 6-digit code to <strong className="text-white">{activeEmail}</strong>
-                    {receivedOtp && (
-                      <span className="deep-auth-code-hint">
-                        {' '}(Test Code: <strong className="text-emerald-400 font-mono">{receivedOtp}</strong>)
-                      </span>
+                    {mobileChallenge ? (
+                      <>
+                        We sent a 6-digit security code to your Seeder mobile app for{' '}
+                        <strong className="text-white">{activeEmail}</strong>. Enter it below or tap Approve on your phone.
+                      </>
+                    ) : (
+                      <>
+                        We sent a 6-digit code to <strong className="text-white">{activeEmail}</strong>
+                        {receivedOtp && (
+                          <span className="deep-auth-code-hint">
+                            {' '}(Test Code: <strong className="text-emerald-400 font-mono">{receivedOtp}</strong>)
+                          </span>
+                        )}
+                      </>
                     )}
                   </p>
                 </div>

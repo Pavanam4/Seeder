@@ -779,6 +779,12 @@ const QR_FIRESTORE_BASE =
 const SESSIONS_FIRESTORE_BASE =
   'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents/seeder_sessions';
 
+const LOGIN_CHALLENGES_BASE =
+  'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents/seeder_login_challenges';
+
+const FIRESTORE_RUN_QUERY =
+  'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents:runQuery';
+
 const WEB_DEVICE_ID_KEY = 'seeder_web_device_id_v1';
 
 function getOrCreateWebDeviceId(): string {
@@ -911,6 +917,153 @@ export async function revokeCurrentWebSession(user: UserProfile): Promise<void> 
     }
   } catch {
     // ignore
+  }
+}
+
+/**
+ * Checks if this account has an active Android/iOS mobile app session in Firestore.
+ * Used to decide whether to require a mobile security code on Google web sign-in.
+ */
+export async function hasActiveMobileSession(user: UserProfile): Promise<boolean> {
+  try {
+    const userId = getSessionUserKey(user);
+    const res = await fetch(FIRESTORE_RUN_QUERY, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'seeder_sessions' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'userId' },
+              op: 'EQUAL',
+              value: { stringValue: userId },
+            },
+          },
+        },
+      }),
+    });
+    if (!res.ok) return false;
+    const rows = (await res.json().catch(() => [])) as any[];
+    return rows.some((row) => {
+      const fields = row?.document?.fields;
+      if (!fields) return false;
+      const status = readFsString(fields, 'status');
+      const platform = readFsString(fields, 'platform').toLowerCase();
+      return status === 'active' && (platform === 'android' || platform === 'ios');
+    });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Creates a 6-digit mobile security code challenge in Firestore.
+ * The signed-in mobile app pops this code immediately for verification or one-tap approve/deny.
+ */
+export async function createMobileLoginChallenge(user: UserProfile): Promise<{
+  success: boolean;
+  challengeId?: string;
+  code?: string;
+}> {
+  const bytes = new Uint32Array(1);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    bytes[0] = Math.floor(Math.random() * 1000000);
+  }
+  const code = String(100000 + (bytes[0] % 900000));
+  const challengeId = `chl_${Date.now().toString(36)}_${code}`;
+  const now = new Date();
+  const expires = new Date(now.getTime() + 5 * 60 * 1000);
+
+  try {
+    const res = await fetch(`${LOGIN_CHALLENGES_BASE}/${encodeURIComponent(challengeId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          userId: fsString(getSessionUserKey(user)),
+          email: fsString(user.email || ''),
+          code: fsString(code),
+          deviceName: fsString(getWebDeviceName()),
+          status: fsString('pending'),
+          createdAt: fsString(now.toISOString()),
+          expiresAt: fsString(expires.toISOString()),
+        },
+      }),
+    });
+    if (res.ok) {
+      return { success: true, challengeId, code };
+    }
+    return { success: false };
+  } catch {
+    return { success: false };
+  }
+}
+
+export async function checkMobileLoginChallenge(challengeId: string): Promise<'pending' | 'approved' | 'denied' | 'expired'> {
+  try {
+    const res = await fetch(`${LOGIN_CHALLENGES_BASE}/${encodeURIComponent(challengeId)}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return 'pending';
+    const doc = await res.json().catch(() => null);
+    const fields = doc?.fields;
+    const status = readFsString(fields, 'status') || 'pending';
+    const expiresStr = readFsString(fields, 'expiresAt');
+    if (status === 'pending' && expiresStr && Date.parse(expiresStr) < Date.now()) {
+      return 'expired';
+    }
+    if (status === 'approved' || status === 'denied' || status === 'expired') {
+      return status;
+    }
+    return 'pending';
+  } catch {
+    return 'pending';
+  }
+}
+
+export async function verifyMobileLoginChallengeCode(
+  challengeId: string,
+  enteredCode: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${LOGIN_CHALLENGES_BASE}/${encodeURIComponent(challengeId)}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return { success: false, error: 'Challenge expired. Please try again.' };
+    const doc = await res.json().catch(() => null);
+    const fields = doc?.fields;
+    const status = readFsString(fields, 'status');
+    const actualCode = readFsString(fields, 'code');
+    const expiresStr = readFsString(fields, 'expiresAt');
+
+    if (status === 'denied') {
+      return { success: false, error: 'Sign-in was denied from your phone.' };
+    }
+    if (expiresStr && Date.parse(expiresStr) < Date.now()) {
+      return { success: false, error: 'Code expired. Tap Resend code.' };
+    }
+    if (status === 'approved' || enteredCode.trim() === actualCode) {
+      await fetch(
+        `${LOGIN_CHALLENGES_BASE}/${encodeURIComponent(challengeId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=respondedAt`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fields: {
+              status: fsString('approved'),
+              respondedAt: fsString(new Date().toISOString()),
+            },
+          }),
+        }
+      ).catch(() => {});
+      return { success: true };
+    }
+    return { success: false, error: 'Incorrect code. Check your Seeder mobile app.' };
+  } catch {
+    return { success: false, error: 'Could not verify code. Check your internet.' };
   }
 }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,10 +8,12 @@ import 'services/app_settings_service.dart';
 import 'services/audio_player_handler.dart';
 import 'services/cloud_sync_service.dart';
 import 'services/download_service.dart';
+import 'services/login_challenge_service.dart';
 import 'services/storage_service.dart';
 import 'screens/language_onboarding_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/main_shell.dart';
+import 'widgets/login_challenge_sheet.dart';
 import 'widgets/login_connected_overlay.dart';
 
 late AudioPlayerHandler _audioHandler;
@@ -72,28 +75,71 @@ class SeederMobileApp extends StatefulWidget {
   State<SeederMobileApp> createState() => _SeederMobileAppState();
 }
 
-class _SeederMobileAppState extends State<SeederMobileApp> {
+class _SeederMobileAppState extends State<SeederMobileApp>
+    with WidgetsBindingObserver {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final CloudSyncService _cloudSync = CloudSyncService();
   String? _lastUserId;
   CloudUserProfile? _connectedRevealUser;
+  Timer? _challengeTimer;
+  bool _challengeDialogOpen = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _lastUserId = _cloudSync.userNotifier.value?.id;
     _cloudSync.userNotifier.addListener(_onUserChanged);
+    _startChallengePolling();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkPendingLoginChallenge();
+    }
+  }
+
+  void _startChallengePolling() {
+    _challengeTimer?.cancel();
+    _challengeTimer = Timer.periodic(
+      const Duration(seconds: 6),
+      (_) => _checkPendingLoginChallenge(),
+    );
+    _checkPendingLoginChallenge();
+  }
+
+  Future<void> _checkPendingLoginChallenge() async {
+    if (_challengeDialogOpen) return;
+    final user = _cloudSync.userNotifier.value;
+    if (user == null || !mounted) return;
+
+    final challenge = await LoginChallengeService().fetchPendingChallenge(user);
+    if (challenge == null || !mounted || _challengeDialogOpen) return;
+    final dialogCtx = _navigatorKey.currentContext;
+    if (dialogCtx == null || !dialogCtx.mounted) return;
+
+    _challengeDialogOpen = true;
+    try {
+      await showLoginChallengeSheet(dialogCtx, challenge);
+    } finally {
+      _challengeDialogOpen = false;
+    }
   }
 
   void _onUserChanged() {
     final user = _cloudSync.userNotifier.value;
     if (user != null && user.id != _lastUserId) {
       setState(() => _connectedRevealUser = user);
+      _checkPendingLoginChallenge();
     }
     _lastUserId = user?.id;
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _challengeTimer?.cancel();
     _cloudSync.userNotifier.removeListener(_onUserChanged);
     super.dispose();
   }
@@ -101,6 +147,7 @@ class _SeederMobileAppState extends State<SeederMobileApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'Seeder Music',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,
