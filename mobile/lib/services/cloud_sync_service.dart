@@ -443,6 +443,7 @@ class CloudSyncService {
             body: jsonEncode({
               'requestType': 'VERIFY_EMAIL',
               'idToken': token,
+              'continueUrl': 'https://seeder-07.vercel.app',
             }),
           )
           .timeout(const Duration(seconds: 10));

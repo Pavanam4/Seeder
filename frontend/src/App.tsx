@@ -19,6 +19,7 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { SettingsView } from './components/SettingsView';
 import { AuthModal } from './components/AuthModal';
 import { MobileQrApprovalView } from './components/MobileQrApprovalView';
+import { EmailActionView } from './components/EmailActionView';
 import { CarModeOverlay } from './components/CarModeOverlay';
 import { LandscapeAppPrompt } from './components/LandscapeAppPrompt';
 import type {
@@ -100,6 +101,14 @@ export function App() {
 
   if (qrSessionParam) {
     return <MobileQrApprovalView sessionId={qrSessionParam} />;
+  }
+
+  // Check if opened as Firebase Email Verification action link
+  const params = new URLSearchParams(window.location.search);
+  const emailMode = params.get('mode');
+  const oobCode = params.get('oobCode');
+  if (emailMode === 'verifyEmail' && oobCode) {
+    return <EmailActionView mode={emailMode} oobCode={oobCode} />;
   }
 
   // Navigation & View State
