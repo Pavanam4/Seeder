@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/cloud_sync_service.dart';
@@ -538,22 +537,16 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
   }
 
   Future<void> _sendVerificationEmail() async {
-    try {
-      final user = FirebaseAuth.instance.currentUser;
-      if (user != null && !user.emailVerified) {
-        await user.sendEmailVerification();
-      }
+    final ok = await _cloudSync.sendPendingEmailVerification();
+    if (!mounted) return;
+    if (ok) {
       _startResendCooldown();
-      if (mounted) {
-        setState(() {
-          _errorText = null;
-          _infoText = 'Verification email sent.';
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() => _errorText = 'Could not send email yet. Wait a moment and try again.');
-      }
+      setState(() {
+        _errorText = null;
+        _infoText = 'Verification link sent to your inbox.';
+      });
+    } else {
+      setState(() => _errorText = 'Could not send email yet. Wait a moment and try again.');
     }
   }
 
@@ -563,28 +556,17 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
       _errorText = null;
       _infoText = null;
     });
-    try {
-      final user = FirebaseAuth.instance.currentUser;
-      await user?.reload();
-      final refreshed = FirebaseAuth.instance.currentUser;
-      if (!mounted) return;
-      if (refreshed != null && refreshed.emailVerified) {
-        HapticFeedback.mediumImpact();
-        setState(() => _checkingVerified = false);
-        widget.onSuccess();
-      } else {
-        setState(() {
-          _checkingVerified = false;
-          _errorText = 'Not verified yet. Open the link we sent to your inbox.';
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _checkingVerified = false;
-          _errorText = 'Could not check status. Check your internet.';
-        });
-      }
+    final verified = await _cloudSync.confirmPendingEmailVerification();
+    if (!mounted) return;
+    if (verified) {
+      HapticFeedback.mediumImpact();
+      setState(() => _checkingVerified = false);
+      widget.onSuccess();
+    } else {
+      setState(() {
+        _checkingVerified = false;
+        _errorText = 'Not verified yet. Open the link we sent to your inbox.';
+      });
     }
   }
 
@@ -606,8 +588,7 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
     setState(() => _isSubmitting = false);
 
     if (res.success) {
-      final fbUser = FirebaseAuth.instance.currentUser;
-      if (fbUser != null && !fbUser.emailVerified) {
+      if (res.requiresVerification) {
         setState(() {
           _awaitingVerification = true;
           _errorText = null;
@@ -675,11 +656,14 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
                         shape: const CircleBorder(),
                         child: InkWell(
                           customBorder: const CircleBorder(),
-                          onTap: () => setState(() {
-                            _awaitingVerification = false;
-                            _errorText = null;
-                            _infoText = null;
-                          }),
+                          onTap: () {
+                            _cloudSync.clearPendingEmailVerification();
+                            setState(() {
+                              _awaitingVerification = false;
+                              _errorText = null;
+                              _infoText = null;
+                            });
+                          },
                           child: const SizedBox(
                             width: 40,
                             height: 40,

@@ -319,7 +319,10 @@ class CloudSyncService {
 
   /// Real Firebase Email + Password Sign-In / Sign-Up via Firebase Auth REST API
   /// (Works with the same playmusic-1bcca Firebase users without needing an Android App ID)
-  Future<({bool success, String? error})> signInWithEmailPassword(
+  CloudUserProfile? _pendingEmailProfile;
+  String? _pendingIdToken;
+
+  Future<({bool success, String? error, bool requiresVerification})> signInWithEmailPassword(
     String rawEmail,
     String password, {
     bool isSignUp = false,
@@ -327,10 +330,10 @@ class CloudSyncService {
   }) async {
     final email = rawEmail.trim().toLowerCase();
     if (!email.contains('@') || !email.contains('.')) {
-      return (success: false, error: 'Please enter a valid email address.');
+      return (success: false, error: 'Please enter a valid email address.', requiresVerification: false);
     }
     if (password.length < 6) {
-      return (success: false, error: 'Password must be at least 6 characters.');
+      return (success: false, error: 'Password must be at least 6 characters.', requiresVerification: false);
     }
 
     try {
@@ -351,12 +354,12 @@ class CloudSyncService {
       if (res.statusCode != 200) {
         final errMsg = (data['error']?['message'] ?? 'Authentication failed.').toString();
         if (errMsg.contains('INVALID_LOGIN_CREDENTIALS') || errMsg.contains('INVALID_PASSWORD') || errMsg.contains('EMAIL_NOT_FOUND')) {
-          return (success: false, error: 'Incorrect email or password.');
+          return (success: false, error: 'Incorrect email or password.', requiresVerification: false);
         }
         if (errMsg.contains('EMAIL_EXISTS')) {
-          return (success: false, error: 'An account with this email already exists. Try Sign In.');
+          return (success: false, error: 'An account with this email already exists. Try Sign In.', requiresVerification: false);
         }
-        return (success: false, error: errMsg);
+        return (success: false, error: errMsg, requiresVerification: false);
       }
 
       final idToken = data['idToken']?.toString();
@@ -391,10 +394,79 @@ class CloudSyncService {
         provider: 'email',
       );
 
-      return _completeSignIn(profile);
+      // Check real emailVerified state via Identity Toolkit REST API before completing sign-in
+      bool emailVerified = !isSignUp;
+      if (!isSignUp && idToken != null && idToken.isNotEmpty) {
+        emailVerified = await _lookupEmailVerified(idToken);
+      }
+
+      if (!emailVerified && idToken != null && idToken.isNotEmpty) {
+        _pendingEmailProfile = profile;
+        _pendingIdToken = idToken;
+        return (success: true, error: null, requiresVerification: true);
+      }
+
+      final completed = await _completeSignIn(profile);
+      return (success: completed.success, error: completed.error, requiresVerification: false);
     } catch (e) {
-      return (success: false, error: 'Network error: ${e.toString()}');
+      return (success: false, error: 'Network error: ${e.toString()}', requiresVerification: false);
     }
+  }
+
+  Future<bool> _lookupEmailVerified(String idToken) async {
+    try {
+      final res = await http
+          .post(
+            Uri.parse('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=$_firebaseApiKey'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'idToken': idToken}),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode != 200) return false;
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final users = data['users'] as List<dynamic>?;
+      if (users == null || users.isEmpty) return false;
+      return (users.first as Map<String, dynamic>)['emailVerified'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> sendPendingEmailVerification() async {
+    final token = _pendingIdToken ?? _cachedIdToken;
+    if (token == null || token.isEmpty) return false;
+    try {
+      final res = await http
+          .post(
+            Uri.parse('https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=$_firebaseApiKey'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'requestType': 'VERIFY_EMAIL',
+              'idToken': token,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> confirmPendingEmailVerification() async {
+    final token = _pendingIdToken ?? _cachedIdToken;
+    final profile = _pendingEmailProfile;
+    if (token == null || token.isEmpty || profile == null) return false;
+    final verified = await _lookupEmailVerified(token);
+    if (!verified) return false;
+    _pendingEmailProfile = null;
+    _pendingIdToken = null;
+    await _completeSignIn(profile);
+    return true;
+  }
+
+  void clearPendingEmailVerification() {
+    _pendingEmailProfile = null;
+    _pendingIdToken = null;
   }
 
   /// Send Firebase Password Reset email via REST API
