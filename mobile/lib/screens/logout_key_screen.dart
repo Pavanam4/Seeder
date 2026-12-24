@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../services/cloud_sync_service.dart';
 import '../services/logout_lock_service.dart';
 import '../theme/app_theme.dart';
 
@@ -146,7 +147,7 @@ class _LogoutKeySetupScreenState extends State<LogoutKeySetupScreen> {
                             letterSpacing: 0,
                           ),
                           filled: true,
-                          fillColor: const Color(0xFF14131E),
+                          fillColor: const Color(0xFF141316),
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 18,
                             vertical: 17,
@@ -202,7 +203,7 @@ class _LogoutKeySetupScreenState extends State<LogoutKeySetupScreen> {
                           onPressed: _saving ? null : _save,
                           style: ElevatedButton.styleFrom(
                             backgroundColor: Colors.white,
-                            foregroundColor: const Color(0xFF0A0A10),
+                            foregroundColor: const Color(0xFF0A0A0C),
                             elevation: 0,
                             shape: const StadiumBorder(),
                             textStyle: const TextStyle(
@@ -217,7 +218,7 @@ class _LogoutKeySetupScreenState extends State<LogoutKeySetupScreen> {
                                   height: 20,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2.2,
-                                    color: Color(0xFF0A0A10),
+                                    color: Color(0xFF0A0A0C),
                                   ),
                                 )
                               : const Text('Save & Continue'),
@@ -260,9 +261,53 @@ Future<bool> showLogoutKeyPrompt(BuildContext context, String userId) async {
   return result == true;
 }
 
+/// Password/security-key gate before entering the protected User Security vault.
+/// Accepts the user's login-time security key OR (for Email accounts) account password.
+Future<bool> showSecurityVaultPrompt(BuildContext context) async {
+  final user = CloudSyncService().userNotifier.value;
+  if (user == null) {
+    // Guest user with no login account can inspect or export local data directly
+    return true;
+  }
+  final hasKey = await LogoutLockService().hasLogoutKey(user.id);
+  if (!hasKey && user.provider != 'email') return true;
+  if (!context.mounted) return false;
+
+  final result = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    barrierColor: Colors.black.withValues(alpha: 0.72),
+    builder: (ctx) => _LogoutKeyPromptSheet(
+      userId: user.id,
+      userEmail: user.email,
+      userProvider: user.provider,
+      title: 'Unlock User Security',
+      subtitle: user.provider == 'email'
+          ? 'Enter your login security key or account password.'
+          : 'Enter the security key you set at login time.',
+      confirmLabel: 'Unlock Vault',
+    ),
+  );
+  return result == true;
+}
+
 class _LogoutKeyPromptSheet extends StatefulWidget {
   final String userId;
-  const _LogoutKeyPromptSheet({required this.userId});
+  final String? userEmail;
+  final String? userProvider;
+  final String title;
+  final String subtitle;
+  final String confirmLabel;
+
+  const _LogoutKeyPromptSheet({
+    required this.userId,
+    this.userEmail,
+    this.userProvider,
+    this.title = 'Enter Logout Key',
+    this.subtitle = 'Confirm your protection key to sign out.',
+    this.confirmLabel = 'Confirm Sign Out',
+  });
 
   @override
   State<_LogoutKeyPromptSheet> createState() => _LogoutKeyPromptSheetState();
@@ -271,6 +316,7 @@ class _LogoutKeyPromptSheet extends StatefulWidget {
 class _LogoutKeyPromptSheetState extends State<_LogoutKeyPromptSheet> {
   final TextEditingController _controller = TextEditingController();
   bool _obscure = true;
+  bool _checking = false;
   String? _error;
 
   @override
@@ -280,15 +326,33 @@ class _LogoutKeyPromptSheetState extends State<_LogoutKeyPromptSheet> {
   }
 
   Future<void> _verify() async {
-    final ok = await LogoutLockService()
-        .verifyLogoutKey(widget.userId, _controller.text);
+    final input = _controller.text;
+    if (input.trim().isEmpty || _checking) return;
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+
+    bool ok = false;
+    final hasKey = await LogoutLockService().hasLogoutKey(widget.userId);
+    if (hasKey) {
+      ok = await LogoutLockService().verifyLogoutKey(widget.userId, input);
+    }
+    if (!ok &&
+        widget.userProvider == 'email' &&
+        widget.userEmail != null &&
+        widget.userEmail!.isNotEmpty) {
+      ok = await CloudSyncService().verifyEmailPassword(widget.userEmail!, input);
+    }
+
     if (!mounted) return;
+    setState(() => _checking = false);
     if (ok) {
       HapticFeedback.mediumImpact();
       Navigator.of(context).pop(true);
     } else {
       HapticFeedback.heavyImpact();
-      setState(() => _error = 'Incorrect logout key. Try again.');
+      setState(() => _error = 'Incorrect password or security key. Try again.');
     }
   }
 
@@ -302,7 +366,7 @@ class _LogoutKeyPromptSheetState extends State<_LogoutKeyPromptSheet> {
         child: Container(
           padding: const EdgeInsets.fromLTRB(22, 16, 22, 20),
           decoration: BoxDecoration(
-            color: const Color(0xFF14131E),
+            color: const Color(0xFF141316),
             borderRadius: BorderRadius.circular(28),
             border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
           ),
@@ -332,9 +396,9 @@ class _LogoutKeyPromptSheetState extends State<_LogoutKeyPromptSheet> {
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
-                'Enter Logout Key',
-                style: TextStyle(
+              Text(
+                widget.title,
+                style: const TextStyle(
                   color: Colors.white,
                   fontSize: 19,
                   fontWeight: FontWeight.w800,
@@ -342,9 +406,10 @@ class _LogoutKeyPromptSheetState extends State<_LogoutKeyPromptSheet> {
                 ),
               ),
               const SizedBox(height: 4),
-              const Text(
-                'Confirm your protection key to sign out.',
-                style: TextStyle(
+              Text(
+                widget.subtitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
                   color: AppTheme.textSecondary,
                   fontSize: 13,
                 ),
@@ -360,7 +425,7 @@ class _LogoutKeyPromptSheetState extends State<_LogoutKeyPromptSheet> {
                 },
                 style: const TextStyle(color: Colors.white, fontSize: 15),
                 decoration: InputDecoration(
-                  hintText: 'Logout key',
+                  hintText: 'Security key or password',
                   hintStyle: const TextStyle(color: AppTheme.textMuted),
                   filled: true,
                   fillColor: Colors.white.withValues(alpha: 0.05),
@@ -396,17 +461,27 @@ class _LogoutKeyPromptSheetState extends State<_LogoutKeyPromptSheet> {
                 width: double.infinity,
                 height: 48,
                 child: ElevatedButton(
-                  onPressed: _verify,
+                  onPressed: _checking ? null : _verify,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFEF4444),
-                    foregroundColor: Colors.white,
+                    backgroundColor: widget.confirmLabel == 'Confirm Sign Out'
+                        ? const Color(0xFFEF4444)
+                        : AppTheme.accent,
+                    foregroundColor: widget.confirmLabel == 'Confirm Sign Out'
+                        ? Colors.white
+                        : Colors.black,
                     elevation: 0,
                     shape: const StadiumBorder(),
                   ),
-                  child: const Text(
-                    'Confirm Sign Out',
-                    style: TextStyle(fontWeight: FontWeight.w800),
-                  ),
+                  child: _checking
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : Text(
+                          widget.confirmLabel,
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
                 ),
               ),
               const SizedBox(height: 6),

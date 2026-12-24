@@ -40,6 +40,10 @@ try:
 except Exception as e:
     logger.error("Failed to initialize ytmusicapi: %s", e)
 
+# High-speed in-memory TTL cache for fast 0ms repeated searches
+SEARCH_CACHE = {}
+CACHE_TTL_SECONDS = 900  # 15 minutes
+
 
 class SearchResponseModel(BaseModel):
     provider: str
@@ -139,7 +143,7 @@ async def search(
     norm_limit = limit or 20
     norm_page = page or 1
 
-    normalized_filter: Optional[str] = None
+    normalized_filter: str = "songs"
     if filter:
         f_clean = filter.strip().lower()
         if f_clean in ["songs", "song", "track", "tracks"]:
@@ -150,12 +154,17 @@ async def search(
             normalized_filter = "albums"
         elif f_clean in ["playlists", "playlist"]:
             normalized_filter = "playlists"
-        elif f_clean in ["videos", "video"]:
-            normalized_filter = "videos"
         elif f_clean in ["new_releases", "new", "recent"]:
             normalized_filter = "new_releases"
-        elif f_clean in ["all", "any"]:
-            normalized_filter = None
+        else:
+            normalized_filter = "songs"
+    cache_key = (sanitized_query.lower(), normalized_filter, norm_limit, norm_page)
+    now = time.time()
+    if cache_key in SEARCH_CACHE:
+        cached_time, cached_resp = SEARCH_CACHE[cache_key]
+        if now - cached_time < CACHE_TTL_SECONDS:
+            logger.info("Serving search for '%s' from cache (0ms)", sanitized_query)
+            return cached_resp
 
     try:
         raw_items = []
@@ -174,27 +183,40 @@ async def search(
             elif isinstance(explore_data, list):
                 raw_items = explore_data
         else:
-            # Query standard search with requested filter
+            # Query standard search with requested filter (defaulting to songs)
             logger.info(
                 "Searching ytmusicapi for '%s' with filter '%s'...",
                 sanitized_query,
                 normalized_filter,
             )
             # Fetch extra to support pagination slice
-            fetch_count = norm_limit * norm_page + 5
+            fetch_count = norm_limit * norm_page + 10
             raw_items = ytmusic.search(
                 sanitized_query,
                 filter=normalized_filter,
                 limit=fetch_count,
             )
 
-        # Normalize items
+        # Normalize items with strict music validation
         normalized_tracks: List[MusicTrackModel] = []
         seen_ids = set()
+
+        import re
+        non_music_regex = re.compile(
+            r"\b(vlog|vlogs|gameplay|walkthrough|playthrough|let's play|reaction|reacting to|review|unboxing|tutorial|how to|podcast|episode \d+|ep\.? ?\d+|season \d+|news|livestream|stream highlights|funny moments|meme|prank|documentary|asmr|tier list)\b|^(what if|why \w+ is)\b",
+            re.IGNORECASE,
+        )
 
         for raw_item in raw_items:
             try:
                 track = normalize_ytmusic_item(raw_item)
+                # Filter out non-music items
+                if track.durationSeconds and track.durationSeconds > 960:
+                    if not any(k in track.title.lower() for k in ["album", "soundtrack", "ost", "symphony", "live concert"]):
+                        continue
+                if non_music_regex.search(track.title) or non_music_regex.search(track.artist):
+                    continue
+
                 if track.id not in seen_ids:
                     seen_ids.add(track.id)
                     normalized_tracks.append(track)
@@ -209,7 +231,7 @@ async def search(
 
         elapsed_ms = int((time.perf_counter() - start_time) * 1000)
 
-        return SearchResponseModel(
+        result = SearchResponseModel(
             provider="ytmusicapi (YouTube Music Engine)",
             query=sanitized_query,
             page=norm_page,
@@ -220,6 +242,13 @@ async def search(
             items=paged_items,
             statusCode=200,
         )
+
+        if len(SEARCH_CACHE) > 500:
+            oldest_key = min(SEARCH_CACHE, key=lambda k: SEARCH_CACHE[k][0])
+            SEARCH_CACHE.pop(oldest_key, None)
+        SEARCH_CACHE[cache_key] = (time.time(), result)
+
+        return result
 
     except HTTPException:
         raise

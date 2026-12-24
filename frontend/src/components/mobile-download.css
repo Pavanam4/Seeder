@@ -1,0 +1,773 @@
+html.mdl-scroll-mode,
+body.mdl-scroll-mode,
+body.mdl-scroll-mode #root {
+  height: auto !important;
+  min-height: 100% !important;
+  overflow-x: clip !important;
+  overflow-y: auto !important;
+  background: #070708 !important;
+}
+
+.mdl-root {
+  --ink: #f4f1ea;
+  --muted: #9b9992;
+  --bg: #070708;
+  --paper: #ece8df;
+  --paper-ink: #0d0d0f;
+  --paper-muted: #57554f;
+  --amber: #fbbf24;
+  --crimson: #e14b4b;
+  --pine: #6ec48b;
+  --rule: rgba(244, 241, 234, 0.11);
+  min-height: 100dvh;
+  width: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mdl-mono-label,
+.mdl-kicker-line,
+.mdl-build-readout,
+.mdl-spec-strip,
+.mdl-hw-cap,
+.mdl-plate-caption,
+.mdl-counter,
+.mdl-index-btn span,
+.mdl-slide-num,
+.mdl-paper-kicker,
+.mdl-ledger-idx,
+.mdl-ledger-tag,
+.mdl-adfree-bar,
+.mdl-xmas-note,
+.mdl-install-ledger ol li span {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+/* 1. Architectural Masthead */
+.mdl-masthead {
+  position: relative;
+  z-index: 5;
+  height: 58px;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--rule);
+  background: #070708;
+}
+
+.mdl-mark-lockup {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.mdl-app-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.mdl-wordmark {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+}
+
+.mdl-name {
+  font-size: 0.84rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: var(--ink);
+}
+
+.mdl-edition {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  color: var(--pine);
+  margin-top: 2px;
+}
+
+.mdl-build-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 5px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+
+.mdl-live-led {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--crimson);
+  box-shadow: 0 0 8px var(--crimson);
+}
+
+/* 2. Editorial Hero + Christmas Canopy */
+.mdl-hero {
+  position: relative;
+  overflow: hidden;
+  border-bottom: 1px solid var(--rule);
+}
+
+.mdl-xmas-canopy {
+  position: relative;
+  width: 100%;
+  height: 112px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.mdl-xmas-garland {
+  width: 100%;
+  height: 195px;
+  object-fit: cover;
+  object-position: center top;
+  display: block;
+  opacity: 0.92;
+  mix-blend-mode: lighten;
+}
+
+.mdl-xmas-canopy-fade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(7, 7, 8, 0) 25%, #070708 100%);
+}
+
+/* Subtle Seasonal Snowfall */
+.mdl-snowfield {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  overflow: hidden;
+}
+
+.mdl-snowflake {
+  position: absolute;
+  top: -10px;
+  border-radius: 50%;
+  background: #f4f1ea;
+  animation: mdl-snow-fall linear infinite;
+}
+
+@keyframes mdl-snow-fall {
+  0% {
+    transform: translate3d(0, -10px, 0);
+  }
+  50% {
+    transform: translate3d(8px, 240px, 0);
+  }
+  100% {
+    transform: translate3d(-4px, 520px, 0);
+  }
+}
+
+.mdl-hero-top {
+  position: relative;
+  z-index: 3;
+  padding: 2px 20px 26px;
+}
+
+.mdl-kicker-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+
+.mdl-xmas-chip {
+  color: var(--amber);
+}
+
+.mdl-dot {
+  color: var(--muted);
+}
+
+/* Big Vertically Stretched SEEDER Title */
+.mdl-tower-title {
+  margin: 0 0 26px 0;
+  padding: 0;
+  font-family: 'Big Shoulders Display', sans-serif;
+  font-weight: 900;
+  font-size: clamp(5.2rem, 30vw, 8.6rem);
+  line-height: 0.78;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  text-transform: uppercase;
+}
+
+.mdl-tower-title span {
+  display: inline-block;
+  transform: scaleY(1.26);
+  transform-origin: left top;
+  background: linear-gradient(180deg, #fffdf7 20%, #e7dcc3 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.mdl-adfree-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 11px;
+  border-radius: 4px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.08);
+  color: var(--amber);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  margin-bottom: 14px;
+}
+
+.mdl-adfree-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+
+.mdl-lead {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.54;
+  color: var(--muted);
+  max-width: 36ch;
+}
+
+.mdl-action-stack {
+  margin-top: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Two-Zone Mechanical Button */
+.mdl-hw-btn {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  height: 54px;
+  border-radius: 8px;
+  overflow: hidden;
+  text-decoration: none;
+  border: 1px solid rgba(251, 191, 36, 0.85);
+  box-shadow: 0 6px 0 #926707, 0 16px 32px rgba(0, 0, 0, 0.6);
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.mdl-hw-btn:active,
+.mdl-hw-btn.is-pressed {
+  transform: translateY(4px);
+  box-shadow: 0 2px 0 #926707, 0 8px 18px rgba(0, 0, 0, 0.6);
+}
+
+.mdl-hw-main {
+  flex: 1;
+  background: var(--amber);
+  color: #09090b;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  font-size: 0.94rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+
+.mdl-hw-cap {
+  background: #141315;
+  color: var(--amber);
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border-left: 1px solid rgba(251, 191, 36, 0.35);
+  letter-spacing: 0.02em;
+}
+
+.mdl-spec-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 6px;
+  font-size: 0.63rem;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.mdl-spec-strip i {
+  display: block;
+  width: 1px;
+  height: 10px;
+  background: var(--rule);
+}
+
+/* Full-Bleed Acoustic Plate */
+.mdl-plate-wrap {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  height: 175px;
+  overflow: hidden;
+  border-top: 1px solid var(--rule);
+}
+
+.mdl-plate-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center bottom;
+  display: block;
+}
+
+.mdl-plate-fade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(7, 7, 8, 0.85) 0%,
+    rgba(7, 7, 8, 0.1) 45%,
+    rgba(7, 7, 8, 0.7) 100%
+  );
+}
+
+.mdl-plate-caption {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  bottom: 12px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  color: rgba(244, 241, 234, 0.72);
+}
+
+/* 3. Swipeable Filmstrip Gallery */
+.mdl-gallery {
+  padding: 36px 0 38px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.mdl-gallery-head {
+  padding: 0 20px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+.mdl-mono-label {
+  display: block;
+  font-size: 0.64rem;
+  letter-spacing: 0.1em;
+  color: var(--amber);
+  margin-bottom: 4px;
+}
+
+.mdl-gallery-head h2 {
+  margin: 0;
+  font-size: 1.55rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.mdl-counter {
+  font-size: 0.74rem;
+  color: var(--muted);
+  padding-bottom: 3px;
+}
+
+.mdl-index-bar {
+  display: flex;
+  gap: 6px;
+  padding: 16px 20px 18px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mdl-index-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.mdl-index-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 5px;
+  background: transparent;
+  border: 1px solid var(--rule);
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.mdl-index-btn span {
+  font-size: 0.62rem;
+  opacity: 0.75;
+}
+
+.mdl-index-btn strong {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.mdl-index-btn.is-active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #070708;
+}
+
+.mdl-reel {
+  display: flex;
+  gap: 16px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding: 4px 20px 8px;
+  scrollbar-width: none;
+}
+
+.mdl-reel::-webkit-scrollbar {
+  display: none;
+}
+
+.mdl-slide {
+  flex: 0 0 64vw;
+  max-width: 245px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mdl-slide.is-wide {
+  flex: 0 0 84vw;
+  max-width: 340px;
+}
+
+.mdl-device-shell {
+  width: 100%;
+  aspect-ratio: 9 / 19.3;
+  border-radius: 20px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #020203;
+  box-shadow: 0 22px 44px rgba(0, 0, 0, 0.7);
+}
+
+.mdl-device-shell.is-wide {
+  aspect-ratio: 16 / 9.2;
+  border-radius: 14px;
+  margin: auto 0;
+}
+
+.mdl-device-shell img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mdl-slide-meta {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.mdl-slide-num {
+  font-size: 0.66rem;
+  color: var(--amber);
+  padding-top: 3px;
+}
+
+.mdl-slide-meta h3 {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.mdl-slide-meta p {
+  margin: 2px 0 0 0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* 4. Tonal Contrast Shift: Matte Paper Ledger */
+.mdl-paper-band {
+  background: var(--paper);
+  color: var(--paper-ink);
+  padding: 38px 20px 26px;
+}
+
+.mdl-paper-kicker {
+  display: block;
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: #9a6700;
+  margin-bottom: 6px;
+}
+
+.mdl-paper-head h2 {
+  margin: 0 0 24px 0;
+  font-size: 1.75rem;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.035em;
+  color: var(--paper-ink);
+}
+
+.mdl-ledger {
+  border-top: 1px solid rgba(13, 13, 15, 0.16);
+}
+
+.mdl-ledger-row {
+  padding: 18px 0;
+  border-bottom: 1px solid rgba(13, 13, 15, 0.16);
+}
+
+.mdl-ledger-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.mdl-ledger-idx {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #9a6700;
+}
+
+.mdl-ledger-tag {
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  color: var(--paper-muted);
+  border: 1px solid rgba(13, 13, 15, 0.2);
+  padding: 2px 7px;
+  border-radius: 3px;
+}
+
+.mdl-ledger-row h3 {
+  margin: 0;
+  font-size: 1.06rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--paper-ink);
+}
+
+.mdl-ledger-row p {
+  margin: 5px 0 0 0;
+  font-size: 0.82rem;
+  line-height: 1.48;
+  color: var(--paper-muted);
+}
+
+/* 5. Release Dispatch */
+.mdl-dispatch {
+  background: var(--bg);
+}
+
+.mdl-dispatch-banner {
+  position: relative;
+  height: 148px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--rule);
+}
+
+.mdl-dispatch-banner img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mdl-dispatch-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(7, 7, 8, 0.94) 10%, rgba(7, 7, 8, 0.35) 100%);
+}
+
+.mdl-dispatch-titleblock {
+  position: absolute;
+  left: 20px;
+  bottom: 18px;
+  z-index: 2;
+}
+
+.mdl-dispatch-titleblock h2 {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+
+.mdl-dispatch-titleblock h2 span {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.mdl-dispatch-body {
+  padding: 22px 20px 26px;
+}
+
+.mdl-dispatch-notes {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.54;
+  color: var(--muted);
+}
+
+.mdl-dispatch-actions {
+  margin-top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mdl-dispatch-dl {
+  height: 50px;
+  border-radius: 7px;
+  background: var(--ink);
+  color: #070708;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 18px;
+  font-size: 0.88rem;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.mdl-dispatch-copy {
+  height: 44px;
+  border-radius: 7px;
+  background: transparent;
+  border: 1px solid var(--rule);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mdl-install-ledger {
+  margin-top: 28px;
+  padding-top: 22px;
+  border-top: 1px solid var(--rule);
+}
+
+.mdl-install-ledger ol {
+  list-style: none;
+  margin: 12px 0 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mdl-install-ledger ol li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.mdl-install-ledger ol li span {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--amber);
+  padding-top: 2px;
+}
+
+.mdl-install-ledger ol li p {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.48;
+  color: var(--muted);
+}
+
+.mdl-install-ledger code {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.08);
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 0.75rem;
+}
+
+/* 6. Seasonal Turntable Footer Band */
+.mdl-xmas-turntable {
+  padding: 6px 20px 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.mdl-xmas-turntable img {
+  width: 100%;
+  max-width: 340px;
+  display: block;
+  mix-blend-mode: lighten;
+}
+
+.mdl-xmas-note {
+  font-size: 0.62rem;
+  letter-spacing: 0.09em;
+  color: var(--pine);
+  text-align: center;
+}
+
+/* Studio Colophon */
+.mdl-colophon {
+  padding: 20px 20px calc(26px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--rule);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.mdl-colophon-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.mdl-colophon-left img {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}

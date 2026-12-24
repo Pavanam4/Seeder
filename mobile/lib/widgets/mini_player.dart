@@ -188,7 +188,7 @@ class MiniPlayer extends StatelessWidget {
                                     icon: Icon(
                                       isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
                                       size: 20,
-                                      color: isLiked ? AppTheme.accent : AppTheme.textSecondary,
+                                      color: isLiked ? const Color(0xFFEF4444) : AppTheme.textSecondary,
                                     ),
                                     onPressed: () {
                                       final track = audioHandler.currentTrack;
@@ -233,7 +233,7 @@ class MiniPlayer extends StatelessWidget {
                     child: Container(
                       margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF14131E),
+                        color: const Color(0xFF141316),
                         borderRadius: BorderRadius.circular(28),
                         border: Border.all(color: Colors.white.withValues(alpha: 0.08), width: 1),
                         boxShadow: [
@@ -311,7 +311,7 @@ class MiniPlayer extends StatelessWidget {
                                 icon: Icon(
                                   isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
                                   size: 22,
-                                  color: isLiked ? AppTheme.accent : AppTheme.textSecondary,
+                                  color: isLiked ? const Color(0xFFEF4444) : AppTheme.textSecondary,
                                 ),
                                 onPressed: () {
                                   final track = audioHandler.currentTrack;

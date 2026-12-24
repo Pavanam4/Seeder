@@ -5,8 +5,12 @@ import '../theme/app_theme.dart';
 import '../models/track.dart';
 import '../services/music_service.dart';
 import '../services/audio_player_handler.dart';
+import '../services/christmas_gift_service.dart';
 import '../services/storage_service.dart';
 import '../widgets/add_to_playlist_sheet.dart';
+import '../widgets/christmas_bottom_artwork.dart';
+import '../widgets/mic_song_finder_sheet.dart';
+import '../widgets/smooth_search_bar.dart';
 import '../widgets/wave_pull_refresh.dart';
 
 class SearchScreen extends StatefulWidget {
@@ -38,7 +42,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
   static const List<Map<String, dynamic>> _moods = [
     {'key': 'chill', 'label': 'Chill', 'color': Color(0xFF4F46E5)},
-    {'key': 'happy', 'label': 'Happy', 'color': Color(0xFF1DB954)},
+    {'key': 'happy', 'label': 'Happy', 'color': Color(0xFFFBBF24)},
     {'key': 'romantic', 'label': 'Romantic', 'color': Color(0xFFE11D48)},
     {'key': 'sad', 'label': 'Sad', 'color': Color(0xFF0284C7)},
     {'key': 'party', 'label': 'Party', 'color': Color(0xFFD97706)},
@@ -177,70 +181,78 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    final hPad = isLandscape ? 12.0 : 16.0;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
       resizeToAvoidBottomInset: true,
       body: SafeArea(
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: isLandscape ? 12 : 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (!isLandscape) ...[
-                const SizedBox(height: 12),
-                const Text(
-                  'Search',
-                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
-                ),
-                const SizedBox(height: 14),
-              ] else
-                const SizedBox(height: 4),
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: hPad),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!isLandscape) ...[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Search',
+                      style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+                    ),
+                    const SizedBox(height: 14),
+                  ] else
+                    const SizedBox(height: 4),
 
-              // Search Bar Input (pinned near top in Car Mode so keyboard never overlaps)
-              Container(
-                decoration: BoxDecoration(
-                  color: AppTheme.surfaceLight,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.border),
-                ),
-                child: TextField(
-                  controller: _controller,
-                  textInputAction: TextInputAction.search,
-                  onChanged: _onQueryChanged,
-                  onSubmitted: _performSearch,
-                  style: TextStyle(color: Colors.white, fontSize: isLandscape ? 14 : 15),
-                  decoration: InputDecoration(
-                    hintText: 'What do you want to play?',
-                    hintStyle: const TextStyle(color: AppTheme.textMuted, fontSize: 14),
-                    prefixIcon: const Icon(Icons.search_rounded, color: AppTheme.accent),
-                    suffixIcon: _controller.text.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.close_rounded, color: AppTheme.textMuted),
-                            onPressed: _clearSearch,
-                          )
-                        : null,
-                    border: InputBorder.none,
-                    isDense: isLandscape,
-                    contentPadding: EdgeInsets.symmetric(vertical: isLandscape ? 10 : 14),
+                  // Search Bar Input (pinned near top in Car Mode so keyboard never overlaps)
+                  ValueListenableBuilder<bool>(
+                    valueListenable: ChristmasGiftService().earlyAccessMicUnlockedNotifier,
+                    builder: (_, micUnlocked, __) => SmoothSearchBar(
+                      controller: _controller,
+                      hintText: micUnlocked
+                          ? 'Search or sing via Mic...'
+                          : 'What do you want to play?',
+                      dense: isLandscape,
+                      onChanged: _onQueryChanged,
+                      onSubmitted: _performSearch,
+                      onClear: _clearSearch,
+                      trailingAction: micUnlocked
+                          ? Tooltip(
+                              message: 'Early Access: Find song by singing or speaking',
+                              child: IconButton(
+                                icon: Icon(
+                                  Icons.mic_rounded,
+                                  color: AppTheme.liveAccent(context),
+                                  size: 20,
+                                ),
+                                onPressed: () => showMicSongFinderSheet(
+                                  context,
+                                  widget.audioHandler,
+                                ),
+                              ),
+                            )
+                          : null,
+                    ),
                   ),
-                ),
-              ),
 
-              SizedBox(height: isLandscape ? 8 : 14),
-
-              // Content: Loading / Live Suggestions / Results / Recommendations
-              Expanded(
-                child: _buildBody(),
+                  SizedBox(height: isLandscape ? 8 : 14),
+                ],
               ),
-            ],
-          ),
+            ),
+
+            // Content: Loading / Live Suggestions / Results / Recommendations
+            Expanded(
+              child: _buildBody(hPad),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(double hPad) {
     if (_isLoading) {
       return const Center(child: CircularProgressIndicator(color: AppTheme.accent));
     }
@@ -248,7 +260,7 @@ class _SearchScreenState extends State<SearchScreen> {
     // Live autocomplete suggestions while typing
     if (!_hasSearched && _controller.text.trim().isNotEmpty && _suggestions.isNotEmpty) {
       return ListView.separated(
-        padding: const EdgeInsets.only(bottom: 24),
+        padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 24),
         itemCount: _suggestions.length,
         separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
         itemBuilder: (context, index) {
@@ -305,18 +317,21 @@ class _SearchScreenState extends State<SearchScreen> {
         );
       }
 
-      return _buildTrackList(_results);
+      return _buildTrackList(_results, hPad);
     }
 
     // Default state: Recent Searches + Search-Based + Moods + Languages + Trending
     return WavePullRefresh(
       onRefresh: _loadRecommendations,
-      child: ListView(
+      child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),
         ),
-        padding: const EdgeInsets.only(bottom: 24),
-        children: [
+        slivers: [
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 8),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
           if (_recentSearches.isNotEmpty) ...[
             const Text(
               'Recent Searches',
@@ -500,17 +515,41 @@ class _SearchScreenState extends State<SearchScreen> {
             )
           else
             ..._recommendations.map((track) => _buildTrackTile(track, _recommendations)),
+              ]),
+            ),
+          ),
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: ChristmasBottomArtwork(topSpacing: 16),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildTrackList(List<MusicTrack> tracks) {
-    return ListView.separated(
-      padding: const EdgeInsets.only(bottom: 24),
-      itemCount: tracks.length,
-      separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
-      itemBuilder: (context, index) => _buildTrackTile(tracks[index], tracks),
+  Widget _buildTrackList(List<MusicTrack> tracks, double hPad) {
+    return CustomScrollView(
+      physics: const BouncingScrollPhysics(),
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.symmetric(horizontal: hPad),
+          sliver: SliverList.separated(
+            itemCount: tracks.length,
+            separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
+            itemBuilder: (context, index) => _buildTrackTile(tracks[index], tracks),
+          ),
+        ),
+        const SliverFillRemaining(
+          hasScrollBody: false,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: ChristmasBottomArtwork(topSpacing: 16),
+          ),
+        ),
+      ],
     );
   }
 
@@ -554,7 +593,7 @@ class _SearchScreenState extends State<SearchScreen> {
                 icon: Icon(
                   isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
                   size: 20,
-                  color: isLiked ? AppTheme.accent : AppTheme.textMuted,
+                  color: isLiked ? const Color(0xFFEF4444) : AppTheme.textMuted,
                 ),
                 onPressed: () => _storageService.toggleLike(track),
               );

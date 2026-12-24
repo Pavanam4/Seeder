@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../services/audio_player_handler.dart';
+import '../services/seasonal_theme_service.dart';
+import '../services/smart_notification_service.dart';
 import '../services/storage_service.dart';
 import '../services/update_service.dart';
+import '../widgets/christmas_theme_widgets.dart';
+import '../widgets/connect_devices_sheet.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/now_playing_theater.dart';
 import 'home_screen.dart';
@@ -22,6 +26,9 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   int _currentIndex = 0;
   final StorageService _storageService = StorageService();
+  final GlobalKey _portraitIslandKey = GlobalKey();
+  final GlobalKey _landscapeRailKey = GlobalKey();
+  final SnowTouchController _snowTouchController = SnowTouchController();
 
   late final List<Widget> _pages;
 
@@ -36,13 +43,30 @@ class _MainShellState extends State<MainShell> {
     widget.audioHandler.statusNotifier.addListener(_onAudioStatusChanged);
     UpdateService().checkOnStartup();
     UpdateService().availableUpdateNotifier.addListener(_onUpdateAvailable);
+    SmartNotificationService().pendingTappedTrackNotifier.addListener(_onNotificationTrackTapped);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      SmartNotificationService().consumePendingNotificationTrack();
+      _onNotificationTrackTapped();
+    });
   }
 
   @override
   void dispose() {
     widget.audioHandler.statusNotifier.removeListener(_onAudioStatusChanged);
     UpdateService().availableUpdateNotifier.removeListener(_onUpdateAvailable);
+    SmartNotificationService().pendingTappedTrackNotifier.removeListener(_onNotificationTrackTapped);
     super.dispose();
+  }
+
+  void _onNotificationTrackTapped() {
+    final track = SmartNotificationService().pendingTappedTrackNotifier.value;
+    if (track == null || !mounted) return;
+    SmartNotificationService().pendingTappedTrackNotifier.value = null;
+    setState(() => _currentIndex = 0);
+    widget.audioHandler.playTrack(track, [track]);
+    Future.delayed(const Duration(milliseconds: 220), () {
+      if (mounted) _openNowPlayingTheater();
+    });
   }
 
   bool _updateDialogShown = false;
@@ -66,7 +90,7 @@ class _MainShellState extends State<MainShell> {
               end: Alignment.bottomRight,
               colors: [
                 AppTheme.accent.withValues(alpha: 0.24),
-                const Color(0xFF14131E),
+                const Color(0xFF141316),
               ],
             ),
             borderRadius: BorderRadius.circular(26),
@@ -147,23 +171,41 @@ class _MainShellState extends State<MainShell> {
                   const SizedBox(width: 10),
                   Expanded(
                     flex: 2,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: const Color(0xFF14131E),
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: const StadiumBorder(),
-                      ),
-                      icon: const Icon(Icons.download_rounded, size: 18),
-                      label: const Text(
-                        'Get Update',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                      ),
-                      onPressed: () {
-                        Navigator.pop(dialogCtx);
-                        Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => const UpdatesScreen()),
+                    child: ValueListenableBuilder<UpdateDownloadState>(
+                      valueListenable: UpdateService().downloadStateNotifier,
+                      builder: (_, dlState, __) {
+                        final isDownloaded = dlState == UpdateDownloadState.downloaded;
+                        final isPaused = dlState == UpdateDownloadState.paused;
+                        return ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: isDownloaded ? const Color(0xFF4ADE80) : Colors.white,
+                            foregroundColor: const Color(0xFF141316),
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: const StadiumBorder(),
+                          ),
+                          icon: Icon(
+                            isDownloaded
+                                ? Icons.install_mobile_rounded
+                                : (isPaused ? Icons.play_arrow_rounded : Icons.download_rounded),
+                            size: 18,
+                          ),
+                          label: Text(
+                            isDownloaded
+                                ? 'Install Update'
+                                : (isPaused ? 'Resume Update' : 'Get Update'),
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                          ),
+                          onPressed: () {
+                            Navigator.pop(dialogCtx);
+                            if (isDownloaded) {
+                              UpdateService().installDownloadedUpdate(update);
+                            } else {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(builder: (_) => const UpdatesScreen()),
+                              );
+                            }
+                          },
                         );
                       },
                     ),
@@ -214,7 +256,7 @@ class _MainShellState extends State<MainShell> {
         child: Container(
           padding: const EdgeInsets.fromLTRB(18, 18, 18, 14),
           decoration: BoxDecoration(
-            color: const Color(0xFF14131E),
+            color: const Color(0xFF141316),
             borderRadius: BorderRadius.circular(24),
             border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
             boxShadow: [
@@ -303,7 +345,7 @@ class _MainShellState extends State<MainShell> {
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.white,
-                      foregroundColor: const Color(0xFF14131E),
+                      foregroundColor: const Color(0xFF141316),
                       elevation: 0,
                       shape: const StadiumBorder(),
                       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
@@ -348,19 +390,38 @@ class _MainShellState extends State<MainShell> {
     final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
 
     if (isLandscape) {
-      return Scaffold(
-        backgroundColor: AppTheme.background,
-        body: SafeArea(
-          child: Row(
-            children: [
-              // Car & Landscape Floating Pill Left Navigation Rail
-              Padding(
-                padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
-                child: Container(
-                  width: 74,
+      return ValueListenableBuilder<bool>(
+        valueListenable: SeasonalThemeService().christmasActiveNotifier,
+        builder: (_, xmasActive, child) => Stack(
+          children: [
+            child!,
+            if (xmasActive)
+              Positioned.fill(
+                child: ChristmasSnowfallOverlay(
+                  key: const ValueKey('xmas_snow_landscape'),
+                  islandKey: _landscapeRailKey,
+                  touchController: _snowTouchController,
+                ),
+              ),
+            const Positioned.fill(
+              child: RampFloatingSpeakerControl(),
+            ),
+          ],
+        ),
+        child: Scaffold(
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+          body: SafeArea(
+            child: Row(
+              children: [
+                // Car & Landscape Floating Pill Left Navigation Rail
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
+                  child: Container(
+                    key: _landscapeRailKey,
+                    width: 74,
                   padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF14131E),
+                    color: const Color(0xFF141316),
                     borderRadius: BorderRadius.circular(36),
                     border: Border.all(color: Colors.white.withValues(alpha: 0.08), width: 1),
                     boxShadow: [
@@ -409,13 +470,13 @@ class _MainShellState extends State<MainShell> {
                             width: 48,
                             height: 48,
                             decoration: BoxDecoration(
-                              color: const Color(0xFF1DB954).withValues(alpha: 0.16),
+                              color: const Color(0xFFFBBF24).withValues(alpha: 0.16),
                               borderRadius: BorderRadius.circular(24),
                             ),
                             child: const Icon(
                               Icons.directions_car_rounded,
                               size: 22,
-                              color: Color(0xFF1DB954),
+                              color: Color(0xFFFBBF24),
                             ),
                           ),
                         ),
@@ -427,9 +488,16 @@ class _MainShellState extends State<MainShell> {
 
               // Full-Height Main Content + Right-Side Car Player Dock
               Expanded(
-                child: IndexedStack(
-                  index: _currentIndex,
-                  children: _pages,
+                child: Column(
+                  children: [
+                    const RampStatusStrip(),
+                    Expanded(
+                      child: IndexedStack(
+                        index: _currentIndex,
+                        children: _pages,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               MiniPlayer(
@@ -439,60 +507,100 @@ class _MainShellState extends State<MainShell> {
             ],
           ),
         ),
+      ),
       );
     }
 
-    return Scaffold(
-      backgroundColor: AppTheme.background,
-      body: Column(
+    return ValueListenableBuilder<bool>(
+      valueListenable: SeasonalThemeService().christmasActiveNotifier,
+      builder: (_, xmasActive, child) => Stack(
         children: [
-          // Current Tab Page View
-          Expanded(
-            child: IndexedStack(
-              index: _currentIndex,
-              children: _pages,
+          child!,
+          if (xmasActive)
+            Positioned.fill(
+              child: ChristmasSnowfallOverlay(
+                key: const ValueKey('xmas_snow_portrait'),
+                islandKey: _portraitIslandKey,
+                touchController: _snowTouchController,
+              ),
             ),
+          const Positioned.fill(
+            child: RampFloatingSpeakerControl(),
           ),
-
-          // Docked MiniPlayer flush above Bottom Navigation
-          MiniPlayer(audioHandler: widget.audioHandler),
         ],
       ),
-
-      // Floating Animated Pill Switcher (matching exact 4 items: Home, Search, Your Library, +)
-      bottomNavigationBar: Padding(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          4,
-          16,
-          (MediaQuery.of(context).padding.bottom > 0
-                  ? MediaQuery.of(context).padding.bottom
-                  : 10) +
-              4,
-        ),
-        child: Container(
-          height: 62,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          decoration: BoxDecoration(
-            color: const Color(0xFF14131E),
-            borderRadius: BorderRadius.circular(36),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08), width: 1),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.50),
-                blurRadius: 20,
-                offset: const Offset(0, 8),
+      child: Scaffold(
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        body: Column(
+          children: [
+            const SafeArea(
+              bottom: false,
+              child: RampStatusStrip(),
+            ),
+            // Current Tab Page View
+            Expanded(
+              child: IndexedStack(
+                index: _currentIndex,
+                children: _pages,
               ),
-            ],
+            ),
+
+            // Docked MiniPlayer flush above Bottom Navigation
+            MiniPlayer(audioHandler: widget.audioHandler),
+          ],
+        ),
+
+        // Floating Animated Pill Switcher (matching exact 4 items: Home, Search, Your Library, +)
+        bottomNavigationBar: Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            4,
+            16,
+            (MediaQuery.of(context).padding.bottom > 0
+                    ? MediaQuery.of(context).padding.bottom
+                    : 10) +
+                4,
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _buildPillNavItem(0, Icons.home_outlined, Icons.home_rounded, 'Home'),
-              _buildPillNavItem(1, Icons.search_rounded, Icons.search_rounded, 'Search'),
-              _buildPillNavItem(2, Icons.library_music_outlined, Icons.library_music_rounded, 'Your Library'),
-              _buildCreatePillItem(),
-            ],
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerMove: (event) {
+              final width =
+                  (_portraitIslandKey.currentContext?.findRenderObject() as RenderBox?)
+                          ?.size
+                          .width ??
+                      340.0;
+              _snowTouchController.handleDrag(
+                event.localPosition.dx,
+                event.delta.dx,
+                width,
+              );
+            },
+            child: Container(
+              key: _portraitIslandKey,
+              height: 62,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF141316),
+                borderRadius: BorderRadius.circular(36),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.08), width: 1),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.50),
+                    blurRadius: 20,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  _buildPillNavItem(0, Icons.home_outlined, Icons.home_rounded, 'Home'),
+                  _buildPillNavItem(1, Icons.search_rounded, Icons.search_rounded, 'Search'),
+                  _buildPillNavItem(2, Icons.library_music_outlined, Icons.library_music_rounded, 'Your Library'),
+                  _buildCreatePillItem(),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -526,7 +634,7 @@ class _MainShellState extends State<MainShell> {
             Icon(
               isSelected ? activeIcon : inactiveIcon,
               size: 22,
-              color: isSelected ? const Color(0xFF14131E) : Colors.white.withValues(alpha: 0.58),
+              color: isSelected ? const Color(0xFF141316) : Colors.white.withValues(alpha: 0.58),
             ),
             AnimatedSize(
               duration: const Duration(milliseconds: 260),
@@ -541,7 +649,7 @@ class _MainShellState extends State<MainShell> {
                         style: const TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFF14131E),
+                          color: Color(0xFF141316),
                           letterSpacing: -0.2,
                         ),
                       ),
@@ -578,7 +686,7 @@ class _MainShellState extends State<MainShell> {
           child: Icon(
             isSelected ? activeIcon : inactiveIcon,
             size: 23,
-            color: isSelected ? const Color(0xFF14131E) : Colors.white.withValues(alpha: 0.60),
+            color: isSelected ? const Color(0xFF141316) : Colors.white.withValues(alpha: 0.60),
           ),
         ),
       ),

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'cloud_sync_service.dart';
@@ -48,7 +49,10 @@ class DeviceSessionService {
   static const String _firestoreBase =
       'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents';
   static const String _sessionsCollection = 'seeder_sessions';
+  static const String _bindingsCollection = 'seeder_device_bindings';
   static const String _deviceIdKey = 'seeder_device_id_v1';
+  static const MethodChannel _platformChannel =
+      MethodChannel('com.seeder.seeder_player/updater');
 
   String? _cachedDeviceId;
 
@@ -57,6 +61,18 @@ class DeviceSessionService {
       return _cachedDeviceId!;
     }
     final prefs = await SharedPreferences.getInstance();
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final androidId =
+            (await _platformChannel.invokeMethod<String>('getAndroidId'))?.trim();
+        if (androidId != null && androidId.isNotEmpty) {
+          final hwId = 'hw_$androidId';
+          _cachedDeviceId = hwId;
+          await prefs.setString(_deviceIdKey, hwId);
+          return hwId;
+        }
+      } catch (_) {}
+    }
     var id = prefs.getString(_deviceIdKey);
     if (id == null || id.isEmpty) {
       final rng = Random.secure();
@@ -272,5 +288,122 @@ class DeviceSessionService {
     } catch (_) {
       return false;
     }
+  }
+
+  String _safeBindingDocId(String deviceId) =>
+      deviceId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+
+  /// Saves a device-level binding in Firestore so clearing app data on Android
+  /// restores the signed-in account and logout security key automatically.
+  Future<void> savePersistentDeviceBinding(
+    CloudUserProfile user, {
+    String? logoutKeyHash,
+  }) async {
+    try {
+      final deviceId = await getOrCreateDeviceId();
+      if (!deviceId.startsWith('hw_')) return;
+      final docId = _safeBindingDocId(deviceId);
+      final now = DateTime.now().toUtc().toIso8601String();
+      final fields = <String, dynamic>{
+        'active': {'booleanValue': true},
+        'deviceId': {'stringValue': deviceId},
+        'userId': {'stringValue': user.id},
+        'displayName': {'stringValue': user.displayName},
+        'provider': {'stringValue': user.provider},
+        'updatedAt': {'stringValue': now},
+      };
+      if (user.email != null && user.email!.isNotEmpty) {
+        fields['email'] = {'stringValue': user.email!};
+      }
+      if (user.photoUrl != null && user.photoUrl!.isNotEmpty) {
+        fields['photoUrl'] = {'stringValue': user.photoUrl!};
+      }
+      if (logoutKeyHash != null && logoutKeyHash.isNotEmpty) {
+        fields['logoutKeyHash'] = {'stringValue': logoutKeyHash};
+      }
+
+      final url = Uri.parse('$_firestoreBase/$_bindingsCollection/$docId');
+      await http
+          .patch(
+            url,
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({'fields': fields}),
+          )
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {}
+  }
+
+  /// Restores the signed-in profile + logout key hash for this hardware device
+  /// if local app data was cleared without an authorized in-app signOut.
+  Future<({CloudUserProfile profile, String? logoutKeyHash})?>
+      restorePersistentDeviceBinding() async {
+    try {
+      final deviceId = await getOrCreateDeviceId();
+      if (!deviceId.startsWith('hw_')) return null;
+      final docId = _safeBindingDocId(deviceId);
+      final url = Uri.parse('$_firestoreBase/$_bindingsCollection/$docId');
+      final res = await http.get(url).timeout(const Duration(seconds: 6));
+      if (res.statusCode != 200) return null;
+
+      final doc = jsonDecode(res.body) as Map<String, dynamic>;
+      final fields = doc['fields'] as Map<String, dynamic>? ?? {};
+      final active = fields['active']?['booleanValue'] == true;
+      final userId = fields['userId']?['stringValue'] as String?;
+      if (!active || userId == null || userId.isEmpty) return null;
+
+      final displayName =
+          (fields['displayName']?['stringValue'] as String?) ?? 'Listener';
+      final email = fields['email']?['stringValue'] as String?;
+      final provider =
+          (fields['provider']?['stringValue'] as String?) ?? 'google';
+      final photoUrl = fields['photoUrl']?['stringValue'] as String?;
+      final logoutKeyHash = fields['logoutKeyHash']?['stringValue'] as String?;
+
+      return (
+        profile: CloudUserProfile(
+          id: userId,
+          displayName: displayName,
+          email: email,
+          provider: provider,
+          photoUrl: photoUrl,
+        ),
+        logoutKeyHash: logoutKeyHash,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Returns true if this hardware device currently has an active anti-wipe
+  /// Firestore binding.
+  Future<bool> hasPersistentDeviceBinding() async {
+    final restored = await restorePersistentDeviceBinding();
+    return restored != null;
+  }
+
+  /// Clears the hardware device binding when the user explicitly signs out
+  /// inside the app after passing the logout security key.
+  Future<void> clearPersistentDeviceBinding() async {
+    try {
+      final deviceId = await getOrCreateDeviceId();
+      if (!deviceId.startsWith('hw_')) return;
+      final docId = _safeBindingDocId(deviceId);
+      const mask = 'updateMask.fieldPaths=active&updateMask.fieldPaths=updatedAt';
+      final url = Uri.parse('$_firestoreBase/$_bindingsCollection/$docId?$mask');
+      await http
+          .patch(
+            url,
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'fields': {
+                'active': {'booleanValue': false},
+                'updatedAt': {
+                  'stringValue': DateTime.now().toUtc().toIso8601String(),
+                },
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {}
   }
 }

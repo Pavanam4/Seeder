@@ -77,7 +77,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
           margin: const EdgeInsets.fromLTRB(14, 0, 14, 14),
           padding: const EdgeInsets.fromLTRB(22, 14, 22, 20),
           decoration: BoxDecoration(
-            color: const Color(0xFF14131E),
+            color: const Color(0xFF141316),
             borderRadius: BorderRadius.circular(28),
             border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
           ),
@@ -194,7 +194,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
               ? '${session.deviceName} signed out'
               : 'Could not terminate session. Try again.',
         ),
-        backgroundColor: const Color(0xFF1E1C2A),
+        backgroundColor: const Color(0xFF1F1D22),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
@@ -356,7 +356,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                   onPressed: _loadSessions,
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: Colors.white,
-                                    foregroundColor: const Color(0xFF0A0A10),
+                                    foregroundColor: const Color(0xFF0A0A0C),
                                     elevation: 0,
                                     shape: const StadiumBorder(),
                                   ),
@@ -373,7 +373,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
 
                       return RefreshIndicator(
                         color: AppTheme.accentLight,
-                        backgroundColor: const Color(0xFF14131E),
+                        backgroundColor: const Color(0xFF141316),
                         onRefresh: _loadSessions,
                         child: ListView(
                           padding: const EdgeInsets.fromLTRB(20, 10, 20, 32),
@@ -409,7 +409,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                 vertical: 16,
                               ),
                               decoration: BoxDecoration(
-                                color: const Color(0xFF14131E),
+                                color: const Color(0xFF141316),
                                 borderRadius: BorderRadius.circular(20),
                                 border: Border.all(
                                   color: Colors.white.withValues(alpha: 0.06),
@@ -458,7 +458,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                       vertical: 4,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: const Color(0xFF1DB954)
+                                      color: const Color(0xFFFBBF24)
                                           .withValues(alpha: 0.14),
                                       borderRadius: BorderRadius.circular(999),
                                     ),
@@ -468,13 +468,13 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                         Icon(
                                           Icons.circle,
                                           size: 6,
-                                          color: Color(0xFF1DB954),
+                                          color: Color(0xFFFBBF24),
                                         ),
                                         SizedBox(width: 5),
                                         Text(
                                           'Active',
                                           style: TextStyle(
-                                            color: Color(0xFF1DB954),
+                                            color: Color(0xFFFBBF24),
                                             fontSize: 11,
                                             fontWeight: FontWeight.w700,
                                           ),
@@ -496,7 +496,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                   vertical: 28,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFF14131E),
+                                  color: const Color(0xFF141316),
                                   borderRadius: BorderRadius.circular(20),
                                   border: Border.all(
                                     color: Colors.white.withValues(alpha: 0.06),
@@ -536,7 +536,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                 borderRadius: BorderRadius.circular(20),
                                 child: Container(
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFF14131E),
+                                    color: const Color(0xFF141316),
                                     borderRadius: BorderRadius.circular(20),
                                     border: Border.all(
                                       color: Colors.white.withValues(alpha: 0.06),
@@ -588,7 +588,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
                                     side: BorderSide(
                                       color: Colors.white.withValues(alpha: 0.09),
                                     ),
-                                    backgroundColor: const Color(0xFF14131E),
+                                    backgroundColor: const Color(0xFF141316),
                                     shape: const StadiumBorder(),
                                   ),
                                   child: _terminatingAll
@@ -793,7 +793,7 @@ class _GuestDevicesPrompt extends StatelessWidget {
                 onPressed: onSignIn,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.white,
-                  foregroundColor: const Color(0xFF0A0A10),
+                  foregroundColor: const Color(0xFF0A0A0C),
                   elevation: 0,
                   shape: const StadiumBorder(),
                 ),

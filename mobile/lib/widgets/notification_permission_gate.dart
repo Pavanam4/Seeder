@@ -108,7 +108,7 @@ class _NotificationPermissionGateState extends State<NotificationPermissionGate>
                   child: Container(
                     padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF14131E),
+                      color: const Color(0xFF141316),
                       borderRadius: BorderRadius.circular(28),
                       border: Border.all(
                         color: Colors.white.withValues(alpha: 0.08),
@@ -162,7 +162,7 @@ class _NotificationPermissionGateState extends State<NotificationPermissionGate>
                             onPressed: _requesting ? null : _requestAgain,
                             style: ElevatedButton.styleFrom(
                               backgroundColor: Colors.white,
-                              foregroundColor: const Color(0xFF0A0A10),
+                              foregroundColor: const Color(0xFF0A0A0C),
                               elevation: 0,
                               shape: const StadiumBorder(),
                               textStyle: const TextStyle(
@@ -177,7 +177,7 @@ class _NotificationPermissionGateState extends State<NotificationPermissionGate>
                                     height: 18,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2,
-                                      color: Color(0xFF0A0A10),
+                                      color: Color(0xFF0A0A0C),
                                     ),
                                   )
                                 : const Text('Allow to Continue'),

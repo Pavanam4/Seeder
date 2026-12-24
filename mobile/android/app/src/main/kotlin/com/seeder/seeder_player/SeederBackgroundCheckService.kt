@@ -10,30 +10,54 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 class SeederBackgroundCheckService : JobService() {
     companion object {
         const val JOB_ID = 4201
-        const val CHANNEL_ID = "seeder_alerts"
+        const val CHANNEL_ID = "seeder_alerts_v2"
+        const val CHANNEL_PICKS_ID = "seeder_picks_v2"
         const val PREFS_NAME = "seeder_bg_alerts"
         private const val FS_BASE =
             "https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents"
         private const val VERSION_URL = "https://seeder-07.vercel.app/version.json"
+        private const val SMART_COOLDOWN_MS = 10L * 60L * 60L * 1000L // 10 hours min gap
+        private const val ANY_ALERT_COOLDOWN_MS = 2L * 60L * 60L * 1000L // 2 hours min gap
 
         fun schedule(context: Context) {
-            val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
-            val component = ComponentName(context, SeederBackgroundCheckService::class.java)
-            val info = JobInfo.Builder(JOB_ID, component)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPeriodic(15 * 60 * 1000L) // Android minimum: every 15 minutes
-                .setPersisted(true)
-                .build()
-            scheduler.schedule(info)
+            val appCtx = context.applicationContext
+            val scheduler = appCtx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+            val existing = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                scheduler.getPendingJob(JOB_ID)
+            } else {
+                scheduler.allPendingJobs.firstOrNull { it.id == JOB_ID }
+            }
+            if (existing == null) {
+                val component = ComponentName(appCtx, SeederBackgroundCheckService::class.java)
+                val info = JobInfo.Builder(JOB_ID, component)
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPeriodic(15 * 60 * 1000L) // Android minimum: every 15 minutes
+                    .setPersisted(true)
+                    .build()
+                scheduler.schedule(info)
+            }
+            // Backup AlarmManager Doze wakeup so updates & notifications arrive even when app is closed
+            XmasNotificationReceiver.schedulePeriodicBgAlarm(appCtx)
+        }
+
+        fun runBackgroundCheckSync(context: Context) {
+            SeederBackgroundCheckServiceRunner(context.applicationContext).checkForUpdateAndAlerts()
         }
 
         fun ensureChannel(context: Context) {
@@ -43,19 +67,43 @@ class SeederBackgroundCheckService : JobService() {
                     val channel = NotificationChannel(
                         CHANNEL_ID,
                         "Updates & Announcements",
-                        NotificationManager.IMPORTANCE_DEFAULT
+                        NotificationManager.IMPORTANCE_HIGH
                     ).apply {
                         description = "Notifications for new Seeder app updates and messages"
+                        enableVibration(true)
                     }
                     manager.createNotificationChannel(channel)
+                }
+                if (manager.getNotificationChannel(CHANNEL_PICKS_ID) == null) {
+                    val picksChannel = NotificationChannel(
+                        CHANNEL_PICKS_ID,
+                        "Music Picks & Holiday Greetings",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "Occasional personalized song picks based on your taste and special holiday wishes"
+                        enableVibration(true)
+                    }
+                    manager.createNotificationChannel(picksChannel)
                 }
             }
         }
 
-        fun showNotification(context: Context, id: Int, title: String, body: String) {
+        fun showNotification(
+            context: Context,
+            id: Int,
+            title: String,
+            body: String,
+            channelId: String = CHANNEL_ID,
+            trackJson: String? = null
+        ) {
             ensureChannel(context)
             val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                if (!trackJson.isNullOrBlank()) {
+                    putExtra("seeder_notif_track", trackJson)
+                }
             }
             val pendingIntent = if (launchIntent != null) {
                 PendingIntent.getActivity(
@@ -66,13 +114,15 @@ class SeederBackgroundCheckService : JobService() {
                 )
             } else null
 
-            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            val smallIconRes = R.drawable.ic_stat_music_note
+            val builder = NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(smallIconRes)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
             if (pendingIntent != null) {
                 builder.setContentIntent(pendingIntent)
             }
@@ -84,7 +134,7 @@ class SeederBackgroundCheckService : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
         Thread {
             try {
-                checkForUpdateAndAlerts()
+                SeederBackgroundCheckServiceRunner(applicationContext).checkForUpdateAndAlerts()
             } catch (_: Exception) {
             } finally {
                 jobFinished(params, false)
@@ -93,7 +143,32 @@ class SeederBackgroundCheckService : JobService() {
         return true
     }
 
-    override fun onStopJob(params: JobParameters?): Boolean = false
+    override fun onStopJob(params: JobParameters?): Boolean = true
+}
+
+private class SeederBackgroundCheckServiceRunner(private val context: Context) {
+    companion object {
+        private const val FS_BASE =
+            "https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents"
+        private const val VERSION_URL = "https://seeder-07.vercel.app/version.json"
+        private const val SMART_COOLDOWN_MS = 10L * 60L * 60L * 1000L
+        private const val ANY_ALERT_COOLDOWN_MS = 2L * 60L * 60L * 1000L
+    }
+
+    private val packageName: String get() = context.packageName
+    private val packageManager get() = context.packageManager
+
+    private fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+        context.getSharedPreferences(name, mode)
+
+    private fun showNotification(
+        ctx: Context,
+        id: Int,
+        title: String,
+        body: String,
+        channelId: String = SeederBackgroundCheckService.CHANNEL_ID,
+        trackJson: String? = null
+    ) = SeederBackgroundCheckService.showNotification(ctx, id, title, body, channelId, trackJson)
 
     private fun httpGet(urlStr: String): String? {
         var conn: HttpURLConnection? = null
@@ -113,6 +188,140 @@ class SeederBackgroundCheckService : JobService() {
         }
     }
 
+    private data class NotifTrackCandidate(
+        val id: String,
+        val title: String,
+        val artist: String,
+        val duration: String,
+        val durationSeconds: Int,
+        val thumbnailUrl: String,
+        val titleKey: String
+    ) {
+        fun toTrackJson(): String {
+            return JSONObject().apply {
+                put("id", id)
+                put("title", title)
+                put("artist", artist)
+                put("album", "Recommended")
+                put("duration", duration)
+                put("durationSeconds", durationSeconds)
+                put("thumbnailUrl", thumbnailUrl)
+                put("youtubeUrl", "https://www.youtube.com/watch?v=$id")
+                put("isEmbeddableCandidate", true)
+                put("source", "smart_notif")
+            }.toString()
+        }
+    }
+
+    private fun innertubeSearchFirstFresh(
+        query: String,
+        excludedIds: Set<String>,
+        excludedKeys: Set<String>
+    ): NotifTrackCandidate? {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL("https://www.youtube.com/youtubei/v1/search?prettyPrint=false").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6000
+                readTimeout = 6000
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36"
+                )
+            }
+            val payload = JSONObject().apply {
+                put(
+                    "context",
+                    JSONObject().put(
+                        "client",
+                        JSONObject()
+                            .put("clientName", "WEB")
+                            .put("clientVersion", "2.20240101.01.00")
+                            .put("hl", "en")
+                            .put("gl", "US")
+                    )
+                )
+                put("query", query)
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+            if (conn.responseCode !in 200..299) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val data = JSONObject(body)
+            val sections = data.optJSONObject("contents")
+                ?.optJSONObject("twoColumnSearchResultsRenderer")
+                ?.optJSONObject("primaryContents")
+                ?.optJSONObject("sectionListRenderer")
+                ?.optJSONArray("contents") ?: return null
+
+            for (s in 0 until sections.length()) {
+                val items = sections.optJSONObject(s)
+                    ?.optJSONObject("itemSectionRenderer")
+                    ?.optJSONArray("contents") ?: continue
+                for (i in 0 until items.length()) {
+                    val v = items.optJSONObject(i)?.optJSONObject("videoRenderer") ?: continue
+                    val vid = v.optString("videoId", "")
+                    if (vid.length != 11 || excludedIds.contains(vid)) continue
+                    val title = v.optJSONObject("title")
+                        ?.optJSONArray("runs")
+                        ?.optJSONObject(0)
+                        ?.optString("text", "")
+                        ?.trim() ?: ""
+                    if (title.isEmpty()) continue
+                    val artist = v.optJSONObject("ownerText")
+                        ?.optJSONArray("runs")
+                        ?.optJSONObject(0)
+                        ?.optString("text", "Artist")
+                        ?.trim() ?: "Artist"
+                    val key = normalizeKey(title)
+                    if (key.isNotEmpty() && excludedKeys.contains(key)) continue
+                    val lenText = v.optJSONObject("lengthText")?.optString("simpleText", "3:30") ?: "3:30"
+                    val secs = parseDurationSeconds(lenText)
+                    if (secs < 90 || secs > 600) continue
+                    val thumbs = v.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                    var thumbUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+                    if (thumbs != null && thumbs.length() > 0) {
+                        val candidateUrl = thumbs.optJSONObject(thumbs.length() - 1)?.optString("url", "")
+                        if (!candidateUrl.isNullOrBlank()) {
+                            thumbUrl = if (candidateUrl.startsWith("//")) "https:$candidateUrl" else candidateUrl
+                        }
+                    }
+                    return NotifTrackCandidate(
+                        id = vid,
+                        title = title,
+                        artist = artist,
+                        duration = lenText,
+                        durationSeconds = secs,
+                        thumbnailUrl = thumbUrl,
+                        titleKey = key
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            conn?.disconnect()
+        }
+        return null
+    }
+
+    private fun parseDurationSeconds(durationStr: String): Int {
+        val parts = durationStr.split(":").mapNotNull { it.toIntOrNull() }
+        return when (parts.size) {
+            2 -> parts[0] * 60 + parts[1]
+            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            else -> 180
+        }
+    }
+
+    private fun normalizeKey(raw: String): String {
+        return raw.lowercase(Locale.ROOT)
+            .replace(Regex("\\([^)]*\\)|\\[[^\\]]*\\]"), " ")
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
     private fun getInstalledBuildNumber(): Int {
         return try {
             val pInfo = packageManager.getPackageInfo(packageName, 0)
@@ -127,48 +336,59 @@ class SeederBackgroundCheckService : JobService() {
         }
     }
 
-    private fun checkForUpdateAndAlerts() {
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    fun checkForUpdateAndAlerts() {
+        val prefs = getSharedPreferences(SeederBackgroundCheckService.PREFS_NAME, Context.MODE_PRIVATE)
         val installedBuild = getInstalledBuildNumber()
 
-        // 1. Check for App Updates (Firestore first, then version.json)
+        // 1. Check for App Updates (both Firestore & version.json, picking highest build)
         var remoteVersion = ""
         var remoteBuild = 0
         var remoteSize = ""
 
         val fsUpdateBody = httpGet("$FS_BASE/seeder_config/update")
         if (fsUpdateBody != null) {
-            val fields = JSONObject(fsUpdateBody).optJSONObject("fields")
-            if (fields != null) {
-                remoteVersion = fields.optJSONObject("version")?.optString("stringValue") ?: ""
-                remoteBuild = fields.optJSONObject("buildNumber")?.optString("integerValue")?.toIntOrNull() ?: 0
-                remoteSize = fields.optJSONObject("sizeMB")?.optString("stringValue") ?: ""
-            }
+            try {
+                val fields = JSONObject(fsUpdateBody).optJSONObject("fields")
+                if (fields != null) {
+                    remoteVersion = fields.optJSONObject("version")?.optString("stringValue") ?: ""
+                    remoteBuild = fields.optJSONObject("buildNumber")?.optString("integerValue")?.toIntOrNull() ?: 0
+                    remoteSize = fields.optJSONObject("sizeMB")?.optString("stringValue") ?: ""
+                }
+            } catch (_: Exception) {}
         }
-        if (remoteBuild == 0) {
-            val jsonBody = httpGet("$VERSION_URL?t=${System.currentTimeMillis()}")
-            if (jsonBody != null) {
+
+        val jsonBody = httpGet("$VERSION_URL?t=${System.currentTimeMillis()}")
+        if (jsonBody != null) {
+            try {
                 val obj = JSONObject(jsonBody)
-                remoteVersion = obj.optString("version", "")
-                remoteBuild = obj.optInt("buildNumber", 0)
-                remoteSize = obj.optString("sizeMB", "")
-            }
+                val vVer = obj.optString("version", "")
+                val vBuild = obj.optInt("buildNumber", 0)
+                val vSize = obj.optString("sizeMB", "")
+                if (vBuild > remoteBuild) {
+                    remoteVersion = vVer
+                    remoteBuild = vBuild
+                    remoteSize = vSize
+                }
+            } catch (_: Exception) {}
         }
 
         val lastNotifiedBuild = prefs.getInt("last_notified_build", 0)
         if (remoteBuild > installedBuild && remoteBuild > lastNotifiedBuild && remoteVersion.isNotEmpty()) {
             val sizeText = if (remoteSize.isNotEmpty()) " ($remoteSize)" else ""
             showNotification(
-                this,
+                context,
                 5001,
                 "Seeder Update Available • v$remoteVersion",
                 "Tap to open Seeder and install the new update$sizeText."
             )
-            prefs.edit().putInt("last_notified_build", remoteBuild).apply()
+            prefs.edit()
+                .putInt("last_notified_build", remoteBuild)
+                .putLong("last_any_notif_ms", System.currentTimeMillis())
+                .apply()
         }
 
-        // 2. Check Admin Push Notifications in Firestore
-        val notifsBody = httpGet("$FS_BASE/seeder_notifications?pageSize=5")
+        // 2. Check Admin Push Notifications in Firestore (fetch enough docs since REST lists by doc ID)
+        val notifsBody = httpGet("$FS_BASE/seeder_notifications?pageSize=100")
         if (notifsBody != null) {
             val docs = JSONObject(notifsBody).optJSONArray("documents")
             if (docs != null && docs.length() > 0) {
@@ -190,10 +410,183 @@ class SeederBackgroundCheckService : JobService() {
                 }
                 val lastNotifId = prefs.getString("last_notif_id", "")
                 if (newestId.isNotEmpty() && newestId != lastNotifId && newestMsg.isNotEmpty()) {
-                    showNotification(this, 5002, newestTitle, newestMsg)
-                    prefs.edit().putString("last_notif_id", newestId).apply()
+                    showNotification(context, 5002, newestTitle, newestMsg)
+                    prefs.edit()
+                        .putString("last_notif_id", newestId)
+                        .putLong("last_any_notif_ms", System.currentTimeMillis())
+                        .apply()
                 }
             }
         }
+
+        // 3. Check Seasonal Theme Config + Scheduled Holiday Message
+        var xmasEnabled = true
+        var smartNotifsAdminEnabled = true
+        var xmasTitle = "🎄 Happy Xmas from Seeder!"
+        var xmasBody = "Wishing you a warm & joyful Christmas! Tap to play your favorite songs & festive mixes."
+        val now = Calendar.getInstance()
+        var schedDate = "${now.get(Calendar.YEAR)}-12-25"
+        var schedTime = "00:00"
+
+        val themeBody = httpGet("$FS_BASE/seeder_config/theme")
+        if (themeBody != null) {
+            val fields = JSONObject(themeBody).optJSONObject("fields")
+            if (fields != null) {
+                val xmasObj = fields.optJSONObject("christmasEnabled")
+                if (xmasObj != null && xmasObj.has("booleanValue")) {
+                    xmasEnabled = xmasObj.optBoolean("booleanValue", true)
+                }
+                val smartObj = fields.optJSONObject("smartNotifsEnabled")
+                if (smartObj != null && smartObj.has("booleanValue")) {
+                    smartNotifsAdminEnabled = smartObj.optBoolean("booleanValue", true)
+                }
+                val t = fields.optJSONObject("xmasTitle")?.optString("stringValue")
+                val b = fields.optJSONObject("xmasBody")?.optString("stringValue")
+                val d = fields.optJSONObject("xmasScheduleDate")?.optString("stringValue")
+                val tm = fields.optJSONObject("xmasScheduleTime")?.optString("stringValue")
+                if (!t.isNullOrBlank()) xmasTitle = t
+                if (!b.isNullOrBlank()) xmasBody = b
+                if (!d.isNullOrBlank()) schedDate = d.trim()
+                if (!tm.isNullOrBlank()) schedTime = tm.trim()
+            }
+        }
+
+        XmasNotificationReceiver.scheduleMidnightAlarm(context, schedDate, schedTime)
+
+        val dParts = schedDate.split("-")
+        val tParts = schedTime.split(":")
+        val targetCal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, dParts.getOrNull(0)?.toIntOrNull() ?: now.get(Calendar.YEAR))
+            set(Calendar.MONTH, ((dParts.getOrNull(1)?.toIntOrNull() ?: 12) - 1).coerceIn(0, 11))
+            set(Calendar.DAY_OF_MONTH, (dParts.getOrNull(2)?.toIntOrNull() ?: 25).coerceIn(1, 31))
+            set(Calendar.HOUR_OF_DAY, (tParts.getOrNull(0)?.toIntOrNull() ?: 0).coerceIn(0, 23))
+            set(Calendar.MINUTE, (tParts.getOrNull(1)?.toIntOrNull() ?: 0).coerceIn(0, 59))
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val diffMs = now.timeInMillis - targetCal.timeInMillis
+        val sentKey = "xmas_sent_${schedDate}_${schedTime}"
+        if (xmasEnabled && diffMs in 0L..(30 * 60 * 1000L) && !prefs.getBoolean(sentKey, false)) {
+            showNotification(
+                context,
+                5010,
+                xmasTitle,
+                xmasBody,
+                SeederBackgroundCheckService.CHANNEL_PICKS_ID
+            )
+            prefs.edit()
+                .putBoolean(sentKey, true)
+                .putLong("last_any_notif_ms", System.currentTimeMillis())
+                .apply()
+            return
+        }
+
+        val isDec25 = now.get(Calendar.MONTH) == Calendar.DECEMBER &&
+            now.get(Calendar.DAY_OF_MONTH) == 25
+
+        // 4. Dynamic Personalized Background Recommendations (Strict Anti-Spam)
+        if (smartNotifsAdminEnabled && prefs.getBoolean("smart_notifs_enabled", true)) {
+            maybeSendSmartRecommendation(prefs, xmasEnabled && isDec25)
+        }
+    }
+
+    private fun maybeSendSmartRecommendation(prefs: SharedPreferences, isChristmasDay: Boolean) {
+        val nowCal = Calendar.getInstance()
+        val minutesOfDay = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
+        // Strict quiet hours: never disturb between 10:30 PM (1350) and 8:30 AM (510)
+        if (minutesOfDay >= 22 * 60 + 30 || minutesOfDay < 8 * 60 + 30) return
+
+        val nowMs = System.currentTimeMillis()
+        val lastSmartMs = prefs.getLong("last_smart_notif_ms", 0L)
+        if (nowMs - lastSmartMs < SMART_COOLDOWN_MS) return
+
+        val lastAnyMs = prefs.getLong("last_any_notif_ms", 0L)
+        if (nowMs - lastAnyMs < ANY_ALERT_COOLDOWN_MS) return
+
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMs))
+        val savedDate = prefs.getString("smart_notif_date", "")
+        val countToday = if (savedDate == todayStr) prefs.getInt("smart_notif_count_today", 0) else 0
+        if (countToday >= 1) return
+
+        val searchesArr = JSONArray(prefs.getString("user_searches", "[]") ?: "[]")
+        val artistsArr = JSONArray(prefs.getString("user_artists", "[]") ?: "[]")
+        val recentIdsArr = JSONArray(prefs.getString("user_recent_ids", "[]") ?: "[]")
+        val notifiedIdsArr = JSONArray(prefs.getString("notified_track_ids", "[]") ?: "[]")
+        val notifiedKeysArr = JSONArray(prefs.getString("notified_title_keys", "[]") ?: "[]")
+        val lang = prefs.getString("user_language", "all") ?: "all"
+
+        val excludedIds = HashSet<String>()
+        for (i in 0 until recentIdsArr.length()) excludedIds.add(recentIdsArr.optString(i))
+        for (i in 0 until notifiedIdsArr.length()) excludedIds.add(notifiedIdsArr.optString(i))
+
+        val excludedKeys = HashSet<String>()
+        for (i in 0 until notifiedKeysArr.length()) excludedKeys.add(notifiedKeysArr.optString(i))
+
+        val seedList = ArrayList<Pair<String, String>>()
+        for (i in 0 until searchesArr.length().coerceAtMost(2)) {
+            val q = searchesArr.optString(i).trim()
+            if (q.isNotEmpty()) seedList.add(Pair("search:$q", "$q songs"))
+        }
+        for (i in 0 until artistsArr.length().coerceAtMost(3)) {
+            val a = artistsArr.optString(i).trim()
+            if (a.isNotEmpty()) seedList.add(Pair("artist:$a", "$a top hits songs"))
+        }
+        if (seedList.isEmpty()) {
+            val langLabel = if (lang == "all") "trending" else lang
+            val baseQuery = if (isChristmasDay) "christmas cozy $langLabel songs" else "$langLabel top music hits"
+            seedList.add(Pair("lang:$langLabel", baseQuery))
+        }
+
+        val rotateIndex = ((prefs.getInt("smart_rotate_idx", 0)) % seedList.size)
+        val chosen = seedList[rotateIndex]
+        val match = innertubeSearchFirstFresh(chosen.second, excludedIds, excludedKeys) ?: return
+
+        val vid = match.id
+        val title = match.title
+        val artist = match.artist
+        val key = match.titleKey
+
+        val labelParts = chosen.first.split(":", limit = 2)
+        val kind = labelParts.firstOrNull() ?: "taste"
+        val label = labelParts.getOrNull(1) ?: ""
+
+        val notifTitle = when (kind) {
+            "search" -> "Picked from your \"$label\" search 🎵"
+            "artist" -> "Fresh $label vibe for you ✨"
+            else -> if (isChristmasDay) "🎄 Cozy Holiday Pick" else "Recommended for You 🎧"
+        }
+        val notifBody = "$title • $artist — Tap to play on Seeder."
+
+        showNotification(
+            context,
+            5003,
+            notifTitle,
+            notifBody,
+            SeederBackgroundCheckService.CHANNEL_PICKS_ID,
+            trackJson = match.toTrackJson()
+        )
+
+        val updatedIds = JSONArray().apply {
+            put(vid)
+            for (i in 0 until notifiedIdsArr.length().coerceAtMost(29)) {
+                put(notifiedIdsArr.optString(i))
+            }
+        }
+        val updatedKeys = JSONArray().apply {
+            if (key.isNotEmpty()) put(key)
+            for (i in 0 until notifiedKeysArr.length().coerceAtMost(29)) {
+                put(notifiedKeysArr.optString(i))
+            }
+        }
+
+        prefs.edit()
+            .putLong("last_smart_notif_ms", nowMs)
+            .putLong("last_any_notif_ms", nowMs)
+            .putString("smart_notif_date", todayStr)
+            .putInt("smart_notif_count_today", countToday + 1)
+            .putInt("smart_rotate_idx", rotateIndex + 1)
+            .putString("notified_track_ids", updatedIds.toString())
+            .putString("notified_title_keys", updatedKeys.toString())
+            .apply()
     }
 }

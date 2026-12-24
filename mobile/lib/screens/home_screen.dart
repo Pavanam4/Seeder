@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../theme/app_theme.dart';
@@ -5,12 +6,19 @@ import '../models/track.dart';
 import '../services/music_service.dart';
 import '../services/audio_player_handler.dart';
 import '../services/cloud_sync_service.dart';
+import '../services/seasonal_theme_service.dart';
 import '../services/storage_service.dart';
+import '../services/update_service.dart';
 import '../widgets/add_to_playlist_sheet.dart';
+import '../widgets/christmas_gift_overlay.dart';
+import '../widgets/christmas_theme_widgets.dart';
+import '../widgets/connect_devices_sheet.dart';
 import '../widgets/home_in_app_widgets.dart';
 import '../widgets/login_sheet.dart';
 import '../widgets/podcast_player_sheet.dart';
+import '../widgets/smooth_search_bar.dart';
 import '../widgets/wave_pull_refresh.dart';
+import 'updates_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   final AudioPlayerHandler audioHandler;
@@ -38,9 +46,13 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isLoadingMore = false;
   bool _isLoadingPodcasts = false;
   int _feedPage = 0;
+  Timer? _updateBadgeTimer;
+  bool _updateBadgeVisible = true;
+  bool _updateBadgePulse = false;
 
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _podcastSearchController = TextEditingController();
+  final GlobalKey _musicSwitcherKey = GlobalKey();
 
   final List<Map<String, String>> _languages = [
     {'key': 'all', 'name': 'All'},
@@ -61,6 +73,16 @@ class _HomeScreenState extends State<HomeScreen> {
     _scrollController.addListener(_onScroll);
     _storageService.getLikedTracks();
     _bootstrapHome();
+    _updateBadgeTimer = Timer.periodic(const Duration(minutes: 5), (_) async {
+      await UpdateService().checkForUpdates(silent: true);
+      if (!mounted) return;
+      if (UpdateService().availableUpdateNotifier.value != null) {
+        setState(() {
+          _updateBadgeVisible = true;
+          _updateBadgePulse = !_updateBadgePulse;
+        });
+      }
+    });
   }
 
   void _onScroll() {
@@ -168,6 +190,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _updateBadgeTimer?.cancel();
     _scrollController.dispose();
     _podcastSearchController.dispose();
     _cloudSync.userNotifier.removeListener(_onCloudSyncUpdated);
@@ -247,8 +270,11 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.transparent,
-      body: SafeArea(
-        child: WavePullRefresh(
+      body: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          SafeArea(
+            child: WavePullRefresh(
           onRefresh: _handlePullRefresh,
           child: Builder(
             builder: (context) {
@@ -303,12 +329,30 @@ class _HomeScreenState extends State<HomeScreen> {
                                       width: 11,
                                       height: 11,
                                       decoration: BoxDecoration(
-                                        color: const Color(0xFF1DB954),
+                                        color: const Color(0xFFFBBF24),
                                         shape: BoxShape.circle,
                                         border: Border.all(color: AppTheme.background, width: 2),
                                       ),
                                     ),
                                   ),
+                                ValueListenableBuilder<bool>(
+                                  valueListenable: SeasonalThemeService().christmasActiveNotifier,
+                                  builder: (_, xmasActive, __) {
+                                    if (!xmasActive) return const SizedBox.shrink();
+                                    return Positioned(
+                                      left: 1,
+                                      top: isLandscape ? -14 : -16,
+                                      child: IgnorePointer(
+                                        child: Image.asset(
+                                          'assets/christmas/profile_santa_hat.png',
+                                          width: isLandscape ? 38 : 42,
+                                          height: isLandscape ? 28 : 31,
+                                          fit: BoxFit.contain,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
                               ],
                             ),
                           ),
@@ -326,36 +370,116 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ),
                         ),
+                        const ConnectDevicesButton(),
+                        ValueListenableBuilder<bool>(
+                          valueListenable: SeasonalThemeService().christmasActiveNotifier,
+                          builder: (_, xmasActive, __) {
+                            if (!xmasActive) return const SizedBox.shrink();
+                            return Padding(
+                              padding: const EdgeInsets.only(left: 8),
+                              child: ChristmasGiftHeaderButton(
+                                onTap: () => showChristmasGiftUnboxingModal(
+                                  context,
+                                  widget.audioHandler,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       ],
                     ),
                   ),
 
-                  // Music | Podcasts Switcher placed cleanly below the greeting
+                  // Music | Podcasts Switcher + small Update badge on right (re-surfaces every 5 min)
                   Padding(
                     padding: EdgeInsets.fromLTRB(16, 2, 16, isLandscape ? 6 : 10),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF14131E),
-                          borderRadius: BorderRadius.circular(28),
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                    child: Row(
+                      children: [
+                        Container(
+                          key: _musicSwitcherKey,
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF141316),
+                            borderRadius: BorderRadius.circular(28),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.08),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _buildTopModeChip('Music', Icons.music_note_rounded, !_isPodcastMode, () {
+                                setState(() => _isPodcastMode = false);
+                              }),
+                              const SizedBox(width: 4),
+                              _buildTopModeChip('Podcasts', Icons.podcasts_rounded, _isPodcastMode, () {
+                                setState(() => _isPodcastMode = true);
+                                if (_podcasts.isEmpty) _loadPodcasts();
+                              }),
+                            ],
+                          ),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _buildTopModeChip('Music', Icons.music_note_rounded, !_isPodcastMode, () {
-                              setState(() => _isPodcastMode = false);
-                            }),
-                            const SizedBox(width: 4),
-                            _buildTopModeChip('Podcasts', Icons.podcasts_rounded, _isPodcastMode, () {
-                              setState(() => _isPodcastMode = true);
-                              if (_podcasts.isEmpty) _loadPodcasts();
-                            }),
-                          ],
+                        const Spacer(),
+                        ValueListenableBuilder<AppUpdateInfo?>(
+                          valueListenable: UpdateService().availableUpdateNotifier,
+                          builder: (_, upd, __) {
+                            if (upd == null || !_updateBadgeVisible) {
+                              return const SizedBox.shrink();
+                            }
+                            return AnimatedScale(
+                              duration: const Duration(milliseconds: 280),
+                              scale: _updateBadgePulse ? 1.04 : 1.0,
+                              child: GestureDetector(
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(builder: (_) => const UpdatesScreen()),
+                                  );
+                                },
+                                child: Container(
+                                  height: 32,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.accent.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                      color: AppTheme.accent.withValues(alpha: 0.55),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.system_update_rounded,
+                                        size: 14,
+                                        color: AppTheme.accent,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        'v${upd.version}',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () => setState(() => _updateBadgeVisible = false),
+                                        child: Icon(
+                                          Icons.close_rounded,
+                                          size: 13,
+                                          color: Colors.white.withValues(alpha: 0.65),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
                         ),
-                      ),
+                      ],
                     ),
                   ),
 
@@ -365,36 +489,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 // Podcast Mode: Video-first UI for Mobile & Car Mode with its own Search
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: AppTheme.surfaceLight,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: AppTheme.border),
-                    ),
-                    child: TextField(
-                      controller: _podcastSearchController,
-                      textInputAction: TextInputAction.search,
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
-                      decoration: InputDecoration(
-                        hintText: _selectedLanguage == 'all'
-                            ? 'Search podcasts, interviews & talks...'
-                            : 'Search ${_languages.firstWhere((l) => l['key'] == _selectedLanguage)['name']} podcasts & interviews...',
-                        hintStyle: const TextStyle(color: AppTheme.textMuted, fontSize: 13),
-                        prefixIcon: const Icon(Icons.search_rounded, color: AppTheme.accent),
-                        suffixIcon: _podcastSearchController.text.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(Icons.close_rounded, color: AppTheme.textMuted, size: 18),
-                                onPressed: () {
-                                  _podcastSearchController.clear();
-                                  _loadPodcasts();
-                                },
-                              )
-                            : null,
-                        border: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      onSubmitted: (q) => _loadPodcasts(q),
-                    ),
+                  child: SmoothSearchBar(
+                    controller: _podcastSearchController,
+                    hintText: _selectedLanguage == 'all'
+                        ? 'Search podcasts, interviews & talks...'
+                        : 'Search ${_languages.firstWhere((l) => l['key'] == _selectedLanguage)['name']} podcasts & interviews...',
+                    onSubmitted: (q) => _loadPodcasts(q),
+                    onClear: () => _loadPodcasts(),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -628,6 +729,17 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ),
+          ValueListenableBuilder<bool>(
+            valueListenable: SeasonalThemeService().christmasActiveNotifier,
+            builder: (_, xmasActive, __) => Positioned.fill(
+              child: SantaSleighStageOverlay(
+                switcherKey: _musicSwitcherKey,
+                active: xmasActive,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -645,14 +757,14 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: isActive ? const Color(0xFF14131E) : AppTheme.textSecondary),
+            Icon(icon, size: 14, color: isActive ? const Color(0xFF141316) : AppTheme.textSecondary),
             const SizedBox(width: 4),
             Text(
               label,
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w800,
-                color: isActive ? const Color(0xFF14131E) : AppTheme.textSecondary,
+                color: isActive ? const Color(0xFF141316) : AppTheme.textSecondary,
               ),
             ),
           ],
@@ -898,7 +1010,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   icon: Icon(
                     isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
                     size: 20,
-                    color: isLiked ? AppTheme.accent : AppTheme.textMuted,
+                    color: isLiked ? const Color(0xFFEF4444) : AppTheme.textMuted,
                   ),
                   onPressed: () => _storageService.toggleLike(track),
                 );

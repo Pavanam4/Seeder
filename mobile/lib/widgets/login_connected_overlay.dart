@@ -151,7 +151,7 @@ class _LoginConnectedOverlayState extends State<LoginConnectedOverlay> {
                                   width: 18,
                                   height: 18,
                                   decoration: const BoxDecoration(
-                                    color: Color(0xFF1DB954),
+                                    color: Color(0xFFFBBF24),
                                     shape: BoxShape.circle,
                                   ),
                                   child: const Icon(
@@ -199,7 +199,7 @@ class _LoginConnectedOverlayState extends State<LoginConnectedOverlay> {
                                     shape: BoxShape.circle,
                                     gradient: RadialGradient(
                                       colors: [
-                                        const Color(0xFFA78BFA).withValues(alpha: 0.45),
+                                        const Color(0xFFFDE047).withValues(alpha: 0.45),
                                         Colors.transparent,
                                       ],
                                     ),
@@ -256,24 +256,25 @@ class _LoginConnectedOverlayState extends State<LoginConnectedOverlay> {
                                 height: 92,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: Colors.white,
+                                  color: const Color(0xFF0A0A0C),
                                   border: Border.all(
-                                    color: const Color(0xFF07070D),
-                                    width: 3,
+                                    color: const Color(0xFFFBBF24).withValues(alpha: 0.55),
+                                    width: 2.5,
                                   ),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: Colors.white.withValues(alpha: 0.24),
+                                      color: const Color(0xFFFBBF24).withValues(alpha: 0.24),
                                       blurRadius: 24,
                                       offset: const Offset(0, 8),
                                     ),
                                   ],
                                 ),
-                                child: const Center(
-                                  child: Icon(
-                                    Icons.graphic_eq_rounded,
-                                    size: 40,
-                                    color: Color(0xFF14131E),
+                                child: Center(
+                                  child: Image.asset(
+                                    'assets/branding/seeder_mark.png',
+                                    width: 46,
+                                    height: 46,
+                                    fit: BoxFit.contain,
                                   ),
                                 ),
                               ),
@@ -289,14 +290,14 @@ class _LoginConnectedOverlayState extends State<LoginConnectedOverlay> {
                                 height: 28,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: const Color(0xFF14131E),
+                                  color: const Color(0xFF141316),
                                   border: Border.all(
-                                    color: const Color(0xFFA78BFA),
+                                    color: const Color(0xFFFDE047),
                                     width: 2,
                                   ),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: const Color(0xFFA78BFA).withValues(alpha: 0.6),
+                                      color: const Color(0xFFFDE047).withValues(alpha: 0.6),
                                       blurRadius: 12,
                                     ),
                                   ],
@@ -397,7 +398,7 @@ class _LoginConnectedOverlayState extends State<LoginConnectedOverlay> {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF7C3AED), Color(0xFF1E1B4B)],
+          colors: [Color(0xFFD97706), Color(0xFF1F1D22)],
         ),
       ),
       child: Center(

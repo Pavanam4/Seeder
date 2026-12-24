@@ -393,7 +393,7 @@ class _QrScannerScreenState extends State<QrScannerScreen>
                           vertical: 11,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF14131E).withValues(alpha: 0.9),
+                          color: const Color(0xFF141316).withValues(alpha: 0.9),
                           borderRadius: BorderRadius.circular(999),
                           border: Border.all(
                             color: _statusHint != null
@@ -518,7 +518,7 @@ class _CircleControlBtn extends StatelessWidget {
           height: 42,
           child: Icon(
             icon,
-            color: active ? const Color(0xFF0A0A10) : Colors.white,
+            color: active ? const Color(0xFF0A0A0C) : Colors.white,
             size: 20,
           ),
         ),
@@ -716,7 +716,7 @@ class _QrConfirmSheetState extends State<_QrConfirmSheet> {
         margin: const EdgeInsets.fromLTRB(14, 0, 14, 14),
         padding: const EdgeInsets.fromLTRB(22, 14, 22, 22),
         decoration: BoxDecoration(
-          color: const Color(0xFF14131E),
+          color: const Color(0xFF141316),
           borderRadius: BorderRadius.circular(28),
           border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
         ),
@@ -732,12 +732,12 @@ class _QrConfirmSheetState extends State<_QrConfirmSheet> {
                     width: 60,
                     height: 60,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF1DB954).withValues(alpha: 0.16),
+                      color: const Color(0xFFFBBF24).withValues(alpha: 0.16),
                       shape: BoxShape.circle,
                     ),
                     child: const Icon(
                       Icons.check_rounded,
-                      color: Color(0xFF1DB954),
+                      color: Color(0xFFFBBF24),
                       size: 32,
                     ),
                   ),
@@ -875,7 +875,7 @@ class _QrConfirmSheetState extends State<_QrConfirmSheet> {
                         ),
                         const Icon(
                           Icons.verified_rounded,
-                          color: Color(0xFF1DB954),
+                          color: Color(0xFFFBBF24),
                           size: 18,
                         ),
                       ],
@@ -936,7 +936,7 @@ class _QrConfirmSheetState extends State<_QrConfirmSheet> {
                               },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.white,
-                      foregroundColor: const Color(0xFF0A0A10),
+                      foregroundColor: const Color(0xFF0A0A0C),
                       disabledBackgroundColor: Colors.white.withValues(alpha: 0.5),
                       elevation: 0,
                       shape: const StadiumBorder(),
@@ -952,7 +952,7 @@ class _QrConfirmSheetState extends State<_QrConfirmSheet> {
                             height: 20,
                             child: CircularProgressIndicator(
                               strokeWidth: 2.2,
-                              color: Color(0xFF0A0A10),
+                              color: Color(0xFF0A0A0C),
                             ),
                           )
                         : Text(user != null ? 'Approve Login' : 'Sign In First'),
@@ -1001,7 +1001,7 @@ class _ScannerErrorCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(26),
         decoration: BoxDecoration(
-          color: const Color(0xFF14131E),
+          color: const Color(0xFF141316),
           borderRadius: BorderRadius.circular(26),
           border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
         ),
@@ -1051,7 +1051,7 @@ class _ScannerErrorCard extends StatelessWidget {
                 onPressed: onRetry,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.white,
-                  foregroundColor: const Color(0xFF0A0A10),
+                  foregroundColor: const Color(0xFF0A0A0C),
                   elevation: 0,
                   shape: const StadiumBorder(),
                 ),

@@ -170,7 +170,7 @@ class _AddToPlaylistSheet extends StatelessWidget {
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
                           color: isDownloaded
-                              ? const Color(0xFF1DB954).withValues(alpha: 0.5)
+                              ? const Color(0xFFFBBF24).withValues(alpha: 0.5)
                               : AppTheme.border,
                         ),
                       ),
@@ -180,7 +180,7 @@ class _AddToPlaylistSheet extends StatelessWidget {
                           width: 42,
                           height: 42,
                           decoration: BoxDecoration(
-                            color: (isDownloaded ? const Color(0xFF1DB954) : AppTheme.accent)
+                            color: (isDownloaded ? const Color(0xFFFBBF24) : AppTheme.accent)
                                 .withValues(alpha: 0.16),
                             borderRadius: BorderRadius.circular(10),
                           ),
@@ -188,7 +188,7 @@ class _AddToPlaylistSheet extends StatelessWidget {
                             isDownloaded
                                 ? Icons.download_done_rounded
                                 : Icons.download_for_offline_rounded,
-                            color: isDownloaded ? const Color(0xFF1DB954) : AppTheme.accent,
+                            color: isDownloaded ? const Color(0xFFFBBF24) : AppTheme.accent,
                             size: 24,
                           ),
                         ),
@@ -200,7 +200,7 @@ class _AddToPlaylistSheet extends StatelessWidget {
                                   : 'Download for Offline',
                           style: TextStyle(
                             fontWeight: FontWeight.w700,
-                            color: isDownloaded ? const Color(0xFF1DB954) : AppTheme.textPrimary,
+                            color: isDownloaded ? const Color(0xFFFBBF24) : AppTheme.textPrimary,
                           ),
                         ),
                         subtitle: isDownloading
@@ -332,7 +332,7 @@ class _AddToPlaylistSheet extends StatelessWidget {
                         ),
                         trailing: Icon(
                           alreadyAdded ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded,
-                          color: alreadyAdded ? const Color(0xFF1DB954) : AppTheme.textSecondary,
+                          color: alreadyAdded ? const Color(0xFFFBBF24) : AppTheme.textSecondary,
                         ),
                         onTap: () async {
                           if (!alreadyAdded) {

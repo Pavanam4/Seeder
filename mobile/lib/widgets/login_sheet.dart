@@ -172,7 +172,7 @@ class _ProfileMenuPage extends StatelessWidget {
                           valueListenable: DownloadService().downloadedTracksNotifier,
                           builder: (_, tracks, __) => _GroupedRow(
                             icon: Icons.download_done_rounded,
-                            iconColor: const Color(0xFF1DB954),
+                            iconColor: const Color(0xFFFBBF24),
                             title: 'Offline Downloads',
                             trailingText: '${tracks.length}',
                             onTap: () => Navigator.of(context).pop(),
@@ -205,7 +205,23 @@ class _ProfileMenuPage extends StatelessWidget {
                               const SizedBox(width: 28),
                               Expanded(
                                 flex: 6,
-                                child: SingleChildScrollView(child: sections),
+                                child: SingleChildScrollView(
+                                  child: Column(
+                                    children: [
+                                      sections,
+                                      const SizedBox(height: 18),
+                                      const Text(
+                                        'Developed and designed by Pavan',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: AppTheme.textMuted,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ],
                           ),
@@ -220,11 +236,21 @@ class _ProfileMenuPage extends StatelessWidget {
                     topBar,
                     Expanded(
                       child: ListView(
-                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
                         children: [
                           identityHeader,
                           const SizedBox(height: 28),
                           sections,
+                          const SizedBox(height: 24),
+                          const Text(
+                            'Developed and designed by Pavan',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: AppTheme.textMuted,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -327,7 +353,7 @@ class _ProfileIdentityHeader extends StatelessWidget {
                       width: 14,
                       height: 14,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF1DB954),
+                        color: const Color(0xFFFBBF24),
                         shape: BoxShape.circle,
                         border: Border.all(color: AppTheme.background, width: 2.5),
                       ),
@@ -369,7 +395,7 @@ class _ProfileIdentityHeader extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
                     decoration: BoxDecoration(
                       color: isSignedIn
-                          ? const Color(0xFF1DB954).withValues(alpha: 0.14)
+                          ? const Color(0xFFFBBF24).withValues(alpha: 0.14)
                           : Colors.white.withValues(alpha: 0.07),
                       borderRadius: BorderRadius.circular(999),
                     ),
@@ -379,7 +405,7 @@ class _ProfileIdentityHeader extends StatelessWidget {
                         Icon(
                           isSignedIn ? Icons.cloud_done_outlined : Icons.cloud_off_outlined,
                           size: 12,
-                          color: isSignedIn ? const Color(0xFF1DB954) : AppTheme.textSecondary,
+                          color: isSignedIn ? const Color(0xFFFBBF24) : AppTheme.textSecondary,
                         ),
                         const SizedBox(width: 5),
                         Text(
@@ -388,7 +414,7 @@ class _ProfileIdentityHeader extends StatelessWidget {
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 0.1,
-                            color: isSignedIn ? const Color(0xFF1DB954) : AppTheme.textSecondary,
+                            color: isSignedIn ? const Color(0xFFFBBF24) : AppTheme.textSecondary,
                           ),
                         ),
                       ],
@@ -408,7 +434,7 @@ class _ProfileIdentityHeader extends StatelessWidget {
               onPressed: onSignIn,
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.white,
-                foregroundColor: const Color(0xFF0A0A10),
+                foregroundColor: const Color(0xFF0A0A0C),
                 elevation: 0,
                 shape: const StadiumBorder(),
                 textStyle: const TextStyle(
@@ -437,7 +463,7 @@ class _GroupedCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(20),
       child: Container(
         decoration: BoxDecoration(
-          color: const Color(0xFF14131E),
+          color: const Color(0xFF141316),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
         ),

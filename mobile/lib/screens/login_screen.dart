@@ -4,7 +4,9 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/cloud_sync_service.dart';
+import '../services/seasonal_theme_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/christmas_theme_widgets.dart';
 
 class LoginScreen extends StatefulWidget {
   final VoidCallback? onSuccess;
@@ -27,6 +29,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
   late final AnimationController _floatController;
   late final Animation<double> _fadeAnim;
   late final Animation<Offset> _slideAnim;
+  final GlobalKey _loginIslandKey = GlobalKey();
 
   bool _isGoogleLoading = false;
   String? _errorText;
@@ -45,7 +48,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
   ];
 
   static const List<List<Color>> _fallbackGradients = [
-    [Color(0xFF7C3AED), Color(0xFF1E1B4B)],
+    [Color(0xFFD97706), Color(0xFF1F1D22)],
     [Color(0xFFDB2777), Color(0xFF31102F)],
     [Color(0xFF0EA5E9), Color(0xFF0C2240)],
     [Color(0xFF10B981), Color(0xFF062C22)],
@@ -130,7 +133,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
     final size = MediaQuery.of(context).size;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A0F),
+      backgroundColor: const Color(0xFF0A0A0C),
       body: Stack(
         children: [
           // Canva-style animated tilted 3-column music thumbnail collage
@@ -261,11 +264,11 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                               end: Alignment.bottomCenter,
                               stops: const [0.0, 0.28, 0.56, 0.78, 1.0],
                               colors: [
-                                const Color(0xFF0A0A0F).withValues(alpha: 0.52),
-                                const Color(0xFF0A0A0F).withValues(alpha: 0.26),
-                                const Color(0xFF0A0A0F).withValues(alpha: 0.80),
-                                const Color(0xFF0A0A0F).withValues(alpha: 0.96),
-                                const Color(0xFF0A0A0F),
+                                const Color(0xFF0A0A0C).withValues(alpha: 0.52),
+                                const Color(0xFF0A0A0C).withValues(alpha: 0.26),
+                                const Color(0xFF0A0A0C).withValues(alpha: 0.80),
+                                const Color(0xFF0A0A0C).withValues(alpha: 0.96),
+                                const Color(0xFF0A0A0C),
                               ],
                             ),
                           ),
@@ -276,6 +279,37 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                 },
               ),
             ),
+          ),
+
+          // Seasonal Christmas Garland & Gentle Snowfall Overlay on Login Screen
+          ValueListenableBuilder<bool>(
+            valueListenable: SeasonalThemeService().christmasActiveNotifier,
+            builder: (_, xmasActive, __) {
+              if (!xmasActive) return const SizedBox.shrink();
+              return IgnorePointer(
+                child: Stack(
+                  children: [
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: Image.asset(
+                        'assets/christmas/login_garland.png',
+                        width: size.width,
+                        fit: BoxFit.fitWidth,
+                        alignment: Alignment.topCenter,
+                      ),
+                    ),
+                    Positioned.fill(
+                      child: ChristmasSnowfallOverlay(
+                        key: const ValueKey('xmas_snow_login'),
+                        islandKey: _loginIslandKey,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
 
           SafeArea(
@@ -294,6 +328,17 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                         children: [
                           const Spacer(flex: 3),
 
+                          // Clean Seeder mark (borderless, crisp vector silhouette)
+                          Center(
+                            child: Image.asset(
+                              'assets/branding/seeder_mark.png',
+                              width: 56,
+                              height: 56,
+                              fit: BoxFit.contain,
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+
                           // Crisp Modern Title (matching Seeder UI typography)
                           const Text(
                             'Your own',
@@ -308,7 +353,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                           ),
                           ShaderMask(
                             shaderCallback: (bounds) => const LinearGradient(
-                              colors: [Colors.white, Color(0xFFC4B5FD), Color(0xFF8B5CF6)],
+                              colors: [Color(0xFFFFFFFF), Color(0xFFFDE68A), Color(0xFFFBBF24)],
                               begin: Alignment.centerLeft,
                               end: Alignment.centerRight,
                             ).createShader(bounds),
@@ -340,9 +385,10 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
 
                           // Sleek #14131E Floating Action Island matching Seeder Bottom Switcher
                           Container(
+                            key: _loginIslandKey,
                             padding: const EdgeInsets.all(14),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF14131E).withValues(alpha: 0.88),
+                              color: const Color(0xFF141316).withValues(alpha: 0.88),
                               borderRadius: BorderRadius.circular(28),
                               border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
                               boxShadow: [
@@ -362,7 +408,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                                   child: ElevatedButton(
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: Colors.white,
-                                      foregroundColor: const Color(0xFF14131E),
+                                      foregroundColor: const Color(0xFF141316),
                                       shape: const StadiumBorder(),
                                       elevation: 0,
                                     ),
@@ -373,7 +419,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                                             height: 20,
                                             child: CircularProgressIndicator(
                                               strokeWidth: 2.2,
-                                              color: Color(0xFF14131E),
+                                              color: Color(0xFF141316),
                                             ),
                                           )
                                         : const Row(
@@ -386,7 +432,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                                                 style: TextStyle(
                                                   fontSize: 15,
                                                   fontWeight: FontWeight.w800,
-                                                  color: Color(0xFF14131E),
+                                                  color: Color(0xFF141316),
                                                 ),
                                               ),
                                             ],
@@ -621,7 +667,7 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
   Widget build(BuildContext context) {
     if (_awaitingVerification) {
       return Scaffold(
-        backgroundColor: const Color(0xFF0A0A0F),
+        backgroundColor: const Color(0xFF0A0A0C),
         body: Stack(
           children: [
             Positioned(
@@ -711,7 +757,7 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF14131E),
+                        color: const Color(0xFF141316),
                         borderRadius: BorderRadius.circular(999),
                         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                       ),
@@ -756,7 +802,7 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
                       child: ElevatedButton(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.white,
-                          foregroundColor: const Color(0xFF0A0A0F),
+                          foregroundColor: const Color(0xFF0A0A0C),
                           shape: const StadiumBorder(),
                           elevation: 0,
                         ),
@@ -767,13 +813,13 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
                                 height: 20,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2.2,
-                                  color: Color(0xFF0A0A0F),
+                                  color: Color(0xFF0A0A0C),
                                 ),
                               )
                             : const Text(
                                 "I've verified — Continue",
                                 style: TextStyle(
-                                  color: Color(0xFF0A0A0F),
+                                  color: Color(0xFF0A0A0C),
                                   fontSize: 15,
                                   fontWeight: FontWeight.w800,
                                 ),
@@ -806,7 +852,7 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
     }
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A0F),
+      backgroundColor: const Color(0xFF0A0A0C),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -919,7 +965,7 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(
                         backgroundColor: Colors.white,
-                        foregroundColor: const Color(0xFF0A0A0F),
+                        foregroundColor: const Color(0xFF0A0A0C),
                         shape: const StadiumBorder(),
                         elevation: 0,
                       ),
@@ -930,13 +976,13 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
                               height: 20,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2.2,
-                                color: Color(0xFF0A0A0F),
+                                color: Color(0xFF0A0A0C),
                               ),
                             )
                           : Text(
                               _isSignUp ? 'Create account' : 'Continue',
                               style: const TextStyle(
-                                color: Color(0xFF0A0A0F),
+                                color: Color(0xFF0A0A0C),
                                 fontSize: 15.5,
                                 fontWeight: FontWeight.w800,
                               ),

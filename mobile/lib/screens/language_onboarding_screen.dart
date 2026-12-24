@@ -38,7 +38,7 @@ class _LanguageOnboardingScreenState extends State<LanguageOnboardingScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A0F),
+      backgroundColor: const Color(0xFF0A0A0C),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(22, 24, 22, 20),
@@ -136,7 +136,7 @@ class _LanguageOnboardingScreenState extends State<LanguageOnboardingScreen> {
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.white,
-                  foregroundColor: const Color(0xFF0A0A0F),
+                  foregroundColor: const Color(0xFF0A0A0C),
                   padding: const EdgeInsets.symmetric(vertical: 15),
                   shape: const StadiumBorder(),
                 ),
@@ -145,7 +145,7 @@ class _LanguageOnboardingScreenState extends State<LanguageOnboardingScreen> {
                     ? const SizedBox(
                         width: 20,
                         height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0A0A0F)),
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF0A0A0C)),
                       )
                     : const Text(
                         'Continue to Home',

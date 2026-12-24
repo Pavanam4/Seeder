@@ -48,7 +48,10 @@ public class InvidiousSearchProvider : ISearchProvider
         {
             try
             {
-                var requestUrl = $"{instance}/api/v1/search?q={Uri.EscapeDataString(query)}&page={page}&type=video";
+                var musicQuery = query.Contains("audio", StringComparison.OrdinalIgnoreCase) || query.Contains("song", StringComparison.OrdinalIgnoreCase)
+                    ? query
+                    : $"{query} official audio";
+                var requestUrl = $"{instance}/api/v1/search?q={Uri.EscapeDataString(musicQuery)}&page={page}&type=video";
                 _logger.LogInformation("Querying Invidious instance {Instance} for query '{Query}'", instance, query);
 
                 using var request = new HttpRequestMessage(HttpMethod.Get, requestUrl);
@@ -78,6 +81,8 @@ public class InvidiousSearchProvider : ISearchProvider
 
                 var tracks = items
                     .Where(i => !string.IsNullOrWhiteSpace(i.VideoId))
+                    .Where(i => !i.LengthSeconds.HasValue || i.LengthSeconds.Value <= 960 || (i.Title ?? string.Empty).Contains("album", StringComparison.OrdinalIgnoreCase))
+                    .Where(i => !System.Text.RegularExpressions.Regex.IsMatch(i.Title ?? string.Empty, @"\b(vlog|gameplay|walkthrough|playthrough|let's play|reaction|reacting to|review|unboxing|tutorial|how to|podcast|episode \d+|news|livestream|funny moments|meme|prank|documentary|asmr|tier list)\b|^(what if|why \w+ is)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                     .Take(limit)
                     .Select(MapInvidiousItem)
                     .ToList();

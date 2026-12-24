@@ -31,10 +31,29 @@ public class YoutubeExplodeProvider : ISearchProvider
         var results = new List<MusicTrack>();
         var currentIndex = 0;
 
+        var musicTargetQuery = query.Contains("audio", StringComparison.OrdinalIgnoreCase) || query.Contains("song", StringComparison.OrdinalIgnoreCase)
+            ? query
+            : $"{query} official audio";
+
         try
         {
-            await foreach (var video in _client.Search.GetVideosAsync(query, cancellationToken))
+            await foreach (var video in _client.Search.GetVideosAsync(musicTargetQuery, cancellationToken))
             {
+                // Strict music check: Never fetch normal YouTube videos (vlogs, games, podcasts, reviews, etc.)
+                if (video.Duration.HasValue && video.Duration.Value.TotalSeconds > 960)
+                {
+                    var lowerTitle = video.Title.ToLowerInvariant();
+                    if (!lowerTitle.Contains("album") && !lowerTitle.Contains("soundtrack") && !lowerTitle.Contains("ost"))
+                    {
+                        continue;
+                    }
+                }
+
+                if (System.Text.RegularExpressions.Regex.IsMatch(video.Title, @"\b(vlog|gameplay|walkthrough|playthrough|let's play|reaction|reacting to|review|unboxing|tutorial|how to|podcast|episode \d+|news|livestream|funny moments|meme|prank|documentary|asmr|tier list)\b|^(what if|why \w+ is)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                {
+                    continue;
+                }
+
                 if (currentIndex >= skipCount)
                 {
                     var track = MapToTrack(video);

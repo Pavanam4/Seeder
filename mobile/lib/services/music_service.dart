@@ -460,6 +460,213 @@ class MusicService {
     return tracks;
   }
 
+  String _normalizedSongKey(String raw) {
+    var s = _decodeHtml(raw).toLowerCase();
+    s = s.replaceAll(RegExp(r'\([^)]*\)'), ' ');
+    s = s.replaceAll(RegExp(r'\[[^\]]*\]'), ' ');
+    s = s.split('|').first.split('•').first;
+    s = s.replaceAll(
+      RegExp(
+        r'\b(official|video|audio|lyrical|lyric|lyrics|full\s*song|full\s*video|music\s*video|hd|4k|8d|slowed|reverb|lofi|lo-fi|status|whatsapp|reels|trending|viral|remix|cover|unplugged|live|version|feat\.?|ft\.?|song|music)\b',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
+    s = s.replaceAll(RegExp(r'[^a-z0-9\u0900-\u0d7f]+'), ' ');
+    return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  bool isSameSong(MusicTrack a, MusicTrack b) {
+    if (a.id == b.id) return true;
+    final keyA = _normalizedSongKey(a.title);
+    final keyB = _normalizedSongKey(b.title);
+    if (keyA.isEmpty || keyB.isEmpty) return false;
+    if (keyA == keyB) return true;
+
+    // Catch re-uploads like "Kalyani" vs "Kalyani Shreya Ghoshal"
+    final shorter = keyA.length <= keyB.length ? keyA : keyB;
+    final longer = keyA.length <= keyB.length ? keyB : keyA;
+    if (shorter.length >= 5 && (longer.startsWith('$shorter ') || longer.endsWith(' $shorter'))) {
+      return true;
+    }
+
+    // Check first 3 significant words match when length is substantial
+    final wordsA = keyA.split(' ').where((w) => w.length > 1).toList();
+    final wordsB = keyB.split(' ').where((w) => w.length > 1).toList();
+    if (wordsA.length >= 2 && wordsB.length >= 2) {
+      final prefixLen = wordsA.length < wordsB.length ? wordsA.length : wordsB.length;
+      final checkLen = prefixLen >= 3 ? 3 : 2;
+      final samePrefix = List.generate(checkLen, (i) => wordsA[i] == wordsB[i]).every((e) => e);
+      if (samePrefix && wordsA.take(checkLen).join(' ').length >= 8) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  int _parseDurationSeconds(String durationStr) {
+    final parts = durationStr.split(':').map((p) => int.tryParse(p) ?? 0).toList();
+    if (parts.length == 2) return parts[0] * 60 + parts[1];
+    if (parts.length == 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return 180;
+  }
+
+  String _pickThumbnail(Map<String, dynamic>? thumbObj, String videoId) {
+    final thumbs = thumbObj?['thumbnails'] as List? ?? [];
+    if (thumbs.isNotEmpty) {
+      final thumbUrl = thumbs.last['url'] as String?;
+      if (thumbUrl != null && thumbUrl.isNotEmpty) {
+        return thumbUrl.startsWith('//') ? 'https:$thumbUrl' : thumbUrl;
+      }
+    }
+    return 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
+  }
+
+  Future<List<MusicTrack>> _fetchInnertubeNextRelated(String videoId, {int limit = 15}) async {
+    final response = await http.post(
+      Uri.parse('https://www.youtube.com/youtubei/v1/next?prettyPrint=false'),
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36',
+        'X-YouTube-Client-Name': '1',
+        'X-YouTube-Client-Version': '2.20240101.01.00',
+      },
+      body: jsonEncode({
+        'context': {
+          'client': {
+            'clientName': 'WEB',
+            'clientVersion': '2.20240101.01.00',
+            'hl': 'en',
+            'gl': 'US',
+          },
+        },
+        'videoId': videoId,
+        'playlistId': 'RD$videoId',
+      }),
+    ).timeout(const Duration(seconds: 6));
+
+    if (response.statusCode != 200) return [];
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    final twoCol = data['contents']?['twoColumnWatchNextResults'] as Map<String, dynamic>?;
+    if (twoCol == null) return [];
+
+    final tracks = <MusicTrack>[];
+    final seenIds = <String>{videoId};
+
+    void addRenderer(Map<String, dynamic>? r) {
+      if (r == null) return;
+      final vid = r['videoId'] as String?;
+      if (vid == null || vid.length != 11 || !seenIds.add(vid)) return;
+
+      final titleObj = r['title'] as Map<String, dynamic>?;
+      final title = titleObj?['simpleText'] as String? ??
+          (titleObj?['runs'] as List?)?.firstOrNull?['text'] as String? ??
+          'Track';
+
+      String artist = 'Artist';
+      for (final key in ['longBylineText', 'shortBylineText', 'ownerText']) {
+        final byline = r[key] as Map<String, dynamic>?;
+        final text = byline?['simpleText'] as String? ??
+            (byline?['runs'] as List?)?.firstOrNull?['text'] as String?;
+        if (text != null && text.trim().isNotEmpty) {
+          artist = text.trim();
+          break;
+        }
+      }
+
+      final lengthObj = r['lengthText'] as Map<String, dynamic>?;
+      final durationStr = lengthObj?['simpleText'] as String? ??
+          (lengthObj?['runs'] as List?)?.firstOrNull?['text'] as String? ??
+          '3:30';
+      final durationSecs = _parseDurationSeconds(durationStr);
+
+      tracks.add(MusicTrack(
+        id: vid,
+        title: _decodeHtml(title),
+        artist: _decodeHtml(artist),
+        album: 'Related',
+        duration: durationStr,
+        durationSeconds: durationSecs,
+        thumbnailUrl: _pickThumbnail(r['thumbnail'] as Map<String, dynamic>?, vid),
+        youtubeUrl: 'https://www.youtube.com/watch?v=$vid',
+        isEmbeddableCandidate: true,
+        source: 'innertube_next',
+      ));
+    }
+
+    // 1. YouTube Radio Mix (RD<videoId>) — best real related songs list
+    final playlistContents = twoCol['playlist']?['playlist']?['contents'] as List? ?? [];
+    for (final item in playlistContents) {
+      if (item is Map<String, dynamic>) {
+        addRenderer(item['playlistPanelVideoRenderer'] as Map<String, dynamic>?);
+      }
+      if (tracks.length >= limit * 2) break;
+    }
+
+    // 2. Watch Next sidebar recommendations (compactVideoRenderer)
+    final secondaryResults = twoCol['secondaryResults']?['secondaryResults']?['results'] as List? ?? [];
+    for (final item in secondaryResults) {
+      if (item is Map<String, dynamic>) {
+        addRenderer(item['compactVideoRenderer'] as Map<String, dynamic>?);
+      }
+      if (tracks.length >= limit * 2) break;
+    }
+
+    return tracks;
+  }
+
+  /// Fetch genuine related songs using YouTube Watch Next / Radio Mix,
+  /// filtering out re-uploads and alternate versions of [seed].
+  Future<List<MusicTrack>> getRelatedTracks(MusicTrack seed, {int limit = 15}) async {
+    final isYtId = RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(seed.id);
+    var candidates = <MusicTrack>[];
+
+    // 1. If we have a YouTube videoId, fetch YouTube's real RD mix + Up Next
+    if (isYtId) {
+      try {
+        candidates = await _fetchInnertubeNextRelated(seed.id, limit: limit);
+      } catch (_) {}
+    } else {
+      // Resolve a YouTube videoId first for Saavn/iTunes tracks so we still get real YT radio
+      try {
+        final cleanTitle = _cleanSongQuery(seed.title);
+        final resolved = await _searchInnertube('$cleanTitle ${seed.artist}', limit: 1);
+        if (resolved.isNotEmpty) {
+          candidates = await _fetchInnertubeNextRelated(resolved.first.id, limit: limit);
+        }
+      } catch (_) {}
+    }
+
+    // 2. Fallback to artist/mood search if YouTube Next returned nothing
+    if (candidates.isEmpty) {
+      final cleanArtist = _cleanSongQuery(seed.artist);
+      final query = cleanArtist.isNotEmpty && cleanArtist.toLowerCase() != 'unknown artist'
+          ? '$cleanArtist top songs'
+          : '${_cleanSongQuery(seed.title)} similar songs';
+      try {
+        candidates = await search(query, limit: limit * 2);
+      } catch (_) {}
+    }
+
+    // 3. Strictly filter out the seed song (including different uploads of the same song)
+    //    and deduplicate repeated uploads among the related tracks.
+    final filtered = <MusicTrack>[];
+    final seenSongKeys = <String>{};
+    final seedKey = _normalizedSongKey(seed.title);
+    if (seedKey.isNotEmpty) seenSongKeys.add(seedKey);
+
+    for (final t in candidates) {
+      if (t.durationSeconds > 900 || t.durationSeconds < 45) continue;
+      if (isSameSong(seed, t)) continue;
+      final key = _normalizedSongKey(t.title);
+      if (key.isNotEmpty && !seenSongKeys.add(key)) continue;
+      filtered.add(t);
+      if (filtered.length >= limit) break;
+    }
+
+    return filtered;
+  }
+
   Future<List<MusicTrack>> _searchInvidious(String query, {int limit = 20}) async {
     for (final host in _invidiousHosts) {
       try {

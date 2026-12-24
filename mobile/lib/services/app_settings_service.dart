@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'smart_notification_service.dart';
 
 enum StreamingQuality {
   low, // Data Saver (~48-64 kbps audio / lowest muxed)
@@ -11,6 +12,7 @@ class AppSettingsService {
   static const String _qualityKey = 'seeder_streaming_quality_v1';
   static const String _autoPlayKey = 'seeder_autoplay_related_v1';
   static const String _wifiOnlyDownloadsKey = 'seeder_wifi_only_downloads_v1';
+  static const String _smartNotifsKey = 'seeder_smart_notifications_v1';
 
   static final AppSettingsService _instance = AppSettingsService._internal();
   factory AppSettingsService() => _instance;
@@ -20,6 +22,7 @@ class AppSettingsService {
       ValueNotifier<StreamingQuality>(StreamingQuality.normal);
   final ValueNotifier<bool> autoPlayNotifier = ValueNotifier<bool>(true);
   final ValueNotifier<bool> wifiOnlyDownloadsNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> smartNotificationsNotifier = ValueNotifier<bool>(true);
 
   bool _initialized = false;
 
@@ -31,6 +34,7 @@ class AppSettingsService {
       streamingQualityNotifier.value = _parseQuality(q);
       autoPlayNotifier.value = prefs.getBool(_autoPlayKey) ?? true;
       wifiOnlyDownloadsNotifier.value = prefs.getBool(_wifiOnlyDownloadsKey) ?? false;
+      smartNotificationsNotifier.value = prefs.getBool(_smartNotifsKey) ?? true;
       _initialized = true;
     } catch (_) {}
   }
@@ -90,5 +94,14 @@ class AppSettingsService {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_wifiOnlyDownloadsKey, value);
     } catch (_) {}
+  }
+
+  Future<void> setSmartNotifications(bool value) async {
+    smartNotificationsNotifier.value = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_smartNotifsKey, value);
+    } catch (_) {}
+    await SmartNotificationService().syncProfile();
   }
 }

@@ -279,15 +279,58 @@ public class AuthSyncStore
     {
         var db = LoadDatabase();
         var users = db["users"]?.AsObject();
-        if (users != null && users.TryGetPropertyValue(userId, out var node) && node is JsonObject obj)
+        if (users == null) return null;
+
+        if (users.TryGetPropertyValue(userId, out var node) && node is JsonObject obj)
         {
             return obj;
         }
+
+        // Check if userId is an email
+        if (userId.Contains('@') && !userId.StartsWith("google:", StringComparison.OrdinalIgnoreCase))
+        {
+            var gKey = $"google:{userId.Trim().ToLowerInvariant()}";
+            if (users.TryGetPropertyValue(gKey, out var gNode) && gNode is JsonObject gObj)
+            {
+                return gObj;
+            }
+        }
+
+        // Secondary fallback: scan by email or profile id
+        foreach (var kvp in users)
+        {
+            if (kvp.Value is JsonObject uObj)
+            {
+                var prof = uObj["profile"] as JsonObject;
+                var email = prof?["email"]?.GetValue<string>();
+                var pId = prof?["id"]?.GetValue<string>();
+                if (string.Equals(email, userId, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(pId, userId, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(kvp.Key, userId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return uObj;
+                }
+            }
+        }
+
         return null;
     }
 
-    public bool SaveUserData(string userId, JsonArray? playlists, JsonArray? likedTracks, JsonObject? playbackSession)
+    public bool SaveUserData(
+        string userId,
+        JsonArray? playlists,
+        JsonArray? likedTracks,
+        JsonObject? playbackSession,
+        JsonArray? recentTracks = null,
+        JsonArray? pinnedPlaylistIds = null,
+        string? musicLanguage = null,
+        string? theme = null)
     {
+        if (userId.Contains('@') && !userId.StartsWith("google:", StringComparison.OrdinalIgnoreCase))
+        {
+            userId = $"google:{userId.Trim().ToLowerInvariant()}";
+        }
+
         var db = LoadDatabase();
         var users = db["users"]?.AsObject() ?? new JsonObject();
         db["users"] = users;
@@ -307,6 +350,10 @@ public class AuthSyncStore
                 },
                 ["playlists"] = new JsonArray(),
                 ["likedTracks"] = new JsonArray(),
+                ["recentTracks"] = new JsonArray(),
+                ["pinnedPlaylistIds"] = new JsonArray(),
+                ["musicLanguage"] = "all",
+                ["theme"] = "noir",
                 ["updatedAt"] = now
             };
             users[userId] = userObj;
@@ -315,6 +362,10 @@ public class AuthSyncStore
         if (playlists != null) userObj["playlists"] = playlists;
         if (likedTracks != null) userObj["likedTracks"] = likedTracks;
         if (playbackSession != null) userObj["playbackSession"] = playbackSession;
+        if (recentTracks != null) userObj["recentTracks"] = recentTracks;
+        if (pinnedPlaylistIds != null) userObj["pinnedPlaylistIds"] = pinnedPlaylistIds;
+        if (!string.IsNullOrEmpty(musicLanguage)) userObj["musicLanguage"] = musicLanguage;
+        if (!string.IsNullOrEmpty(theme)) userObj["theme"] = theme;
         userObj["updatedAt"] = DateTime.UtcNow.ToString("o");
 
         SaveDatabase(db);

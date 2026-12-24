@@ -101,7 +101,7 @@ class _PodcastPlayerSheetState extends State<PodcastPlayerSheet>
   Widget _buildVideoArea() {
     if (_handedOffToBg) {
       return Container(
-        color: const Color(0xFF14131E),
+        color: const Color(0xFF141316),
         child: const Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,

@@ -15,13 +15,209 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
   @override
   void initState() {
     super.initState();
+    final current = _updates.availableUpdateNotifier.value;
+    if (current != null) {
+      _updates.syncCachedUpdateState(current);
+    }
     _updates.checkForUpdates(silent: false);
+  }
+
+  Widget _buildDownloadControls(AppUpdateInfo update) {
+    return ValueListenableBuilder<UpdateDownloadState>(
+      valueListenable: _updates.downloadStateNotifier,
+      builder: (_, dlState, __) => ValueListenableBuilder<double>(
+        valueListenable: _updates.downloadProgressNotifier,
+        builder: (_, progress, __) => ValueListenableBuilder<int>(
+          valueListenable: _updates.downloadedBytesNotifier,
+          builder: (_, dlBytes, __) => ValueListenableBuilder<int>(
+            valueListenable: _updates.totalBytesNotifier,
+            builder: (_, totalBytes, __) {
+              final dlMb = (dlBytes / (1024 * 1024)).toStringAsFixed(1);
+              final totalMb = totalBytes > 0
+                  ? (totalBytes / (1024 * 1024)).toStringAsFixed(1)
+                  : update.sizeLabel.replaceAll(' MB', '');
+              final pct = (progress * 100).round();
+
+              if (dlState == UpdateDownloadState.downloading) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: LinearProgressIndicator(
+                        value: progress > 0 ? progress : null,
+                        minHeight: 8,
+                        backgroundColor: Colors.white12,
+                        valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      progress > 0
+                          ? 'Downloading • $pct% ($dlMb${totalMb.isNotEmpty ? ' / $totalMb MB' : ' MB'})'
+                          : 'Connecting to download...',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: const StadiumBorder(),
+                        ),
+                        icon: const Icon(Icons.pause_rounded, size: 19),
+                        label: const Text(
+                          'Pause Download',
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                        ),
+                        onPressed: () => _updates.pauseDownload(),
+                      ),
+                    ),
+                  ],
+                );
+              }
+
+              if (dlState == UpdateDownloadState.paused) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: LinearProgressIndicator(
+                        value: progress > 0 ? progress : 0.02,
+                        minHeight: 8,
+                        backgroundColor: Colors.white12,
+                        valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.accent),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Paused at $pct% • $dlMb${totalMb.isNotEmpty ? ' / $totalMb MB' : ' MB'} saved',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.accent,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: const Color(0xFF141316),
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              shape: const StadiumBorder(),
+                            ),
+                            icon: const Icon(Icons.play_arrow_rounded),
+                            label: const Text(
+                              'Resume Download',
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                            ),
+                            onPressed: () => _updates.downloadAndInstallUpdate(update),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton(
+                          tooltip: 'Cancel saved partial download',
+                          style: IconButton.styleFrom(
+                            backgroundColor: Colors.white.withValues(alpha: 0.08),
+                            foregroundColor: Colors.white70,
+                          ),
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          onPressed: () => _updates.discardCachedUpdate(update),
+                        ),
+                      ],
+                    ),
+                  ],
+                );
+              }
+
+              if (dlState == UpdateDownloadState.downloaded) {
+                return ValueListenableBuilder<bool>(
+                  valueListenable: _updates.installHadAttemptNotifier,
+                  builder: (_, hadAttempt, __) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (hadAttempt) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                          decoration: BoxDecoration(
+                            color: AppTheme.accent.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: AppTheme.accent.withValues(alpha: 0.32)),
+                          ),
+                          child: const Text(
+                            'Update could not finish? Tap Install Update to retry without re-downloading. If Android showed a package conflict, uninstall the older build once then install again.',
+                            style: TextStyle(
+                              color: AppTheme.textPrimary,
+                              fontSize: 11.5,
+                              height: 1.38,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF4ADE80),
+                            foregroundColor: const Color(0xFF0A0A0C),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: const StadiumBorder(),
+                          ),
+                          icon: const Icon(Icons.install_mobile_rounded),
+                          label: Text(
+                            'Install Update (v${update.version})',
+                            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                          ),
+                          onPressed: () => _updates.installDownloadedUpdate(update),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
+
+              return SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: const Color(0xFF141316),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: const StadiumBorder(),
+                  ),
+                  icon: const Icon(Icons.download_rounded),
+                  label: Text(
+                    'Get Update (v${update.version}${update.sizeLabel.isNotEmpty ? ' • ${update.sizeLabel}' : ''})',
+                    style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                  ),
+                  onPressed: () => _updates.downloadAndInstallUpdate(update),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A10),
+      backgroundColor: const Color(0xFF0A0A0C),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -46,9 +242,9 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                     colors: [
-                      (update != null ? AppTheme.accent : const Color(0xFF1DB954))
+                      (update != null ? AppTheme.accent : const Color(0xFFFBBF24))
                           .withValues(alpha: 0.22),
-                      const Color(0xFF14131E),
+                      const Color(0xFF141316),
                     ],
                   ),
                   borderRadius: BorderRadius.circular(24),
@@ -60,18 +256,23 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
                     Row(
                       children: [
                         Container(
-                          padding: const EdgeInsets.all(12),
+                          padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
                             color: Colors.white.withValues(alpha: 0.08),
                             borderRadius: BorderRadius.circular(16),
                           ),
-                          child: Icon(
-                            update != null
-                                ? Icons.system_update_rounded
-                                : Icons.verified_rounded,
-                            color: update != null ? AppTheme.accent : const Color(0xFF1DB954),
-                            size: 28,
-                          ),
+                          child: update != null
+                              ? const Icon(
+                                  Icons.system_update_rounded,
+                                  color: AppTheme.accent,
+                                  size: 28,
+                                )
+                              : Image.asset(
+                                  'assets/branding/seeder_mark.png',
+                                  width: 28,
+                                  height: 28,
+                                  fit: BoxFit.contain,
+                                ),
                         ),
                         const SizedBox(width: 14),
                         Expanded(
@@ -123,62 +324,20 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
                       ),
                     ],
                     const SizedBox(height: 18),
-                    if (update != null)
-                      ValueListenableBuilder<bool>(
-                        valueListenable: _updates.isDownloadingNotifier,
-                        builder: (_, downloading, __) => ValueListenableBuilder<double>(
-                          valueListenable: _updates.downloadProgressNotifier,
-                          builder: (_, progress, __) {
-                            if (downloading) {
-                              final pct = (progress * 100).round();
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(10),
-                                    child: LinearProgressIndicator(
-                                      value: progress > 0 ? progress : null,
-                                      minHeight: 8,
-                                      backgroundColor: Colors.white12,
-                                      valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    progress > 0
-                                        ? 'Downloading inside Seeder • $pct%'
-                                        : 'Connecting to download...',
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ],
-                              );
-                            }
-                            return SizedBox(
-                              width: double.infinity,
-                              child: ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: Colors.white,
-                                  foregroundColor: const Color(0xFF14131E),
-                                  padding: const EdgeInsets.symmetric(vertical: 14),
-                                  shape: const StadiumBorder(),
-                                ),
-                                icon: const Icon(Icons.download_rounded),
-                                label: Text(
-                                  'Get Update (v${update.version}${update.sizeLabel.isNotEmpty ? ' • ${update.sizeLabel}' : ''})',
-                                  style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
-                                ),
-                                onPressed: () => _updates.downloadAndInstallUpdate(update),
-                              ),
-                            );
-                          },
+                    if (update != null) _buildDownloadControls(update),
+                    if (update != null) ...[
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Downloads pause automatically if you close the app and stay saved for installation even if an install conflict happens.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.4,
+                          color: AppTheme.textMuted,
                         ),
                       ),
-                    if (update != null) const SizedBox(height: 10),
+                      const SizedBox(height: 10),
+                    ],
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
@@ -225,7 +384,7 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF14131E),
+                  color: const Color(0xFF141316),
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                 ),

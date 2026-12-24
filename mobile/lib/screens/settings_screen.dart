@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import '../services/app_settings_service.dart';
+import '../services/christmas_gift_service.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/download_service.dart';
 import '../services/music_service.dart';
+import '../services/seasonal_theme_service.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
 import 'login_screen.dart';
 import 'logout_key_screen.dart';
 import 'updates_screen.dart';
+import 'user_security_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -41,7 +44,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (_, selected, __) => Container(
         padding: const EdgeInsets.all(5),
         decoration: BoxDecoration(
-          color: const Color(0xFF14131E),
+          color: const Color(0xFF141316),
           borderRadius: BorderRadius.circular(30),
           border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
         ),
@@ -68,7 +71,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
-                      color: active ? const Color(0xFF14131E) : Colors.white.withValues(alpha: 0.65),
+                      color: active ? const Color(0xFF141316) : Colors.white.withValues(alpha: 0.65),
                     ),
                   ),
                 ),
@@ -98,7 +101,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               curve: Curves.easeOutCubic,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
               decoration: BoxDecoration(
-                color: active ? Colors.white : const Color(0xFF14131E),
+                color: active ? Colors.white : const Color(0xFF141316),
                 borderRadius: BorderRadius.circular(24),
                 border: Border.all(
                   color: active ? Colors.white : Colors.white.withValues(alpha: 0.08),
@@ -109,7 +112,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w800,
-                  color: active ? const Color(0xFF14131E) : Colors.white.withValues(alpha: 0.72),
+                  color: active ? const Color(0xFF141316) : Colors.white.withValues(alpha: 0.72),
                 ),
               ),
             ),
@@ -142,6 +145,149 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const SizedBox(height: 22),
         const _SectionTitle('Music & Podcast Language'),
         _buildLanguagePills(),
+        ValueListenableBuilder<bool>(
+          valueListenable: SeasonalThemeService().christmasActiveNotifier,
+          builder: (_, xmasActive, __) {
+            if (!xmasActive) return const SizedBox.shrink();
+            return ValueListenableBuilder<bool>(
+              valueListenable: ChristmasGiftService().customThemeUnlockedNotifier,
+              builder: (_, unlocked, __) {
+                if (!unlocked) return const SizedBox.shrink();
+            return ValueListenableBuilder<SeederThemePreset>(
+              valueListenable: AppTheme.activePresetNotifier,
+              builder: (_, activePreset, __) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 22),
+                  Row(
+                    children: [
+                      const _SectionTitle('Theme Gift'),
+                      const Spacer(),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10, right: 6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: AppTheme.accent.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.auto_awesome_rounded, size: 11, color: AppTheme.accent),
+                              SizedBox(width: 4),
+                              Text(
+                                'Holiday Edition',
+                                style: TextStyle(
+                                  color: AppTheme.accent,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  GridView.count(
+                    crossAxisCount: 2,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 10,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: 1.95,
+                    children: SeederThemePreset.values.map((preset) {
+                      final info = AppTheme.presetColors(preset);
+                      final active = preset == activePreset;
+                      return GestureDetector(
+                        onTap: () => ChristmasGiftService().applyCustomTheme(preset),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 220),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                info.accent.withValues(alpha: active ? 0.22 : 0.10),
+                                info.background,
+                              ],
+                            ),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(
+                              color: active
+                                  ? info.accent
+                                  : Colors.white.withValues(alpha: 0.08),
+                              width: active ? 1.5 : 1.0,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 32,
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [info.accentLight, info.accent],
+                                  ),
+                                  boxShadow: active
+                                      ? [
+                                          BoxShadow(
+                                            color: info.accent.withValues(alpha: 0.45),
+                                            blurRadius: 10,
+                                          ),
+                                        ]
+                                      : null,
+                                ),
+                                child: active
+                                    ? const Icon(Icons.check_rounded, size: 17, color: Colors.black)
+                                    : null,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      info.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: active ? Colors.white : AppTheme.textPrimary,
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      active ? 'Applied' : 'Tap to apply',
+                                      style: TextStyle(
+                                        color: active ? info.accentLight : AppTheme.textMuted,
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            );
+              },
+            );
+          },
+        ),
         const SizedBox(height: 22),
         const _SectionTitle('Playback'),
         ValueListenableBuilder<bool>(
@@ -152,6 +298,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: 'Keep playing recommended tracks',
             value: enabled,
             onChanged: (v) => _settings.setAutoPlay(v),
+          ),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: _settings.smartNotificationsNotifier,
+          builder: (_, enabled, __) => _SettingsSwitchCard(
+            icon: Icons.notifications_active_rounded,
+            title: 'Smart Music Alerts',
+            subtitle: 'Occasional picks from your searches & taste (no spam)',
+            value: enabled,
+            onChanged: (v) => _settings.setSmartNotifications(v),
           ),
         ),
       ],
@@ -197,15 +353,68 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         ValueListenableBuilder<AppUpdateInfo?>(
           valueListenable: UpdateService().availableUpdateNotifier,
-          builder: (_, update, __) => _SettingsActionCard(
-            icon: Icons.system_update_rounded,
-            title: 'Updates',
-            subtitle: update != null
-                ? 'Update available • v${update.version}'
-                : 'Up to date • v${UpdateService.currentVersion}',
-            onTap: () {
+          builder: (_, update, __) => ValueListenableBuilder<UpdateDownloadState>(
+            valueListenable: UpdateService().downloadStateNotifier,
+            builder: (_, dlState, __) {
+              String sub = 'Up to date • v${UpdateService.currentVersion}';
+              if (update != null) {
+                if (dlState == UpdateDownloadState.downloaded) {
+                  sub = 'Downloaded • Ready to install v${update.version}';
+                } else if (dlState == UpdateDownloadState.paused) {
+                  sub = 'Paused download • Tap to resume v${update.version}';
+                } else if (dlState == UpdateDownloadState.downloading) {
+                  sub = 'Downloading v${update.version}...';
+                } else {
+                  sub = 'Update available • v${update.version}';
+                }
+              }
+              return _SettingsActionCard(
+                icon: Icons.system_update_rounded,
+                title: 'Updates',
+                subtitle: sub,
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const UpdatesScreen()),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 18),
+        const _SectionTitle('Security & Data'),
+        Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF141316),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+          ),
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            leading: Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: AppTheme.accent.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.shield_outlined, color: AppTheme.accent, size: 20),
+            ),
+            title: const Text(
+              'User Security',
+              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: Colors.white),
+            ),
+            subtitle: const Text(
+              'Account lock, privacy & music backup',
+              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
+            onTap: () async {
+              final unlocked = await showSecurityVaultPrompt(context);
+              if (!unlocked || !context.mounted) return;
               Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const UpdatesScreen()),
+                MaterialPageRoute(builder: (_) => const UserSecurityScreen()),
               );
             },
           ),
@@ -221,7 +430,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: Colors.white,
-                    foregroundColor: const Color(0xFF14131E),
+                    foregroundColor: const Color(0xFF141316),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     shape: const StadiumBorder(),
                   ),
@@ -267,17 +476,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
           },
         ),
         const SizedBox(height: 18),
-        const Center(
-          child: Text(
-            'Seeder Music • v1.0.0',
-            style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+        Center(
+          child: Column(
+            children: [
+              const Text(
+                'Seeder Music • v${UpdateService.currentVersion}',
+                style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                'Developed by Pavan',
+                style: TextStyle(
+                  fontSize: 9.5,
+                  letterSpacing: 0.4,
+                  color: AppTheme.textMuted.withValues(alpha: 0.62),
+                ),
+              ),
+            ],
           ),
         ),
       ],
     );
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A10),
+      backgroundColor: const Color(0xFF0A0A0C),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -350,7 +572,7 @@ class _SettingsActionCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFF14131E),
+        color: const Color(0xFF141316),
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
@@ -392,7 +614,7 @@ class _SettingsSwitchCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFF14131E),
+        color: const Color(0xFF141316),
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),

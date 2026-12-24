@@ -92,7 +92,7 @@ class _HomeInAppWidgetsState extends State<HomeInAppWidgets> {
     const options = [0, 15, 30, 45, 60];
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF14131E),
+      backgroundColor: const Color(0xFF141316),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -125,7 +125,7 @@ class _HomeInAppWidgetsState extends State<HomeInAppWidgets> {
                     selectedColor: Colors.white,
                     backgroundColor: Colors.white.withValues(alpha: 0.08),
                     labelStyle: TextStyle(
-                      color: active ? const Color(0xFF14131E) : Colors.white,
+                      color: active ? const Color(0xFF141316) : Colors.white,
                       fontWeight: FontWeight.w700,
                     ),
                     onSelected: (_) {
@@ -175,14 +175,14 @@ class _HomeInAppWidgetsState extends State<HomeInAppWidgets> {
               _UtilityPill(
                 icon: Icons.shuffle_rounded,
                 label: 'Shuffle Mix',
-                color: const Color(0xFFA78BFA),
+                color: const Color(0xFFFDE047),
                 onTap: _shuffleTrending,
               ),
               const SizedBox(width: 8),
               _UtilityPill(
                 icon: Icons.offline_pin_rounded,
                 label: 'Play Offline',
-                color: const Color(0xFF1DB954),
+                color: const Color(0xFFFBBF24),
                 onTap: _playDownloads,
               ),
               const SizedBox(width: 8),
@@ -234,7 +234,7 @@ class _UtilityPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: highlighted ? color.withValues(alpha: 0.18) : const Color(0xFF14131E),
+      color: highlighted ? color.withValues(alpha: 0.18) : const Color(0xFF141316),
       borderRadius: BorderRadius.circular(999),
       child: InkWell(
         borderRadius: BorderRadius.circular(999),

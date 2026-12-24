@@ -44,6 +44,7 @@ class DownloadService {
 
   Map<String, String> _localPaths = {};
   bool _initialized = false;
+  String? _pauseRequestedPlaylistId;
 
   // Downloads are device-global so offline songs never disappear across accounts.
   static const String _globalTracksKey = '${_downloadedTracksKey}_global_v1';
@@ -173,8 +174,12 @@ class DownloadService {
     downloadProgressNotifier.value = next;
   }
 
-  Future<bool> downloadTrack(MusicTrack track) async {
+  Future<bool> downloadTrack(
+    MusicTrack track, {
+    bool Function()? shouldCancel,
+  }) async {
     await init();
+    if (shouldCancel?.call() == true) return false;
     if (isDownloaded(track.id)) return true;
     if (downloadProgressNotifier.value.containsKey(track.id)) return false;
 
@@ -185,7 +190,7 @@ class DownloadService {
         track.id,
         fallbackQuery: '${track.title} ${track.artist}',
       );
-      if (candidates.isEmpty) {
+      if (candidates.isEmpty || shouldCancel?.call() == true) {
         _setTrackProgress(track.id, null);
         return false;
       }
@@ -196,6 +201,7 @@ class DownloadService {
       final targetFile = File('${offlineDir.path}/$safeId.m4a');
 
       for (final uri in candidates) {
+        if (shouldCancel?.call() == true) break;
         final client = http.Client();
         IOSink? sink;
         try {
@@ -211,6 +217,9 @@ class DownloadService {
           sink = targetFile.openWrite();
 
           await for (final chunk in response.stream) {
+            if (shouldCancel?.call() == true) {
+              throw Exception('Download paused by user');
+            }
             sink.add(chunk);
             receivedBytes += chunk.length;
             if (totalBytes > 0) {
@@ -253,14 +262,24 @@ class DownloadService {
     return false;
   }
 
+  void pausePlaylistDownload(String playlistId) {
+    _pauseRequestedPlaylistId = playlistId;
+    if (batchDownloadProgressNotifier.value?.playlistId == playlistId) {
+      batchDownloadProgressNotifier.value = null;
+    }
+  }
+
   Future<void> downloadPlaylist(Playlist playlist) async {
     await init();
     if (playlist.tracks.isEmpty) return;
+    if (batchDownloadProgressNotifier.value?.playlistId == playlist.id) return;
 
+    _pauseRequestedPlaylistId = null;
     final total = playlist.tracks.length;
     int completed = 0;
 
     for (final track in playlist.tracks) {
+      if (_pauseRequestedPlaylistId == playlist.id) break;
       batchDownloadProgressNotifier.value = BatchDownloadProgress(
         playlistId: playlist.id,
         completed: completed,
@@ -268,8 +287,12 @@ class DownloadService {
         currentTitle: track.title,
       );
       if (!isDownloaded(track.id)) {
-        await downloadTrack(track);
+        await downloadTrack(
+          track,
+          shouldCancel: () => _pauseRequestedPlaylistId == playlist.id,
+        );
       }
+      if (_pauseRequestedPlaylistId == playlist.id) break;
       completed++;
       batchDownloadProgressNotifier.value = BatchDownloadProgress(
         playlistId: playlist.id,

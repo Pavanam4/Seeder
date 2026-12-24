@@ -13,6 +13,7 @@ import '../services/lyrics_service.dart';
 import '../services/music_service.dart';
 import '../services/storage_service.dart';
 import 'add_to_playlist_sheet.dart';
+import 'connect_devices_sheet.dart';
 
 class NowPlayingTheater extends StatefulWidget {
   final AudioPlayerHandler audioHandler;
@@ -479,15 +480,20 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
     if (mounted) setState(() => _isLoadingRelated = true);
 
     try {
-      final artist = (item.artist ?? '').trim();
-      final query = artist.isNotEmpty && artist.toLowerCase() != 'unknown artist'
-          ? '$artist hit songs'
-          : '${item.title} similar songs';
-      final tracks = await _musicService.search(query, limit: 15);
-      final filtered = tracks.where((t) => t.id != item.id && t.durationSeconds <= 900).toList();
+      final seed = MusicTrack(
+        id: item.id,
+        title: item.title,
+        artist: (item.artist ?? '').trim(),
+        album: item.album ?? 'Single',
+        duration: _formatDuration(item.duration ?? const Duration(minutes: 3)),
+        durationSeconds: item.duration?.inSeconds ?? 180,
+        thumbnailUrl: item.artUri?.toString() ?? '',
+        youtubeUrl: 'https://www.youtube.com/watch?v=${item.id}',
+      );
+      final tracks = await _musicService.getRelatedTracks(seed, limit: 15);
       if (mounted && _loadedRelatedForId == item.id) {
         setState(() {
-          _relatedTracks = filtered.isNotEmpty ? filtered : tracks.where((t) => t.id != item.id).toList();
+          _relatedTracks = tracks;
           _isLoadingRelated = false;
         });
       }
@@ -646,9 +652,14 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
                                 ),
                               ],
                             ),
-                            const SizedBox(width: 48),
+                            const ConnectDevicesButton(compact: true),
                           ],
                         ),
+                      ),
+
+                      // Slim edge-to-edge strip when connected through Ramp
+                      const RampStatusStrip(
+                        margin: EdgeInsets.only(bottom: 4),
                       ),
 
                       // Clean Centered Mode Switcher: Cover | Video | Lyrics
@@ -738,7 +749,7 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
                                     return IconButton(
                                       icon: Icon(
                                         isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                        color: isLiked ? AppTheme.accent : AppTheme.textSecondary,
+                                        color: isLiked ? const Color(0xFFEF4444) : AppTheme.textSecondary,
                                         size: 28,
                                       ),
                                       onPressed: () async {
@@ -990,7 +1001,7 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
                                                   icon: Icon(
                                                     isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
                                                     size: 20,
-                                                    color: isLiked ? AppTheme.accent : AppTheme.textMuted,
+                                                    color: isLiked ? const Color(0xFFEF4444) : AppTheme.textMuted,
                                                   ),
                                                   onPressed: () => _storageService.toggleLike(track),
                                                 );
@@ -1012,6 +1023,9 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
                         ),
                       ],
                     ),
+                  ),
+                  const Positioned.fill(
+                    child: RampFloatingSpeakerControl(),
                   ),
                 ],
               ),
@@ -1134,7 +1148,7 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
                               child: const Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.directions_car_rounded, size: 13, color: Color(0xFF1DB954)),
+                                  Icon(Icons.directions_car_rounded, size: 13, color: Color(0xFFFBBF24)),
                                   SizedBox(width: 5),
                                   Text(
                                     'CAR MODE',
@@ -1148,10 +1162,12 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
                                 ],
                               ),
                             ),
-                            const SizedBox(width: 40),
+                            const ConnectDevicesButton(compact: true),
                           ],
                         ),
-                        const SizedBox(height: 2),
+                        const RampStatusStrip(
+                          margin: EdgeInsets.only(bottom: 2),
+                        ),
                         _buildModeSwitcher(mediaItem, compact: true),
                         const SizedBox(height: 8),
                         Expanded(
@@ -1231,7 +1247,7 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
                                 return IconButton(
                                   icon: Icon(
                                     isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                                    color: isLiked ? AppTheme.accent : Colors.white70,
+                                    color: isLiked ? const Color(0xFFEF4444) : Colors.white70,
                                     size: 28,
                                   ),
                                   onPressed: () {
@@ -1417,6 +1433,9 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
                 ],
               ),
             ),
+          ),
+          const Positioned.fill(
+            child: RampFloatingSpeakerControl(),
           ),
         ],
       ),

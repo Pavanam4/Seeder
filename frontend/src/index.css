@@ -212,49 +212,55 @@ button {
 
 .sidebar-rail-wrapper {
   position: relative;
-  width: 78px;
-  min-width: 78px;
+  width: 100px;
+  min-width: 100px;
   height: 100%;
   flex-shrink: 0;
-  z-index: 50;
+  z-index: 60;
   background: #000000;
-  overflow: hidden; /* Clips any overflow text completely when collapsed */
-  transition: width 0.3s cubic-bezier(0.16, 1, 0.3, 1), min-width 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: visible; /* Allow expanded sidebar to glide over workspace without shifting content */
 }
 
 .sidebar-rail-wrapper:hover,
 .sidebar-rail-wrapper.is-hovered {
-  width: 215px;
-  min-width: 215px;
+  width: 100px;
+  min-width: 100px;
 }
 
 .pro-sidebar {
-  position: relative;
-  width: 100%;
-  min-width: 100%;
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 100px;
+  min-width: 100px;
   height: 100%;
   background: #000000;
-  border-right: 1px solid rgba(255, 255, 255, 0.04);
+  border-right: 1px solid rgba(255, 255, 255, 0.05);
   display: flex;
   flex-direction: column;
-  justify-content: center; /* Vertically centered like screenshot */
+  justify-content: center; /* Vertically centered */
   align-items: flex-start;
-  padding: 0 14px;
+  padding: 0 26px; /* (100px rail - 48px icon) / 2 centers icons cleanly with generous left room */
   overflow: hidden;
-  z-index: 50;
-  transition: 
-    background 0.3s ease,
-    backdrop-filter 0.3s ease,
-    box-shadow 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  z-index: 60;
+  transition:
+    width 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    min-width 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    background 0.28s ease,
+    backdrop-filter 0.28s ease,
+    box-shadow 0.28s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Hover expansion: expand only enough for button text labels */
+/* Hover expansion: glides smoothly over the workspace without moving anything else */
 .sidebar-rail-wrapper:hover .pro-sidebar,
 .sidebar-rail-wrapper.is-hovered .pro-sidebar {
-  background: rgba(5, 5, 7, 0.94);
+  width: 228px;
+  min-width: 228px;
+  background: rgba(8, 8, 11, 0.94);
   backdrop-filter: blur(28px) saturate(190%);
   -webkit-backdrop-filter: blur(28px) saturate(190%);
-  box-shadow: 14px 0 40px rgba(0, 0, 0, 0.85), 1px 0 0 rgba(255, 255, 255, 0.08);
+  box-shadow: 16px 0 44px rgba(0, 0, 0, 0.88), 1px 0 0 rgba(255, 255, 255, 0.09);
 }
 
 /* Primary Vertical Navigation: Centered stack with generous vertical gap */
@@ -8815,19 +8821,23 @@ button {
 
 /* 2. TABLET STYLING (769px to 1024px) */
 @media (max-width: 1024px) {
-  .sidebar-rail-wrapper {
-    width: 68px !important;
-    min-width: 68px !important;
+  .sidebar-rail-wrapper,
+  .sidebar-rail-wrapper:hover,
+  .sidebar-rail-wrapper.is-hovered {
+    width: 82px !important;
+    min-width: 82px !important;
+    overflow: visible !important;
   }
   .pro-sidebar {
-    width: 68px !important;
-    min-width: 68px !important;
-    padding: 0 10px !important;
+    width: 82px !important;
+    min-width: 82px !important;
+    padding: 0 17px !important;
   }
   .pro-sidebar.is-expanded,
-  .sidebar-rail-wrapper:hover .pro-sidebar {
-    width: 190px !important;
-    min-width: 190px !important;
+  .sidebar-rail-wrapper:hover .pro-sidebar,
+  .sidebar-rail-wrapper.is-hovered .pro-sidebar {
+    width: 198px !important;
+    min-width: 198px !important;
   }
   .tab-icon-wrapper {
     width: 48px !important;
@@ -18896,5 +18906,440 @@ button {
   }
   .seeder-theme-grid {
     grid-template-columns: 1fr 1fr;
+  }
+}
+
+
+/* ==========================================================================
+   DESKTOP LEFT CLEARANCE & COMPACT CONTENT PROPORTIONS (NO HOVER OVERLAP)
+   ========================================================================== */
+
+@media (min-width: 769px) {
+  .sidebar-rail-wrapper,
+  .sidebar-rail-wrapper:hover,
+  .sidebar-rail-wrapper.is-hovered {
+    width: 84px !important;
+    min-width: 84px !important;
+    overflow: visible !important;
+  }
+
+  .pro-sidebar {
+    position: absolute !important;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 84px !important;
+    min-width: 84px !important;
+    padding: 0 18px !important;
+  }
+
+  .sidebar-rail-wrapper:hover .pro-sidebar,
+  .sidebar-rail-wrapper.is-hovered .pro-sidebar,
+  .pro-sidebar.is-expanded {
+    width: 202px !important;
+    min-width: 202px !important;
+  }
+
+  /* Leave clear buffer so expanded sidebar (202px) sits cleanly left of content (84 + 124 = 208px) */
+  .spotify-content-stage {
+    padding-left: 124px;
+    box-sizing: border-box;
+  }
+
+  .pro-top-nav {
+    height: 54px;
+    min-height: 54px;
+    padding: 0 24px 0 16px;
+  }
+
+  .spotify-scrollable-canvas {
+    padding: 16px 26px 32px 16px;
+  }
+
+  /* Slightly more compact, well-proportioned content cards & typography */
+  .home-section {
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+
+  .home-section-title {
+    font-size: 1.04rem;
+  }
+
+  .quick-access-grid {
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+
+  .quick-access-card {
+    gap: 10px;
+    padding: 6px 10px 6px 6px;
+  }
+
+  .quick-access-title {
+    font-size: 0.82rem;
+  }
+
+  .home-cards-scroll {
+    grid-template-columns: repeat(auto-fill, minmax(134px, 1fr));
+    gap: 11px;
+  }
+
+  .music-media-card,
+  .pro-media-card {
+    padding: 8px;
+  }
+
+  .media-card-title {
+    font-size: 0.82rem;
+  }
+
+  .media-card-subtitle {
+    font-size: 0.72rem;
+  }
+
+  /* Compact Settings Bento sizing to match */
+  .seeder-settings-shell {
+    max-width: 920px;
+    padding: 18px 16px 110px;
+  }
+
+  .seeder-settings-topbar {
+    margin-bottom: 18px;
+  }
+
+  .seeder-settings-h1 {
+    font-size: 1.45rem;
+  }
+
+  .seeder-settings-sub {
+    font-size: 0.78rem;
+  }
+
+  .seeder-settings-grid {
+    gap: 14px;
+  }
+
+  .seeder-settings-col {
+    gap: 12px;
+  }
+
+  .seeder-card {
+    padding: 16px;
+    border-radius: 18px;
+    gap: 12px;
+  }
+
+  .seeder-card-title {
+    font-size: 0.9rem;
+  }
+
+  .seeder-card-desc {
+    font-size: 0.73rem;
+  }
+
+  .seeder-capsule-item {
+    padding: 8px 6px;
+    font-size: 0.74rem;
+  }
+
+  .seeder-lang-pill {
+    padding: 6px 12px;
+    font-size: 0.74rem;
+  }
+}
+
+
+/* ==========================================================================
+   MOBILE WEB HUMAN-CRAFTED UI & UX (OBSIDIAN + SUNLIT GOLD, NO CLONE GREEN)
+   ========================================================================== */
+
+.mobile-editorial-spotlight {
+  display: none;
+}
+
+.mobile-brand-pill {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .spotify-content-stage,
+  .spotify-desktop-app-frame,
+  .spotify-scrollable-canvas {
+    background: #0a0a0c !important;
+  }
+
+  .spotify-scrollable-canvas {
+    padding: 10px 14px 154px 14px !important;
+  }
+
+  /* Never shove Download dropdown into mobile top nav or Home header */
+  .pro-top-nav .dl-menu-root {
+    display: none !important;
+  }
+
+  .mobile-brand-pill {
+    display: inline-flex !important;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 11px 0 7px;
+    border-radius: 999px;
+    background: #141316;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+    font-size: 0.76rem;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    cursor: pointer;
+  }
+
+  .mobile-brand-mark {
+    width: 18px;
+    height: 18px;
+    object-fit: contain;
+    display: block;
+  }
+
+  .mobile-header-avatar {
+    background: #1f1d22 !important;
+    border: 1.5px solid rgba(251, 191, 36, 0.55) !important;
+    overflow: hidden;
+  }
+
+  /* Replace generic Spotify green filter chips with sleek Obsidian + Sunlit Gold */
+  .lang-pill-item {
+    height: 33px !important;
+    padding: 0 15px !important;
+    background: #141316 !important;
+    border: 1px solid rgba(255, 255, 255, 0.09) !important;
+    color: rgba(255, 255, 255, 0.78) !important;
+    font-size: 12.5px !important;
+    font-weight: 700 !important;
+  }
+
+  .lang-pill-item.is-active {
+    background: #fbbf24 !important;
+    border-color: #fbbf24 !important;
+    color: #0a0a0c !important;
+    font-weight: 800 !important;
+  }
+
+  /* Editorial Mobile Web Spotlight Banner Card */
+  .mobile-editorial-spotlight {
+    display: block !important;
+    position: relative;
+    height: 118px;
+    border-radius: 20px;
+    overflow: hidden;
+    margin-bottom: 18px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: #141316;
+    cursor: pointer;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  }
+
+  .mobile-editorial-spotlight:active {
+    transform: scale(0.985);
+  }
+
+  .mobile-spotlight-bg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center right;
+  }
+
+  .mobile-spotlight-scrim {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      95deg,
+      rgba(10, 10, 12, 0.94) 0%,
+      rgba(10, 10, 12, 0.76) 54%,
+      rgba(10, 10, 12, 0.25) 100%
+    );
+  }
+
+  .mobile-spotlight-content {
+    position: relative;
+    z-index: 2;
+    height: 100%;
+    padding: 14px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .mobile-spotlight-text {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .mobile-spotlight-kicker {
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.14em;
+    color: #fbbf24;
+  }
+
+  .mobile-spotlight-title {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 800;
+    color: #ffffff;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-spotlight-sub {
+    margin: 0;
+    font-size: 11.5px;
+    color: rgba(255, 255, 255, 0.68);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .mobile-spotlight-play-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: #fbbf24;
+    color: #0a0a0c;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-shadow: 0 6px 18px rgba(251, 191, 36, 0.35);
+  }
+
+  /* Refined Quick Access Cards (no harsh #282828 rectangles) */
+  .quick-access-grid {
+    gap: 9px !important;
+    margin-bottom: 20px !important;
+  }
+
+  .quick-access-card {
+    height: 54px !important;
+    background: #141316 !important;
+    border: 1px solid rgba(255, 255, 255, 0.07) !important;
+    border-radius: 12px !important;
+  }
+
+  .quick-access-card:active {
+    background: #1f1d22 !important;
+  }
+
+  .quick-card-thumb {
+    width: 54px !important;
+    height: 54px !important;
+    min-width: 54px !important;
+    border-radius: 12px 0 0 12px !important;
+  }
+
+  .quick-card-thumb.liked-gradient-thumb {
+    background: linear-gradient(135deg, #f59e0b, #b45309) !important;
+  }
+
+  .home-section-title {
+    font-size: 18px !important;
+    font-weight: 800 !important;
+    letter-spacing: -0.025em !important;
+    margin: 12px 0 8px 0 !important;
+  }
+
+  .music-media-card {
+    width: 138px !important;
+    min-width: 138px !important;
+  }
+
+  .media-card-artwork {
+    width: 138px !important;
+    height: 138px !important;
+    border-radius: 14px !important;
+  }
+
+  .media-card-img {
+    border-radius: 14px !important;
+  }
+
+  .media-card-type {
+    display: none !important;
+  }
+
+  .media-card-title {
+    font-size: 12.5px !important;
+    font-weight: 700 !important;
+  }
+
+  .media-card-artist {
+    font-size: 11.2px !important;
+    color: #9ca3af !important;
+  }
+
+  /* Floating Frosted Mini-Player Pill above Bottom Navigation Island */
+  .pro-bottom-player {
+    bottom: 76px !important;
+    left: 12px !important;
+    right: 12px !important;
+    height: 58px !important;
+    border-radius: 18px !important;
+    background: rgba(20, 19, 22, 0.94) !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72) !important;
+  }
+
+  .now-playing-thumb-wrap,
+  .now-playing-thumb-img {
+    border-radius: 10px !important;
+  }
+
+  .spotify-green-check-badge {
+    background: #fbbf24 !important;
+  }
+
+  .mobile-mini-progress-fill {
+    background: #fbbf24 !important;
+  }
+
+  /* Floating Capsule Bottom Island Switcher (matching native Seeder aesthetic) */
+  .mobile-bottom-nav {
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px)) !important;
+    left: 14px !important;
+    right: 14px !important;
+    height: 58px !important;
+    border-radius: 32px !important;
+    background: rgba(20, 19, 22, 0.95) !important;
+    backdrop-filter: blur(22px) !important;
+    -webkit-backdrop-filter: blur(22px) !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7) !important;
+    padding: 4px 10px !important;
+  }
+
+  .mobile-nav-item {
+    border-radius: 24px !important;
+    color: rgba(255, 255, 255, 0.56) !important;
+    gap: 2px !important;
+  }
+
+  .mobile-nav-item.is-active {
+    background: rgba(255, 255, 255, 0.1) !important;
+    color: #fbbf24 !important;
+  }
+
+  .mobile-nav-label {
+    font-size: 10px !important;
+    font-weight: 700 !important;
   }
 }

@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/track.dart';
 import 'cloud_sync_service.dart';
 import 'download_service.dart';
+import 'group_jam_service.dart';
 import 'music_service.dart';
 import 'storage_service.dart';
 
@@ -54,6 +55,7 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   AudioPlayerHandler() {
     _initAudioSession();
     DownloadService().init();
+    GroupJamService().attachAudioHandler(this);
     _broadcastPlaybackState();
     _listenToPlayerEvents();
     _activePlaybackUserId = CloudSyncService().userNotifier.value?.id;
@@ -313,7 +315,7 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           _completedHandledForGeneration = -1;
           _player.seek(Duration.zero);
           _player.play();
-        } else {
+        } else if (!GroupJamService().isGuestSyncActive) {
           skipToNext();
         }
       }
@@ -427,6 +429,18 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         if (!ok || _playGeneration != generation) return;
         _isResolvingTrack = false;
         mediaItem.add(track.toMediaItem(streamUri: Uri.file(localPath)));
+        if (GroupJamService().isHostSyncActive &&
+            !GroupJamService().shouldSuppressAudioBroadcast) {
+          final leadMs = await GroupJamService().onHostTrackReady(
+            track,
+            positionMs: startPos.inMilliseconds,
+            isPlaying: true,
+          );
+          if (leadMs > 0) {
+            await Future.delayed(Duration(milliseconds: leadMs));
+            if (_playGeneration != generation) return;
+          }
+        }
         _player.play();
         return;
       } catch (_) {}
@@ -490,6 +504,19 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           statusNotifier.value = null;
           mediaItem.add(track.toMediaItem(streamUri: streamUri));
           debugPrint('[SEEDER_AUDIO] setAudioSource OK #$i, calling play()');
+          if (GroupJamService().isHostSyncActive &&
+              !GroupJamService().shouldSuppressAudioBroadcast) {
+            final leadMs = await GroupJamService().onHostTrackReady(
+              track,
+              streamUri: streamUri.toString(),
+              positionMs: startPos.inMilliseconds,
+              isPlaying: true,
+            );
+            if (leadMs > 0) {
+              await Future.delayed(Duration(milliseconds: leadMs));
+              if (_playGeneration != generation) return true;
+            }
+          }
           _player.play();
 
           // Prefetch next 2 tracks in queue for instant skip
@@ -535,6 +562,134 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     }
   }
 
+  Future<bool> _prepareAndPrewarmGuestSource(
+    AudioSource source,
+    Duration startPos,
+    int generation,
+  ) async {
+    return await _runOnPlayer(() async {
+      if (_playGeneration != generation) return false;
+      try {
+        await _player.setVolume(0.0);
+        await _player.setAudioSource(
+          source,
+          initialPosition: startPos > Duration.zero ? startPos : null,
+        );
+        if (_playGeneration != generation) return false;
+        // Silently prime AudioTrack + MediaCodec so scheduled play() hits 0ms delay
+        unawaited(_player.play().catchError((_) {}));
+        await Future.any([
+          _player.playingStream.firstWhere((playing) => playing),
+          Future.delayed(const Duration(milliseconds: 90)),
+        ]);
+        await _player.pause();
+        await _player.seek(startPos > Duration.zero ? startPos : Duration.zero);
+        return true;
+      } finally {
+        final restoreVol = GroupJamService().isGuestSyncActive || GroupJamService().isHostSyncActive
+            ? GroupJamService().hostVolumeNotifier.value
+            : 1.0;
+        await _player.setVolume(restoreVol).catchError((_) {});
+      }
+    });
+  }
+
+  /// Prepares and pre-warms a synced track on a connected Guest device WITHOUT audible playback yet;
+  /// GroupJamService triggers exact millisecond play() once Host & Guests align.
+  Future<void> playSyncedAsGuest({
+    required MusicTrack track,
+    String? preResolvedStreamUrl,
+    int initialPositionMs = 0,
+  }) async {
+    final generation = ++_playGeneration;
+    _isResolvingTrack = true;
+    _lastFallbackRetryTrackId = null;
+    final startPos = Duration(milliseconds: initialPositionMs > 0 ? initialPositionMs : 0);
+    _pendingResumePosition = null;
+    _currentQueue = [track];
+    _currentIndex = 0;
+
+    queue.add([track.toMediaItem()]);
+    mediaItem.add(track.toMediaItem());
+    _emitCurrentState();
+
+    await _runOnPlayer(() async {
+      try {
+        await _player.pause();
+      } catch (_) {}
+    });
+    if (_playGeneration != generation) return;
+
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(true);
+    } catch (_) {}
+    if (_playGeneration != generation) return;
+
+    // 1. Offline file if present
+    await DownloadService().init();
+    final localPath = DownloadService().getLocalPath(track.id);
+    if (localPath != null) {
+      try {
+        final ok = await _prepareAndPrewarmGuestSource(
+          AudioSource.file(localPath),
+          startPos,
+          generation,
+        );
+        if (!ok || _playGeneration != generation) return;
+        _isResolvingTrack = false;
+        statusNotifier.value = null;
+        mediaItem.add(track.toMediaItem(streamUri: Uri.file(localPath)));
+        return;
+      } catch (_) {}
+    }
+
+    // 2. Fast-path: use pre-resolved stream URL sent by Host
+    if (preResolvedStreamUrl != null && preResolvedStreamUrl.startsWith('http')) {
+      try {
+        final uri = Uri.parse(preResolvedStreamUrl);
+        final ok = await _prepareAndPrewarmGuestSource(
+          AudioSource.uri(uri),
+          startPos,
+          generation,
+        );
+        if (!ok || _playGeneration != generation) return;
+        _isResolvingTrack = false;
+        statusNotifier.value = null;
+        mediaItem.add(track.toMediaItem(streamUri: uri));
+        return;
+      } catch (_) {}
+    }
+
+    // 3. Fallback: extract stream candidates directly if Host stream was unreachable
+    final candidates = await _musicService.getAudioStreamCandidates(
+      track.id,
+      fallbackQuery: '${track.title} ${track.artist}',
+    );
+    if (_playGeneration != generation) return;
+    for (final uri in candidates) {
+      if (_playGeneration != generation) return;
+      try {
+        final reachable = await _preflightStreamUrl(uri);
+        if (!reachable || _playGeneration != generation) continue;
+        final ok = await _prepareAndPrewarmGuestSource(
+          AudioSource.uri(uri),
+          startPos,
+          generation,
+        );
+        if (!ok || _playGeneration != generation) return;
+        _isResolvingTrack = false;
+        statusNotifier.value = null;
+        mediaItem.add(track.toMediaItem(streamUri: uri));
+        return;
+      } catch (_) {}
+    }
+    if (_playGeneration == generation) {
+      _isResolvingTrack = false;
+      _emitCurrentState();
+    }
+  }
+
   @override
   Future<void> play() async {
     if (_player.processingState == ProcessingState.idle &&
@@ -543,11 +698,28 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       await playTrack(currentTrack!, _currentQueue, _pendingResumePosition);
       return;
     }
+    if (GroupJamService().isHostSyncActive &&
+        !GroupJamService().shouldSuppressAudioBroadcast) {
+      final leadMs = GroupJamService().onHostPlayPauseSeek(
+        isPlaying: true,
+        positionMs: _player.position.inMilliseconds,
+      );
+      if (leadMs > 0) {
+        await Future.delayed(Duration(milliseconds: leadMs));
+      }
+    }
     await _player.play();
   }
 
   @override
   Future<void> pause() async {
+    if (GroupJamService().isHostSyncActive &&
+        !GroupJamService().shouldSuppressAudioBroadcast) {
+      GroupJamService().onHostPlayPauseSeek(
+        isPlaying: false,
+        positionMs: _player.position.inMilliseconds,
+      );
+    }
     await _player.pause();
     await _persistPlaybackState(force: true, pushCloud: true);
   }
@@ -561,6 +733,30 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       if (realDur != null && realDur > const Duration(seconds: 1)) {
         final safeMax = realDur - const Duration(milliseconds: 350);
         if (target > safeMax) target = safeMax;
+      }
+      if (GroupJamService().isHostSyncActive &&
+          !GroupJamService().shouldSuppressAudioBroadcast) {
+        final wasPlaying = _player.playing;
+        if (wasPlaying && GroupJamService().connectedDeviceCount > 1) {
+          // Seek Host first so Host's own seek latency doesn't desync Guest countdown
+          await _player.pause();
+          await _player.seek(target);
+          final leadMs = GroupJamService().onHostPlayPauseSeek(
+            isPlaying: true,
+            positionMs: target.inMilliseconds,
+            isSeek: true,
+          );
+          if (leadMs > 0) {
+            await Future.delayed(Duration(milliseconds: leadMs));
+          }
+          _player.play();
+          return;
+        }
+        GroupJamService().onHostPlayPauseSeek(
+          isPlaying: wasPlaying,
+          positionMs: target.inMilliseconds,
+          isSeek: true,
+        );
       }
       await _player.seek(target);
     } finally {
@@ -597,18 +793,17 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       return;
     }
 
-    // 4. End of queue / single random song: auto-fetch related or trending songs & keep playing!
+    // 4. End of queue / single random song: auto-fetch real related songs & keep playing!
     final seed = currentTrack;
     if (seed != null) {
       try {
-        final query = seed.artist.isNotEmpty && seed.artist.toLowerCase() != 'unknown artist'
-            ? '${seed.artist} songs'
-            : '${seed.title} similar songs';
-        var related = await _musicService.search(query, limit: 12);
-        related = related.where((t) => t.id != seed.id).toList();
+        var related = await _musicService.getRelatedTracks(seed, limit: 15);
+        related = related
+            .where((t) => !_currentQueue.any((q) => _musicService.isSameSong(q, t)))
+            .toList();
         if (related.isEmpty) {
           related = (await _musicService.getMadeForYouFeed())
-              .where((t) => t.id != seed.id)
+              .where((t) => !_currentQueue.any((q) => _musicService.isSameSong(q, t)))
               .toList();
         }
         if (related.isNotEmpty) {

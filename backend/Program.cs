@@ -106,6 +106,37 @@ app.MapGet("/api/search", async (
 
         return Results.Ok(response);
     }
+    catch (Exception ex) when (selectedProvider.ProviderId != "youtubeexplode")
+    {
+        sw.Stop();
+        logger.LogWarning(ex, "Primary search provider {Provider} failed ({Message}). Falling back to youtubeexplode engine.",
+            selectedProvider.ProviderId, ex.Message);
+
+        try
+        {
+            var fallbackProvider = resolver.Resolve("youtubeexplode");
+            using var fallbackCts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var fallbackResponse = await fallbackProvider.SearchAsync(
+                sanitizedQuery,
+                normalizedLimit,
+                normalizedPage,
+                filter: null,
+                fallbackCts.Token);
+
+            return Results.Ok(fallbackResponse);
+        }
+        catch (Exception fallbackEx)
+        {
+            logger.LogError(fallbackEx, "Fallback to youtubeexplode also failed.");
+            return Results.Json(new
+            {
+                error = $"Search failed using {selectedProvider.DisplayName}: {ex.Message}",
+                statusCode = StatusCodes.Status502BadGateway,
+                provider = selectedProvider.DisplayName,
+                durationMs = sw.ElapsedMilliseconds
+            }, statusCode: StatusCodes.Status502BadGateway);
+        }
+    }
     catch (OperationCanceledException)
     {
         sw.Stop();
@@ -312,12 +343,16 @@ app.MapGet("/api/user/sync", (string? userId, AuthSyncStore store) =>
         user = data["profile"],
         playlists = data["playlists"] ?? new System.Text.Json.Nodes.JsonArray(),
         likedTracks = data["likedTracks"] ?? new System.Text.Json.Nodes.JsonArray(),
+        recentTracks = data["recentTracks"] ?? new System.Text.Json.Nodes.JsonArray(),
+        pinnedPlaylistIds = data["pinnedPlaylistIds"] ?? new System.Text.Json.Nodes.JsonArray(),
+        musicLanguage = data["musicLanguage"]?.GetValue<string>() ?? "all",
+        theme = data["theme"]?.GetValue<string>() ?? "noir",
         playbackSession = data["playbackSession"],
         updatedAt = data["updatedAt"]?.GetValue<string>()
     });
 });
 
-// Cloud Sync: Push Updated Playlists & Likes to Server
+// Cloud Sync: Push Updated Playlists, Likes, Recent History, Preferences to Server
 app.MapPost("/api/user/sync", (System.Text.Json.Nodes.JsonObject body, AuthSyncStore store) =>
 {
     var userId = body["userId"]?.GetValue<string>();
@@ -328,9 +363,21 @@ app.MapPost("/api/user/sync", (System.Text.Json.Nodes.JsonObject body, AuthSyncS
 
     var playlists = body["playlists"] as System.Text.Json.Nodes.JsonArray;
     var likedTracks = body["likedTracks"] as System.Text.Json.Nodes.JsonArray;
+    var recentTracks = body["recentTracks"] as System.Text.Json.Nodes.JsonArray;
+    var pinnedPlaylistIds = body["pinnedPlaylistIds"] as System.Text.Json.Nodes.JsonArray;
+    var musicLanguage = body["musicLanguage"]?.GetValue<string>();
+    var theme = body["theme"]?.GetValue<string>();
     var session = body["playbackSession"] as System.Text.Json.Nodes.JsonObject;
 
-    store.SaveUserData(userId, playlists, likedTracks, session);
+    store.SaveUserData(
+        userId,
+        playlists,
+        likedTracks,
+        session,
+        recentTracks,
+        pinnedPlaylistIds,
+        musicLanguage,
+        theme);
 
     return Results.Ok(new
     {
@@ -417,6 +464,19 @@ app.MapGet("/api/spotify/resolve", async (string? url, IHttpClientFactory httpCl
         var title = entity.TryGetProperty("title", out var titleProp) ? titleProp.GetString() :
                     (entity.TryGetProperty("name", out var nameProp) ? nameProp.GetString() : "Spotify Playlist");
 
+        string? coverUrl = null;
+        if (entity.TryGetProperty("coverArt", out var coverArt) &&
+            coverArt.TryGetProperty("sources", out var sources) &&
+            sources.ValueKind == JsonValueKind.Array &&
+            sources.GetArrayLength() > 0)
+        {
+            var firstSource = sources[0];
+            if (firstSource.TryGetProperty("url", out var uProp))
+            {
+                coverUrl = uProp.GetString();
+            }
+        }
+
         var tracks = new List<object>();
 
         if (entity.TryGetProperty("trackList", out var trackList) && trackList.ValueKind == JsonValueKind.Array)
@@ -465,6 +525,7 @@ app.MapGet("/api/spotify/resolve", async (string? url, IHttpClientFactory httpCl
             success = true,
             type = type,
             title = title ?? "Spotify Import",
+            coverUrl = coverUrl,
             trackCount = tracks.Count,
             tracks = tracks
         });

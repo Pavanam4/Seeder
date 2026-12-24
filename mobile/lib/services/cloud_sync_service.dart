@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -7,8 +9,10 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/playlist.dart';
 import '../models/track.dart';
+import 'christmas_gift_service.dart';
 import 'device_session_service.dart';
 import 'download_service.dart';
+import 'logout_lock_service.dart';
 import 'storage_service.dart';
 
 class CloudUserProfile {
@@ -197,6 +201,7 @@ class CloudSyncService {
             if (changed) {
               await StorageService().reloadForActiveUser();
               await DownloadService().reloadForActiveUser();
+              await ChristmasGiftService().reloadForActiveUser();
               pullFromCloud(profile.id);
             }
           }
@@ -225,6 +230,33 @@ class CloudSyncService {
             await prefs.setString(_userProfileKey, jsonEncode(fallbackProfile.toJson()));
             await prefs.setBool(_guestSkippedKey, true);
           }
+        }
+      } catch (_) {}
+    }
+
+    // 4. Fallback: recover persistent hardware device binding from Firestore
+    //    if local app data was cleared without an authorized in-app signOut.
+    if (restoredUser == null) {
+      try {
+        final binding = await DeviceSessionService().restorePersistentDeviceBinding();
+        if (binding != null) {
+          restoredUser = binding.profile;
+          userNotifier.value = binding.profile;
+          hasSkippedLoginNotifier.value = true;
+          hasSelectedLanguageNotifier.value = true;
+          if (prefs != null) {
+            await prefs.setString(_userProfileKey, jsonEncode(binding.profile.toJson()));
+            await prefs.setBool(_guestSkippedKey, true);
+            await prefs.setBool(_languageSelectedKey, true);
+          }
+          if (binding.logoutKeyHash != null && binding.logoutKeyHash!.isNotEmpty) {
+            await LogoutLockService().restoreHash(binding.profile.id, binding.logoutKeyHash!);
+          }
+          await StorageService().saveUserId(binding.profile.id);
+          await StorageService().reloadForActiveUser();
+          await DownloadService().reloadForActiveUser();
+          await ChristmasGiftService().reloadForActiveUser();
+          DeviceSessionService().registerCurrentSession(binding.profile);
         }
       } catch (_) {}
     }
@@ -261,8 +293,150 @@ class CloudSyncService {
     }
   }
 
+  static const String _noInternetMsg =
+      'No internet connection. Please check your Wi-Fi or mobile data and try again.';
+
+  Future<bool> _hasInternetConnection() async {
+    try {
+      final result = await InternetAddress.lookup('clients3.google.com')
+          .timeout(const Duration(seconds: 3));
+      return result.isNotEmpty && result.first.rawAddress.isNotEmpty;
+    } on SocketException {
+      return false;
+    } on TimeoutException {
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String _friendlyAuthError(Object error, {bool isGoogle = false}) {
+    if (error is SocketException ||
+        error is TimeoutException ||
+        error is HandshakeException ||
+        error is http.ClientException) {
+      return _noInternetMsg;
+    }
+
+    if (error is PlatformException) {
+      final code = error.code.toLowerCase();
+      final msg = (error.message ?? '').toLowerCase();
+      final combined = '$code $msg';
+      if (combined.contains('network') ||
+          combined.contains('apiexception: 7') ||
+          combined.contains('timeout') ||
+          combined.contains('socket') ||
+          combined.contains('unable to resolve') ||
+          combined.contains('failed host lookup') ||
+          combined.contains('unavailable') ||
+          combined.contains('offline')) {
+        return _noInternetMsg;
+      }
+      if (combined.contains('cancel')) {
+        return 'Google sign-in was cancelled.';
+      }
+      return isGoogle
+          ? 'Google Sign-In could not be completed right now. Please try again.'
+          : 'Sign in failed. Please try again.';
+    }
+
+    if (error is FirebaseAuthException) {
+      final code = error.code.toLowerCase();
+      final msg = (error.message ?? '').toLowerCase();
+      if (code.contains('network') ||
+          code.contains('timeout') ||
+          code.contains('unavailable') ||
+          msg.contains('network') ||
+          msg.contains('timeout') ||
+          msg.contains('unreachable')) {
+        return _noInternetMsg;
+      }
+      switch (code) {
+        case 'user-disabled':
+          return 'This account has been disabled.';
+        case 'invalid-email':
+          return 'Please enter a valid email address.';
+        case 'wrong-password':
+        case 'invalid-credential':
+        case 'user-not-found':
+          return 'Incorrect email or password.';
+        case 'email-already-in-use':
+          return 'An account with this email already exists. Try Sign In.';
+        case 'weak-password':
+          return 'Password is too weak. Use at least 6 characters.';
+        case 'too-many-requests':
+          return 'Too many attempts. Please wait a moment and try again.';
+        case 'user-cancelled':
+        case 'canceled':
+        case 'cancelled':
+          return 'Google sign-in was cancelled.';
+        default:
+          return isGoogle
+              ? 'Google Sign-In could not be completed right now. Please try again.'
+              : 'Sign in failed. Please try again.';
+      }
+    }
+
+    final raw = error.toString().toLowerCase();
+    if (raw.contains('socketexception') ||
+        raw.contains('failed host lookup') ||
+        raw.contains('clientexception') ||
+        raw.contains('timeoutexception') ||
+        raw.contains('network_error') ||
+        raw.contains('network-request-failed') ||
+        raw.contains('network is unreachable') ||
+        raw.contains('connection refused') ||
+        raw.contains('connection reset') ||
+        raw.contains('connection closed') ||
+        raw.contains('handshakeexception') ||
+        raw.contains('apiexception: 7') ||
+        raw.contains('unable to resolve host') ||
+        raw.contains('no address associated with hostname') ||
+        raw.contains('software caused connection abort')) {
+      return _noInternetMsg;
+    }
+
+    if (raw.contains('invalid_login_credentials') ||
+        raw.contains('invalid_password') ||
+        raw.contains('email_not_found')) {
+      return 'Incorrect email or password.';
+    }
+    if (raw.contains('email_exists')) {
+      return 'An account with this email already exists. Try Sign In.';
+    }
+    if (raw.contains('invalid_email')) {
+      return 'Please enter a valid email address.';
+    }
+    if (raw.contains('weak_password')) {
+      return 'Password is too weak. Use at least 6 characters.';
+    }
+    if (raw.contains('user_disabled')) {
+      return 'This account has been disabled.';
+    }
+    if (raw.contains('too_many_attempts') || raw.contains('exceed_limit')) {
+      return 'Too many attempts. Please wait a moment and try again.';
+    }
+    if (raw.contains('missing_email') || raw.contains('missing_password')) {
+      return 'Please enter your email and password.';
+    }
+    if (raw.contains('operation_not_allowed')) {
+      return 'Email sign-in is currently unavailable.';
+    }
+    if (raw.contains('cancel')) {
+      return isGoogle ? 'Google sign-in was cancelled.' : 'Sign in was cancelled.';
+    }
+
+    return isGoogle
+        ? 'Google Sign-In could not be completed right now. Please try again.'
+        : 'Something went wrong. Please try again.';
+  }
+
   /// Real Google Sign-In via google_sign_in + FirebaseAuth
   Future<({bool success, String? error})> signInWithGoogle() async {
+    if (!await _hasInternetConnection()) {
+      return (success: false, error: _noInternetMsg);
+    }
+
     try {
       final googleUser = await _googleSignIn.signIn();
       if (googleUser == null) {
@@ -271,7 +445,7 @@ class CloudSyncService {
 
       final googleAuth = await googleUser.authentication;
       if (googleAuth.idToken == null && googleAuth.accessToken == null) {
-        return (success: false, error: 'Google did not return an auth token.');
+        return (success: false, error: 'Google Sign-In could not be completed right now. Please try again.');
       }
 
       final credential = GoogleAuthProvider.credential(
@@ -282,12 +456,17 @@ class CloudSyncService {
       final userCred = await FirebaseAuth.instance.signInWithCredential(credential);
       final fbUser = userCred.user;
       if (fbUser == null) {
-        return (success: false, error: 'Firebase sign-in returned no user.');
+        return (success: false, error: 'Google Sign-In could not be completed right now. Please try again.');
       }
 
       final profile = _formatFirebaseUser(fbUser);
       return _completeSignIn(profile);
     } on PlatformException catch (e) {
+      final friendly = _friendlyAuthError(e, isGoogle: true);
+      if (friendly == _noInternetMsg || friendly == 'Google sign-in was cancelled.') {
+        return (success: false, error: friendly);
+      }
+
       final msg = '${e.code} ${e.message ?? ''}';
       if (msg.contains('10') || msg.contains('DEVELOPER_ERROR') || msg.contains('sign_in_failed')) {
         // Fallback to Firebase Auth Web OAuth (now works with Android App ID from google-services.json)
@@ -299,21 +478,19 @@ class CloudSyncService {
           final userCred = await FirebaseAuth.instance.signInWithProvider(provider);
           final fbUser = userCred.user;
           if (fbUser == null) {
-            return (success: false, error: 'Google sign-in returned no user.');
+            return (success: false, error: 'Google Sign-In could not be completed right now. Please try again.');
           }
           final profile = _formatFirebaseUser(fbUser);
           return _completeSignIn(profile);
-        } on FirebaseAuthException catch (fbErr) {
-          return (success: false, error: fbErr.message ?? 'Google Sign-In failed.');
         } catch (fbErr) {
-          return (success: false, error: fbErr.toString());
+          return (success: false, error: _friendlyAuthError(fbErr, isGoogle: true));
         }
       }
-      return (success: false, error: e.message ?? 'Google Sign-In failed.');
+      return (success: false, error: friendly);
     } on FirebaseAuthException catch (e) {
-      return (success: false, error: e.message ?? 'Firebase Google Sign-In failed.');
+      return (success: false, error: _friendlyAuthError(e, isGoogle: true));
     } catch (e) {
-      return (success: false, error: e.toString());
+      return (success: false, error: _friendlyAuthError(e, isGoogle: true));
     }
   }
 
@@ -336,6 +513,10 @@ class CloudSyncService {
       return (success: false, error: 'Password must be at least 6 characters.', requiresVerification: false);
     }
 
+    if (!await _hasInternetConnection()) {
+      return (success: false, error: _noInternetMsg, requiresVerification: false);
+    }
+
     try {
       final endpoint = isSignUp ? 'accounts:signUp' : 'accounts:signInWithPassword';
       final res = await http
@@ -352,14 +533,8 @@ class CloudSyncService {
 
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       if (res.statusCode != 200) {
-        final errMsg = (data['error']?['message'] ?? 'Authentication failed.').toString();
-        if (errMsg.contains('INVALID_LOGIN_CREDENTIALS') || errMsg.contains('INVALID_PASSWORD') || errMsg.contains('EMAIL_NOT_FOUND')) {
-          return (success: false, error: 'Incorrect email or password.', requiresVerification: false);
-        }
-        if (errMsg.contains('EMAIL_EXISTS')) {
-          return (success: false, error: 'An account with this email already exists. Try Sign In.', requiresVerification: false);
-        }
-        return (success: false, error: errMsg, requiresVerification: false);
+        final errMsg = (data['error']?['message'] ?? '').toString();
+        return (success: false, error: _friendlyAuthError(errMsg), requiresVerification: false);
       }
 
       final idToken = data['idToken']?.toString();
@@ -409,7 +584,7 @@ class CloudSyncService {
       final completed = await _completeSignIn(profile);
       return (success: completed.success, error: completed.error, requiresVerification: false);
     } catch (e) {
-      return (success: false, error: 'Network error: ${e.toString()}', requiresVerification: false);
+      return (success: false, error: _friendlyAuthError(e), requiresVerification: false);
     }
   }
 
@@ -470,11 +645,39 @@ class CloudSyncService {
     _pendingIdToken = null;
   }
 
+  /// Verifies an Email/Password account's password via Firebase IdentityToolkit
+  /// for the protected User Security vault gate.
+  Future<bool> verifyEmailPassword(String email, String password) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty || password.isEmpty) return false;
+    try {
+      final res = await http
+          .post(
+            Uri.parse(
+              'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$_firebaseApiKey',
+            ),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'email': cleanEmail,
+              'password': password,
+              'returnSecureToken': false,
+            }),
+          )
+          .timeout(const Duration(seconds: 8));
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Send Firebase Password Reset email via REST API
   Future<({bool success, String? error})> sendPasswordReset(String rawEmail) async {
     final email = rawEmail.trim().toLowerCase();
     if (!email.contains('@') || !email.contains('.')) {
       return (success: false, error: 'Enter your email address first.');
+    }
+    if (!await _hasInternetConnection()) {
+      return (success: false, error: _noInternetMsg);
     }
     try {
       final res = await http
@@ -489,9 +692,16 @@ class CloudSyncService {
         return (success: true, error: null);
       }
       final data = jsonDecode(res.body) as Map<String, dynamic>;
-      return (success: false, error: (data['error']?['message'] ?? 'Could not send reset email.').toString());
+      final errMsg = (data['error']?['message'] ?? '').toString();
+      final friendly = _friendlyAuthError(errMsg);
+      return (
+        success: false,
+        error: friendly == 'Something went wrong. Please try again.'
+            ? 'Could not send password reset email. Please check your email and try again.'
+            : friendly,
+      );
     } catch (e) {
-      return (success: false, error: e.toString());
+      return (success: false, error: _friendlyAuthError(e));
     }
   }
 
@@ -508,6 +718,13 @@ class CloudSyncService {
     try {
       await StorageService().reloadForActiveUser();
       await DownloadService().reloadForActiveUser();
+      await ChristmasGiftService().reloadForActiveUser();
+    } catch (_) {}
+
+    try {
+      final hash = await LogoutLockService().getStoredHash(profile.id);
+      DeviceSessionService().savePersistentDeviceBinding(profile, logoutKeyHash: hash);
+      DeviceSessionService().registerCurrentSession(profile);
     } catch (_) {}
 
     final pulled = await pullFromCloud(profile.id);
@@ -533,6 +750,7 @@ class CloudSyncService {
     if (prevUser != null) {
       await DeviceSessionService().revokeCurrentSession(prevUser);
     }
+    await DeviceSessionService().clearPersistentDeviceBinding();
     userNotifier.value = null;
     hasSkippedLoginNotifier.value = false;
     hasSelectedLanguageNotifier.value = false;
@@ -561,6 +779,7 @@ class CloudSyncService {
     } catch (_) {}
     await StorageService().reloadForActiveUser();
     await DownloadService().reloadForActiveUser();
+    await ChristmasGiftService().reloadForActiveUser();
   }
 
   Future<bool> pullFromCloud([String? overrideUserId]) async {
@@ -676,6 +895,12 @@ class CloudSyncService {
         await prefs.setString(_musicLanguageKey, lang);
       }
 
+      if (decoded['christmasGift'] is Map<String, dynamic>) {
+        await ChristmasGiftService().applyCloudClaim(
+          decoded['christmasGift'] as Map<String, dynamic>,
+        );
+      }
+
       // Sync last played track + position using web-compatible `playbackSession` schema
       final sessionRaw = decoded['playbackSession'] ?? decoded['playbackState'];
       if (sessionRaw is Map<String, dynamic>) {
@@ -722,8 +947,8 @@ class CloudSyncService {
       }
 
       return true;
-    } catch (e) {
-      lastSyncErrorNotifier.value = 'Sync error: ${e.toString()}';
+    } catch (_) {
+      lastSyncErrorNotifier.value = 'Network error during sync';
       isSyncingNotifier.value = false;
       return false;
     }
@@ -751,6 +976,7 @@ class CloudSyncService {
     List<MusicTrack>? recentTracks,
     String? musicLanguage,
     Map<String, dynamic>? playbackSession,
+    Map<String, dynamic>? christmasGift,
   }) async {
     final userId = profile?.id ?? userNotifier.value?.id;
     if (userId == null || userId.isEmpty) return false;
@@ -781,6 +1007,10 @@ class CloudSyncService {
     if (playbackSession != null) {
       fields['playbackSession'] = _toFirestoreValue(playbackSession);
       updateMask.add('playbackSession');
+    }
+    if (christmasGift != null) {
+      fields['christmasGift'] = _toFirestoreValue(christmasGift);
+      updateMask.add('christmasGift');
     }
 
     if (fields.isEmpty) return false;

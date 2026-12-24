@@ -68,7 +68,7 @@ class _HelpFeedbackScreenState extends State<HelpFeedbackScreen> {
         _messageController.clear();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            backgroundColor: Color(0xFF1DB954),
+            backgroundColor: Color(0xFFFBBF24),
             content: Text(
               'Thanks! Your feedback was sent to the Seeder team.',
               style: TextStyle(color: Colors.black, fontWeight: FontWeight.w700),
@@ -94,7 +94,7 @@ class _HelpFeedbackScreenState extends State<HelpFeedbackScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A10),
+      backgroundColor: const Color(0xFF0A0A0C),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -110,7 +110,7 @@ class _HelpFeedbackScreenState extends State<HelpFeedbackScreen> {
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-              color: const Color(0xFF14131E),
+              color: const Color(0xFF141316),
               borderRadius: BorderRadius.circular(24),
               border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
             ),
@@ -146,7 +146,7 @@ class _HelpFeedbackScreenState extends State<HelpFeedbackScreen> {
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w700,
-                            color: selected ? const Color(0xFF14131E) : Colors.white70,
+                            color: selected ? const Color(0xFF141316) : Colors.white70,
                           ),
                         ),
                       ),
@@ -194,7 +194,7 @@ class _HelpFeedbackScreenState extends State<HelpFeedbackScreen> {
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.white,
-                      foregroundColor: const Color(0xFF14131E),
+                      foregroundColor: const Color(0xFF141316),
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       shape: const StadiumBorder(),
                     ),
@@ -202,7 +202,7 @@ class _HelpFeedbackScreenState extends State<HelpFeedbackScreen> {
                         ? const SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF14131E)),
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF141316)),
                           )
                         : const Icon(Icons.send_rounded, size: 18),
                     label: Text(
@@ -219,7 +219,7 @@ class _HelpFeedbackScreenState extends State<HelpFeedbackScreen> {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFF14131E),
+              color: const Color(0xFF141316),
               borderRadius: BorderRadius.circular(20),
               border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
             ),

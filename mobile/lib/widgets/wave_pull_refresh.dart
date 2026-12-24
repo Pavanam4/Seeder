@@ -167,14 +167,14 @@ class _WavePullRefreshState extends State<WavePullRefresh>
                               begin: Alignment.bottomCenter,
                               end: Alignment.topCenter,
                               colors: [
-                                Color(0xFF7C3AED),
+                                Color(0xFFD97706),
                                 Color(0xFFC4B5FD),
                                 Colors.white,
                               ],
                             ),
                             boxShadow: [
                               BoxShadow(
-                                color: const Color(0xFF8B5CF6).withValues(alpha: 0.45),
+                                color: const Color(0xFFFBBF24).withValues(alpha: 0.45),
                                 blurRadius: 8,
                               ),
                             ],

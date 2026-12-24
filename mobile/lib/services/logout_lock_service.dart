@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'cloud_sync_service.dart';
+import 'device_session_service.dart';
 
 /// Stores a per-account logout protection key (4+ chars: PIN, name, or word)
 /// so nobody can sign out of the phone without the owner's key.
@@ -47,11 +49,33 @@ class LogoutLockService {
     return exists;
   }
 
-  Future<void> setLogoutKey(String userId, String rawKey) async {
+  Future<String?> getStoredHash(String userId) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('$_keyPrefix$userId', _hashKey(userId, rawKey));
+    final stored = prefs.getString('$_keyPrefix$userId');
+    return (stored != null && stored.isNotEmpty) ? stored : null;
+  }
+
+  Future<void> restoreHash(String userId, String hash) async {
+    if (hash.isEmpty) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('$_keyPrefix$userId', hash);
     _activeUserId = userId;
     hasKeyNotifier.value = true;
+  }
+
+  Future<void> setLogoutKey(String userId, String rawKey) async {
+    final hash = _hashKey(userId, rawKey);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('$_keyPrefix$userId', hash);
+    _activeUserId = userId;
+    hasKeyNotifier.value = true;
+    final currentUser = CloudSyncService().userNotifier.value;
+    if (currentUser != null && currentUser.id == userId) {
+      DeviceSessionService().savePersistentDeviceBinding(
+        currentUser,
+        logoutKeyHash: hash,
+      );
+    }
   }
 
   Future<bool> verifyLogoutKey(String userId, String rawKey) async {

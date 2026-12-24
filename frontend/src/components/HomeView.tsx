@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { DownloadMenu } from './DownloadMenu';
 import {
   Play,
   Heart,
@@ -15,7 +14,7 @@ import {
   Loader2,
   Car,
 } from 'lucide-react';
-import type { Playlist, MusicTrack, ThemePalette } from '../types';
+import type { Playlist, MusicTrack, ThemePalette, UserProfile } from '../types';
 import { searchTracks } from '../services/api';
 import { filterMusicTracks } from '../services/autoMixes';
 import { DEFAULT_ALBUM_ART, getTrackArtwork, handleTrackImageError } from '../utils/artwork';
@@ -109,6 +108,7 @@ interface HomeViewProps {
   likedTracks: MusicTrack[];
   recentTracks: MusicTrack[];
   newReleases: MusicTrack[];
+  currentUser?: UserProfile | null;
   theme: ThemePalette;
   language: string;
   onLanguageChange: (lang: string) => void;
@@ -169,6 +169,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   likedTracks,
   recentTracks,
   newReleases,
+  currentUser = null,
   theme,
   language,
   onLanguageChange,
@@ -357,7 +358,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     <div className="spotify-home-container">
       {/* Compact Header: Single-Row Greeting & Streamlined Language Changer */}
       <div className="home-compact-header">
-        {/* Mobile-only optimized top bar (avatar + greeting + Car Mode + Download dropdown) */}
+        {/* Mobile-only clean header (avatar + greeting + subtle brand + Car Mode — zero download popups) */}
         <div className="mobile-home-top-bar">
           <div className="mobile-home-top-left">
             <div
@@ -368,7 +369,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
               title="Profile & Settings"
               aria-label="Profile and Settings"
             >
-              <span>P</span>
+              {currentUser?.photoUrl ? (
+                <img
+                  src={currentUser.photoUrl}
+                  alt={currentUser.displayName}
+                  className="mobile-avatar-img"
+                />
+              ) : (
+                <span>
+                  {currentUser?.displayName
+                    ? currentUser.displayName.charAt(0).toUpperCase()
+                    : 'S'}
+                </span>
+              )}
             </div>
             <span className="mobile-home-greeting-text">{getGreeting()}</span>
           </div>
@@ -384,7 +397,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <Car size={15} />
               </button>
             )}
-            <DownloadMenu compact />
+            <button
+              type="button"
+              className="mobile-brand-pill"
+              onClick={onOpenSettings}
+              aria-label="Seeder Settings"
+              title="Settings"
+            >
+              <img src="/assets/seeder-mark.png" alt="" className="mobile-brand-mark" />
+              <span>Seeder</span>
+            </button>
           </div>
         </div>
 
@@ -403,7 +425,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
             title="Profile & Settings"
             aria-label="Profile and Settings"
           >
-            <span>P</span>
+            <span>
+              {currentUser?.displayName
+                ? currentUser.displayName.charAt(0).toUpperCase()
+                : 'S'}
+            </span>
           </div>
           <div className="home-lang-scroll-track">
             {LANGUAGE_FILTERS.map((lang) => {
@@ -424,6 +450,49 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Editorial Mobile Web Spotlight Card (Human-crafted analog glass visual) */}
+      {(madeForYouTracks.length > 0 || languageTracks.length > 0 || recentTracks.length > 0) && (
+        <div
+          className="mobile-editorial-spotlight"
+          onClick={() => {
+            const mix = madeForYouTracks.length > 0
+              ? madeForYouTracks
+              : languageTracks.length > 0
+              ? languageTracks
+              : recentTracks;
+            if (mix.length > 0) {
+              const pick = mix[Math.floor(Math.random() * Math.min(6, mix.length))];
+              onPlayTrack(pick, mix);
+            }
+          }}
+          role="button"
+          tabIndex={0}
+        >
+          <img
+            src="/assets/mobile-spotlight.jpg"
+            alt=""
+            className="mobile-spotlight-bg"
+          />
+          <div className="mobile-spotlight-scrim" />
+          <div className="mobile-spotlight-content">
+            <div className="mobile-spotlight-text">
+              <span className="mobile-spotlight-kicker">FOR THIS MOMENT</span>
+              <h2 className="mobile-spotlight-title">
+                {recentTracks.length > 0 ? recentTracks[0].title : 'Daily Listening Mix'}
+              </h2>
+              <p className="mobile-spotlight-sub">
+                {recentTracks.length > 0
+                  ? `Curated around ${recentTracks[0].artist} & more`
+                  : 'Curated tracks ready to play instantly'}
+              </p>
+            </div>
+            <span className="mobile-spotlight-play-btn" aria-label="Play Mix">
+              <Play size={16} fill="currentColor" />
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* 6-Pack Quick Access Grid */}
       <div className="quick-access-grid">

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/track.dart';
 import '../models/playlist.dart';
 import 'cloud_sync_service.dart';
+import 'smart_notification_service.dart';
 
 class StorageService {
   static const String _likedTracksKey = 'seeder_liked_tracks';
@@ -68,6 +69,7 @@ class StorageService {
   Future<void> saveLikedTracks(List<MusicTrack> tracks) async {
     await saveLikedTracksLocalOnly(tracks);
     CloudSyncService().pushToCloud(likedTracks: tracks);
+    SmartNotificationService().scheduleSyncProfile();
   }
 
   Future<bool> isLiked(String trackId) async {
@@ -104,6 +106,24 @@ class StorageService {
         list.removeRange(10, list.length);
       }
       await prefs.setStringList(_scopedRecentSearchesKey, list);
+      SmartNotificationService().scheduleSyncProfile();
+    } catch (_) {}
+  }
+
+  Future<void> saveRecentSearchesList(List<String> queries) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cleaned = <String>[];
+      final seen = <String>{};
+      for (final raw in queries) {
+        final q = raw.trim();
+        if (q.isNotEmpty && seen.add(q.toLowerCase())) {
+          cleaned.add(q);
+        }
+        if (cleaned.length >= 20) break;
+      }
+      await prefs.setStringList(_scopedRecentSearchesKey, cleaned);
+      SmartNotificationService().scheduleSyncProfile();
     } catch (_) {}
   }
 
@@ -134,6 +154,7 @@ class StorageService {
       }
       await saveRecentTracksLocalOnly(list);
       CloudSyncService().pushToCloud(recentTracks: list);
+      SmartNotificationService().scheduleSyncProfile();
     } catch (_) {}
   }
 
@@ -267,6 +288,33 @@ class StorageService {
       coverUrl: p.coverUrl,
       createdAt: p.createdAt,
       tracks: tracks,
+    );
+    await savePlaylists(list);
+  }
+
+  Future<void> updatePlaylistDetails(
+    String playlistId, {
+    required String name,
+    String? coverUrl,
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) return;
+    final current = playlistsNotifier.value.isNotEmpty
+        ? playlistsNotifier.value
+        : await getPlaylists();
+    final list = List<Playlist>.from(current);
+    final idx = list.indexWhere((p) => p.id == playlistId);
+    if (idx == -1) return;
+    final p = list[idx];
+    list[idx] = Playlist(
+      id: p.id,
+      name: cleanName,
+      description: p.description,
+      coverUrl: (coverUrl != null && coverUrl.trim().isNotEmpty)
+          ? coverUrl.trim()
+          : (coverUrl == '' ? null : p.coverUrl),
+      createdAt: p.createdAt,
+      tracks: p.tracks,
     );
     await savePlaylists(list);
   }

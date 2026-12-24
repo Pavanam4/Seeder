@@ -1,11 +1,21 @@
 package com.seeder.seeder_player
 
 import android.Manifest
+import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -13,12 +23,126 @@ import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import kotlin.math.log10
+import kotlin.math.sqrt
 
 class MainActivity : AudioServiceActivity() {
+    companion object {
+        private const val PICK_BACKUP_REQ = 4812
+        private const val PICK_COVER_REQ = 4813
+        private const val RECORD_AUDIO_REQ = 4814
+    }
+
+    private var _updaterChannel: MethodChannel? = null
+    private var _micChannel: MethodChannel? = null
+    private var _pendingNotifTrackJson: String? = null
+    private var _pendingPickResult: MethodChannel.Result? = null
+    private var _pendingCoverResult: MethodChannel.Result? = null
+    private var _pendingMicPermResult: MethodChannel.Result? = null
+    private var _pendingMicAction: String? = null
+    private var _speechRecognizer: SpeechRecognizer? = null
+    private var _tuneAudioRecord: AudioRecord? = null
+    @Volatile
+    private var _isTuneCapturing: Boolean = false
+    private var _tuneThread: Thread? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.seeder.seeder_player/updater")
-            .setMethodCallHandler { call, result ->
+        val micChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.seeder.seeder_player/mic_finder")
+        _micChannel = micChannel
+        micChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "startTuneCapture" -> {
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        _pendingMicPermResult = result
+                        _pendingMicAction = "tune"
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(Manifest.permission.RECORD_AUDIO),
+                            RECORD_AUDIO_REQ
+                        )
+                        return@setMethodCallHandler
+                    }
+                    beginTuneCapture(result)
+                }
+                "stopTuneCapture" -> {
+                    stopTuneCaptureInternal()
+                    result.success(true)
+                }
+                "startMicSongListen" -> {
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        _pendingMicPermResult = result
+                        _pendingMicAction = "speech"
+                        ActivityCompat.requestPermissions(
+                            this,
+                            arrayOf(Manifest.permission.RECORD_AUDIO),
+                            RECORD_AUDIO_REQ
+                        )
+                        return@setMethodCallHandler
+                    }
+                    beginSpeechListen(result)
+                }
+                "stopMicSongListen" -> {
+                    runOnUiThread {
+                        try {
+                            _speechRecognizer?.stopListening()
+                        } catch (_: Exception) {}
+                    }
+                    result.success(true)
+                }
+                "cancelMicSongListen" -> {
+                    stopTuneCaptureInternal()
+                    runOnUiThread {
+                        try {
+                            _speechRecognizer?.cancel()
+                            _speechRecognizer?.destroy()
+                            _speechRecognizer = null
+                        } catch (_: Exception) {}
+                    }
+                    result.success(true)
+                }
+                "isGoogleMusicFindAvailable" -> {
+                    val intent = Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH").apply {
+                        setPackage("com.google.android.googlequicksearchbox")
+                    }
+                    val resolved = packageManager.resolveActivity(intent, 0) != null
+                    result.success(resolved)
+                }
+                "launchGoogleMusicFind" -> {
+                    try {
+                        val intent = Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH").apply {
+                            setPackage("com.google.android.googlequicksearchbox")
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        if (packageManager.resolveActivity(intent, 0) != null) {
+                            startActivity(intent)
+                            result.success(true)
+                        } else {
+                            val fallback = Intent("com.google.android.googlequicksearchbox.MUSIC_SEARCH").apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            if (packageManager.resolveActivity(fallback, 0) != null) {
+                                startActivity(fallback)
+                                result.success(true)
+                            } else {
+                                result.success(false)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        result.error("GOOGLE_MUSIC_FIND_FAILED", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.seeder.seeder_player/updater")
+        _updaterChannel = channel
+        channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "installApk" -> {
                         val path = call.argument<String>("path")
@@ -64,12 +188,159 @@ class MainActivity : AudioServiceActivity() {
                         val id = call.argument<Int>("id") ?: 5001
                         val title = call.argument<String>("title") ?: "Seeder"
                         val body = call.argument<String>("body") ?: ""
+                        val channelKey = call.argument<String>("channel") ?: "alerts"
+                        val trackJson = call.argument<String>("trackJson")
+                        val channelId = if (channelKey == "picks") {
+                            SeederBackgroundCheckService.CHANNEL_PICKS_ID
+                        } else {
+                            SeederBackgroundCheckService.CHANNEL_ID
+                        }
                         if (body.isNotBlank()) {
-                            SeederBackgroundCheckService.showNotification(this, id, title, body)
+                            SeederBackgroundCheckService.showNotification(
+                                this,
+                                id,
+                                title,
+                                body,
+                                channelId,
+                                trackJson
+                            )
                             result.success(true)
                         } else {
                             result.success(false)
                         }
+                    }
+                    "consumePendingNotificationTrack" -> {
+                        val pending = _pendingNotifTrackJson
+                        _pendingNotifTrackJson = null
+                        result.success(pending)
+                    }
+                    "saveBackupJsonToDownloads" -> {
+                        val filename = call.argument<String>("filename") ?: "seeder_music_backup.json"
+                        val content = call.argument<String>("content") ?: ""
+                        if (content.isBlank()) {
+                            result.error("EMPTY_BACKUP", "Backup content is empty", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                val values = ContentValues().apply {
+                                    put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+                                    put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+                                    put(
+                                        MediaStore.MediaColumns.RELATIVE_PATH,
+                                        "${Environment.DIRECTORY_DOWNLOADS}/Seeder"
+                                    )
+                                }
+                                val uri = contentResolver.insert(
+                                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                    values
+                                ) ?: throw IllegalStateException("Could not create Downloads file")
+                                contentResolver.openOutputStream(uri)?.use { out ->
+                                    out.write(content.toByteArray(Charsets.UTF_8))
+                                } ?: throw IllegalStateException("Could not open Downloads stream")
+                                result.success("Downloads/Seeder/$filename")
+                            } else {
+                                @Suppress("DEPRECATION")
+                                val dir = File(
+                                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                                    "Seeder"
+                                )
+                                if (!dir.exists()) dir.mkdirs()
+                                val outFile = File(dir, filename)
+                                outFile.writeText(content, Charsets.UTF_8)
+                                result.success(outFile.absolutePath)
+                            }
+                        } catch (e: Exception) {
+                            result.error("EXPORT_FAILED", e.message, null)
+                        }
+                    }
+                    "pickBackupJsonFile" -> {
+                        if (_pendingPickResult != null) {
+                            result.error("BUSY", "File picker already open", null)
+                            return@setMethodCallHandler
+                        }
+                        _pendingPickResult = result
+                        try {
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                                putExtra(
+                                    Intent.EXTRA_MIME_TYPES,
+                                    arrayOf("application/json", "text/plain", "application/octet-stream")
+                                )
+                            }
+                            startActivityForResult(intent, PICK_BACKUP_REQ)
+                        } catch (e: Exception) {
+                            _pendingPickResult = null
+                            result.error("PICK_FAILED", e.message, null)
+                        }
+                    }
+                    "syncNotificationProfile" -> {
+                        try {
+                            val prefs = getSharedPreferences(
+                                SeederBackgroundCheckService.PREFS_NAME,
+                                android.content.Context.MODE_PRIVATE
+                            )
+                            val searches = call.argument<String>("searches") ?: "[]"
+                            val artists = call.argument<String>("artists") ?: "[]"
+                            val recentIds = call.argument<String>("recentIds") ?: "[]"
+                            val language = call.argument<String>("language") ?: "all"
+                            val smartEnabled = call.argument<Boolean>("smartEnabled") ?: true
+                            prefs.edit()
+                                .putString("user_searches", searches)
+                                .putString("user_artists", artists)
+                                .putString("user_recent_ids", recentIds)
+                                .putString("user_language", language)
+                                .putBoolean("smart_notifs_enabled", smartEnabled)
+                                .apply()
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "markSmartNotifSent" -> {
+                        try {
+                            val prefs = getSharedPreferences(
+                                SeederBackgroundCheckService.PREFS_NAME,
+                                android.content.Context.MODE_PRIVATE
+                            )
+                            val trackId = call.argument<String>("trackId") ?: ""
+                            val titleKey = call.argument<String>("titleKey") ?: ""
+                            val nowMs = System.currentTimeMillis()
+                            val todayStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                                .format(java.util.Date(nowMs))
+                            val prevDate = prefs.getString("smart_notif_date", "")
+                            val prevCount = if (prevDate == todayStr) prefs.getInt("smart_notif_count_today", 0) else 0
+
+                            val prevIds = org.json.JSONArray(prefs.getString("notified_track_ids", "[]") ?: "[]")
+                            val newIds = org.json.JSONArray().apply {
+                                if (trackId.isNotBlank()) put(trackId)
+                                for (i in 0 until prevIds.length().coerceAtMost(29)) put(prevIds.optString(i))
+                            }
+                            val prevKeys = org.json.JSONArray(prefs.getString("notified_title_keys", "[]") ?: "[]")
+                            val newKeys = org.json.JSONArray().apply {
+                                if (titleKey.isNotBlank()) put(titleKey)
+                                for (i in 0 until prevKeys.length().coerceAtMost(29)) put(prevKeys.optString(i))
+                            }
+
+                            prefs.edit()
+                                .putLong("last_smart_notif_ms", nowMs)
+                                .putLong("last_any_notif_ms", nowMs)
+                                .putString("smart_notif_date", todayStr)
+                                .putInt("smart_notif_count_today", prevCount + 1)
+                                .putString("notified_track_ids", newIds.toString())
+                                .putString("notified_title_keys", newKeys.toString())
+                                .apply()
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "rescheduleXmasAlarm" -> {
+                        val date = call.argument<String>("date")
+                        val time = call.argument<String>("time")
+                        XmasNotificationReceiver.scheduleMidnightAlarm(this, date, time)
+                        result.success(true)
                     }
                     "updateWidget" -> {
                         val title = call.argument<String>("title") ?: "Seeder Music"
@@ -100,6 +371,34 @@ class MainActivity : AudioServiceActivity() {
                         }
                         result.success(true)
                     }
+                    "getAndroidId" -> {
+                        try {
+                            val androidId = android.provider.Settings.Secure.getString(
+                                contentResolver,
+                                android.provider.Settings.Secure.ANDROID_ID
+                            )
+                            result.success(androidId ?: "")
+                        } catch (_: Exception) {
+                            result.success("")
+                        }
+                    }
+                    "pickPlaylistCoverImage" -> {
+                        if (_pendingCoverResult != null) {
+                            result.error("BUSY", "Image picker already open", null)
+                            return@setMethodCallHandler
+                        }
+                        _pendingCoverResult = result
+                        try {
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "image/*"
+                            }
+                            startActivityForResult(intent, PICK_COVER_REQ)
+                        } catch (e: Exception) {
+                            _pendingCoverResult = null
+                            result.error("PICK_COVER_FAILED", e.message, null)
+                        }
+                    }
                     "openNotificationSettings" -> {
                         try {
                             val intent = Intent().apply {
@@ -118,10 +417,259 @@ class MainActivity : AudioServiceActivity() {
             }
     }
 
+    private fun beginTuneCapture(result: MethodChannel.Result) {
+        stopTuneCaptureInternal()
+        runOnUiThread {
+            try {
+                _speechRecognizer?.cancel()
+                _speechRecognizer?.destroy()
+                _speechRecognizer = null
+            } catch (_: Exception) {}
+        }
+
+        try {
+            val sampleRate = 16000
+            val minBuf = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(3200)
+            val recorder = AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuf * 2
+            )
+            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                recorder.release()
+                result.error("MIC_INIT_FAILED", "Could not initialize microphone recorder", null)
+                return
+            }
+
+            _tuneAudioRecord = recorder
+            _isTuneCapturing = true
+            recorder.startRecording()
+
+            val chunkBytes = 1600 // 800 samples = 50ms at 16kHz
+            _tuneThread = Thread {
+                val buf = ByteArray(chunkBytes)
+                while (_isTuneCapturing) {
+                    val read = try {
+                        recorder.read(buf, 0, buf.size)
+                    } catch (_: Exception) {
+                        -1
+                    }
+                    if (read <= 0) {
+                        if (!_isTuneCapturing) break
+                        continue
+                    }
+
+                    // Compute normalized RMS dB level (mapped cleanly to [-2..10] scale)
+                    var sumSq = 0.0
+                    val sampleCount = read / 2
+                    for (i in 0 until sampleCount) {
+                        val lo = buf[i * 2].toInt() and 0xFF
+                        val hi = buf[i * 2 + 1].toInt()
+                        val sample = ((hi shl 8) or lo).toShort().toDouble()
+                        sumSq += sample * sample
+                    }
+                    val rms = if (sampleCount > 0) sqrt(sumSq / sampleCount) else 0.0
+                    val db = if (rms > 1.0) 20.0 * log10(rms / 32768.0) else -60.0
+                    val mappedRms = (((db + 52.0) / 42.0) * 12.0 - 2.0).coerceIn(-2.0, 10.0)
+
+                    val copy = buf.copyOf(read)
+                    runOnUiThread {
+                        if (_isTuneCapturing) {
+                            _micChannel?.invokeMethod("onMicRms", mappedRms)
+                            _micChannel?.invokeMethod("onTunePcm", copy)
+                        }
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+
+            result.success(true)
+        } catch (e: Exception) {
+            stopTuneCaptureInternal()
+            result.error("TUNE_CAPTURE_FAILED", e.message, null)
+        }
+    }
+
+    private fun stopTuneCaptureInternal() {
+        _isTuneCapturing = false
+        try {
+            _tuneAudioRecord?.stop()
+        } catch (_: Exception) {}
+        try {
+            _tuneAudioRecord?.release()
+        } catch (_: Exception) {}
+        _tuneAudioRecord = null
+        _tuneThread = null
+    }
+
+    override fun onDestroy() {
+        stopTuneCaptureInternal()
+        try {
+            _speechRecognizer?.destroy()
+        } catch (_: Exception) {}
+        _speechRecognizer = null
+        super.onDestroy()
+    }
+
+    private fun beginSpeechListen(result: MethodChannel.Result) {
+        stopTuneCaptureInternal()
+        runOnUiThread {
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                result.error("NO_SPEECH_SERVICE", "Voice recognition is unavailable on this device.", null)
+                return@runOnUiThread
+            }
+            try {
+                _speechRecognizer?.destroy()
+                val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+                _speechRecognizer = recognizer
+                recognizer.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        _micChannel?.invokeMethod("onMicReady", true)
+                    }
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {
+                        _micChannel?.invokeMethod("onMicRms", rmsdB.toDouble())
+                    }
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {
+                        _micChannel?.invokeMethod("onMicEnd", true)
+                    }
+                    override fun onError(error: Int) {
+                        _micChannel?.invokeMethod("onMicError", error)
+                    }
+                    override fun onResults(results: Bundle?) {
+                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        val text = matches?.firstOrNull() ?: ""
+                        _micChannel?.invokeMethod("onMicFinal", text)
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        val text = matches?.firstOrNull() ?: ""
+                        if (text.isNotBlank()) {
+                            _micChannel?.invokeMethod("onMicPartial", text)
+                        }
+                    }
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+                val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                }
+                recognizer.startListening(recIntent)
+                result.success(true)
+            } catch (e: Exception) {
+                result.error("MIC_FAILED", e.message, null)
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == RECORD_AUDIO_REQ) {
+            val pending = _pendingMicPermResult
+            val action = _pendingMicAction
+            _pendingMicPermResult = null
+            _pendingMicAction = null
+            if (pending != null) {
+                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    if (action == "tune") {
+                        beginTuneCapture(pending)
+                    } else {
+                        beginSpeechListen(pending)
+                    }
+                } else {
+                    pending.error("MIC_PERMISSION_DENIED", "Microphone permission denied", null)
+                }
+            }
+        }
+    }
+
+    private fun captureNotificationIntent(intent: Intent?, dispatchNow: Boolean) {
+        val trackJson = intent?.getStringExtra("seeder_notif_track")
+        if (!trackJson.isNullOrBlank()) {
+            intent.removeExtra("seeder_notif_track")
+            if (dispatchNow && _updaterChannel != null) {
+                _updaterChannel?.invokeMethod("onNotificationTrackTap", trackJson)
+            } else {
+                _pendingNotifTrackJson = trackJson
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureNotificationIntent(intent, dispatchNow = true)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_BACKUP_REQ) {
+            val pending = _pendingPickResult
+            _pendingPickResult = null
+            if (pending == null) return
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                pending.success(null)
+                return
+            }
+            try {
+                val uri = data.data!!
+                val content = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                }
+                pending.success(content)
+            } catch (e: Exception) {
+                pending.error("READ_FAILED", e.message, null)
+            }
+        } else if (requestCode == PICK_COVER_REQ) {
+            val pending = _pendingCoverResult
+            _pendingCoverResult = null
+            if (pending == null) return
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                pending.success(null)
+                return
+            }
+            try {
+                val uri = data.data!!
+                val dir = File(filesDir, "playlist_covers")
+                if (!dir.exists()) dir.mkdirs()
+                val outFile = File(dir, "cover_${System.currentTimeMillis()}.jpg")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    outFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                pending.success(outFile.absolutePath)
+            } catch (e: Exception) {
+                pending.error("COPY_COVER_FAILED", e.message, null)
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        SeederBackgroundCheckService.schedule(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        captureNotificationIntent(intent, dispatchNow = false)
         SeederBackgroundCheckService.ensureChannel(this)
         SeederBackgroundCheckService.schedule(this)
+        XmasNotificationReceiver.scheduleMidnightAlarm(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED

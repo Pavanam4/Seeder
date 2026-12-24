@@ -48,7 +48,7 @@ class _LoginChallengeSheetBodyState extends State<_LoginChallengeSheetBody> {
         margin: const EdgeInsets.fromLTRB(14, 0, 14, 14),
         padding: const EdgeInsets.fromLTRB(22, 16, 22, 22),
         decoration: BoxDecoration(
-          color: const Color(0xFF14131E),
+          color: const Color(0xFF141316),
           borderRadius: BorderRadius.circular(28),
           border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
         ),
@@ -139,7 +139,7 @@ class _LoginChallengeSheetBodyState extends State<_LoginChallengeSheetBody> {
                 onPressed: _submitting ? null : () => _respond(true),
                 style: ElevatedButton.styleFrom(
                   backgroundColor: Colors.white,
-                  foregroundColor: const Color(0xFF0A0A10),
+                  foregroundColor: const Color(0xFF0A0A0C),
                   elevation: 0,
                   shape: const StadiumBorder(),
                   textStyle: const TextStyle(
@@ -154,7 +154,7 @@ class _LoginChallengeSheetBodyState extends State<_LoginChallengeSheetBody> {
                         height: 18,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: Color(0xFF0A0A10),
+                          color: Color(0xFF0A0A0C),
                         ),
                       )
                     : const Text('Approve Sign-In'),

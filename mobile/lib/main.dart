@@ -6,28 +6,25 @@ import 'package:audio_service/audio_service.dart';
 import 'theme/app_theme.dart';
 import 'services/app_settings_service.dart';
 import 'services/audio_player_handler.dart';
+import 'services/christmas_gift_service.dart';
 import 'services/cloud_sync_service.dart';
 import 'services/download_service.dart';
 import 'services/login_challenge_service.dart';
 import 'services/logout_lock_service.dart';
+import 'services/seasonal_theme_service.dart';
+import 'services/smart_notification_service.dart';
 import 'services/storage_service.dart';
 import 'screens/language_onboarding_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/logout_key_screen.dart';
 import 'screens/main_shell.dart';
+import 'widgets/christmas_app_loading.dart';
 import 'widgets/login_challenge_sheet.dart';
 import 'widgets/login_connected_overlay.dart';
 import 'widgets/notification_permission_gate.dart';
 
-late AudioPlayerHandler _audioHandler;
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  // Initialize Firebase using mobile/android/app/google-services.json
-  try {
-    await Firebase.initializeApp();
-  } catch (_) {}
 
   // Support both portrait and car/tablet landscape orientations
   await SystemChrome.setPreferredOrientations([
@@ -45,35 +42,108 @@ Future<void> main() async {
     systemNavigationBarIconBrightness: Brightness.light,
   ));
 
-  // Initialize Cloud Auth, Settings, Local Library & Offline Downloads before first frame
-  await CloudSyncService().init();
-  await LogoutLockService().syncForUser(CloudSyncService().userNotifier.value?.id);
-  await Future.wait([
-    AppSettingsService().init(),
-    StorageService().reloadForActiveUser(),
-    DownloadService().init(),
-  ]);
+  // Read cached admin seasonal flag immediately before first frame (<5ms)
+  await SeasonalThemeService().init();
 
-  // Initialize Native Android Background Audio Service
-  _audioHandler = await AudioService.init(
-    builder: () => AudioPlayerHandler(),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.seeder.player.channel.audio',
-      androidNotificationChannelName: 'Seeder Music Playback',
-      androidNotificationChannelDescription: 'Active background playback for Seeder Music Player',
-      androidNotificationIcon: 'drawable/ic_stat_music_note',
-      androidShowNotificationBadge: true,
-      androidStopForegroundOnPause: false, // Ensures notification doesn't vanish on pause
-    ),
-  );
+  runApp(const SeederBootRoot());
+}
 
-  runApp(SeederMobileApp(audioHandler: _audioHandler));
+class SeederBootRoot extends StatefulWidget {
+  const SeederBootRoot({super.key});
+
+  @override
+  State<SeederBootRoot> createState() => _SeederBootRootState();
+}
+
+class _SeederBootRootState extends State<SeederBootRoot> {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  AudioPlayerHandler? _audioHandler;
+
+  @override
+  void initState() {
+    super.initState();
+    _bootstrapApp();
+  }
+
+  Future<void> _bootstrapApp() async {
+    final minDelay = Duration(
+      milliseconds: SeasonalThemeService().christmasActiveNotifier.value ? 1500 : 420,
+    );
+    final delayFuture = Future<void>.delayed(minDelay);
+
+    try {
+      await Firebase.initializeApp();
+    } catch (_) {}
+
+    await CloudSyncService().init();
+    await LogoutLockService().syncForUser(CloudSyncService().userNotifier.value?.id);
+    await Future.wait([
+      AppSettingsService().init(),
+      ChristmasGiftService().init(),
+      StorageService().reloadForActiveUser(),
+      DownloadService().init(),
+      SeasonalThemeService()
+          .refreshFromRemote()
+          .timeout(const Duration(milliseconds: 1200))
+          .catchError((_) {}),
+    ]);
+
+    final handler = await AudioService.init(
+      builder: () => AudioPlayerHandler(),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'com.seeder.player.channel.audio',
+        androidNotificationChannelName: 'Seeder Music Playback',
+        androidNotificationChannelDescription: 'Active background playback for Seeder Music Player',
+        androidNotificationIcon: 'drawable/ic_stat_music_note',
+        androidShowNotificationBadge: true,
+        androidStopForegroundOnPause: false,
+      ),
+    );
+
+    SmartNotificationService().init();
+    await delayFuture;
+
+    if (mounted) {
+      setState(() => _audioHandler = handler);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final readyHandler = _audioHandler;
+    return ValueListenableBuilder<SeederThemePreset>(
+      valueListenable: AppTheme.activePresetNotifier,
+      builder: (_, activePreset, __) => MaterialApp(
+        navigatorKey: _navigatorKey,
+        title: 'Seeder Music',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.themeFor(activePreset),
+        home: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 420),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: readyHandler == null
+              ? const ChristmasAppLoadingScreen(key: ValueKey('boot_loading'))
+              : SeederMobileApp(
+                  key: const ValueKey('boot_ready'),
+                  audioHandler: readyHandler,
+                  navigatorKey: _navigatorKey,
+                ),
+        ),
+      ),
+    );
+  }
 }
 
 class SeederMobileApp extends StatefulWidget {
   final AudioPlayerHandler audioHandler;
+  final GlobalKey<NavigatorState> navigatorKey;
 
-  const SeederMobileApp({super.key, required this.audioHandler});
+  const SeederMobileApp({
+    super.key,
+    required this.audioHandler,
+    required this.navigatorKey,
+  });
 
   @override
   State<SeederMobileApp> createState() => _SeederMobileAppState();
@@ -81,7 +151,6 @@ class SeederMobileApp extends StatefulWidget {
 
 class _SeederMobileAppState extends State<SeederMobileApp>
     with WidgetsBindingObserver {
-  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   final CloudSyncService _cloudSync = CloudSyncService();
   String? _lastUserId;
   CloudUserProfile? _connectedRevealUser;
@@ -101,6 +170,13 @@ class _SeederMobileAppState extends State<SeederMobileApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkPendingLoginChallenge();
+      SeasonalThemeService().refreshFromRemote();
+      SmartNotificationService().consumePendingNotificationTrack();
+      SmartNotificationService().syncProfile();
+    } else if (state == AppLifecycleState.paused) {
+      SmartNotificationService().evaluateAndNotifyIfDue(
+        isPlaying: widget.audioHandler.player.playing,
+      );
     }
   }
 
@@ -120,7 +196,7 @@ class _SeederMobileAppState extends State<SeederMobileApp>
 
     final challenge = await LoginChallengeService().fetchPendingChallenge(user);
     if (challenge == null || !mounted || _challengeDialogOpen) return;
-    final dialogCtx = _navigatorKey.currentContext;
+    final dialogCtx = widget.navigatorKey.currentContext;
     if (dialogCtx == null || !dialogCtx.mounted) return;
 
     _challengeDialogOpen = true;
@@ -151,66 +227,60 @@ class _SeederMobileAppState extends State<SeederMobileApp>
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      navigatorKey: _navigatorKey,
-      title: 'Seeder Music',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.darkTheme,
-      home: NotificationPermissionGate(
-        child: Stack(
-          children: [
-            ValueListenableBuilder<CloudUserProfile?>(
-              valueListenable: _cloudSync.userNotifier,
-              builder: (_, user, __) => ValueListenableBuilder<bool>(
-                valueListenable: _cloudSync.hasSkippedLoginNotifier,
-                builder: (_, skipped, __) => ValueListenableBuilder<bool>(
-                  valueListenable: LogoutLockService().hasKeyNotifier,
-                  builder: (_, hasLogoutKey, __) => ValueListenableBuilder<bool>(
-                    valueListenable: _cloudSync.hasSelectedLanguageNotifier,
-                    builder: (_, langSelected, __) {
-                      final Widget screen;
-                      if (user == null && !skipped) {
-                        screen = const LoginScreen(key: ValueKey('login_screen'));
-                      } else if (user != null && !hasLogoutKey) {
-                        screen = LogoutKeySetupScreen(
-                          key: ValueKey('logout_key_${user.id}'),
-                          userId: user.id,
-                          onSaved: () {},
-                        );
-                      } else if (!langSelected) {
-                        screen = LanguageOnboardingScreen(
-                          key: const ValueKey('language_screen'),
-                          onDone: () {},
-                        );
-                      } else {
-                        screen = MainShell(
-                          key: const ValueKey('main_shell'),
-                          audioHandler: widget.audioHandler,
-                        );
-                      }
-                      return AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 380),
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeInCubic,
-                        child: screen,
+    return NotificationPermissionGate(
+      child: Stack(
+        children: [
+          ValueListenableBuilder<CloudUserProfile?>(
+            valueListenable: _cloudSync.userNotifier,
+            builder: (_, user, __) => ValueListenableBuilder<bool>(
+              valueListenable: _cloudSync.hasSkippedLoginNotifier,
+              builder: (_, skipped, __) => ValueListenableBuilder<bool>(
+                valueListenable: LogoutLockService().hasKeyNotifier,
+                builder: (_, hasLogoutKey, __) => ValueListenableBuilder<bool>(
+                  valueListenable: _cloudSync.hasSelectedLanguageNotifier,
+                  builder: (_, langSelected, __) {
+                    final Widget screen;
+                    if (user == null && !skipped) {
+                      screen = const LoginScreen(key: ValueKey('login_screen'));
+                    } else if (user != null && !hasLogoutKey) {
+                      screen = LogoutKeySetupScreen(
+                        key: ValueKey('logout_key_${user.id}'),
+                        userId: user.id,
+                        onSaved: () {},
                       );
-                    },
-                  ),
+                    } else if (!langSelected) {
+                      screen = LanguageOnboardingScreen(
+                        key: const ValueKey('language_screen'),
+                        onDone: () {},
+                      );
+                    } else {
+                      screen = MainShell(
+                        key: const ValueKey('main_shell'),
+                        audioHandler: widget.audioHandler,
+                      );
+                    }
+                    return AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 380),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      child: screen,
+                    );
+                  },
                 ),
               ),
             ),
-            if (_connectedRevealUser != null)
-              LoginConnectedOverlay(
-                key: ValueKey('connected_${_connectedRevealUser!.id}'),
-                user: _connectedRevealUser!,
-                onComplete: () {
-                  if (mounted) {
-                    setState(() => _connectedRevealUser = null);
-                  }
-                },
-              ),
-          ],
-        ),
+          ),
+          if (_connectedRevealUser != null)
+            LoginConnectedOverlay(
+              key: ValueKey('connected_${_connectedRevealUser!.id}'),
+              user: _connectedRevealUser!,
+              onComplete: () {
+                if (mounted) {
+                  setState(() => _connectedRevealUser = null);
+                }
+              },
+            ),
+        ],
       ),
     );
   }

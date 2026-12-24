@@ -21,8 +21,8 @@ import { AuthModal } from './components/AuthModal';
 import { MobileQrApprovalView } from './components/MobileQrApprovalView';
 import { EmailActionView } from './components/EmailActionView';
 import { DownloadSiteView } from './components/DownloadSiteView';
+import { MobileDownloadSite } from './components/MobileDownloadSite';
 import { CarModeOverlay } from './components/CarModeOverlay';
-import { LandscapeAppPrompt } from './components/LandscapeAppPrompt';
 import type {
   MusicTrack,
   YTPlayerStateName,
@@ -95,28 +95,7 @@ import {
 } from './services/autoMixes';
 import { cleanseTrack, cleanseTrackList } from './utils/artwork';
 
-export function App() {
-  // Check if opened as Mobile QR Authentication Approval view
-  const qrSessionParam = new URLSearchParams(window.location.search).get('session') ||
-    (window.location.pathname.startsWith('/auth/qr') ? new URLSearchParams(window.location.search).get('session') : null);
-
-  if (qrSessionParam) {
-    return <MobileQrApprovalView sessionId={qrSessionParam} />;
-  }
-
-  // Check if opened as Firebase Email Verification action link
-  const params = new URLSearchParams(window.location.search);
-  const emailMode = params.get('mode');
-  const oobCode = params.get('oobCode');
-  if (emailMode === 'verifyEmail' && oobCode) {
-    return <EmailActionView mode={emailMode} oobCode={oobCode} />;
-  }
-
-  // Check if opened as the Seeder Bauhaus download website (/download)
-  if (window.location.pathname === '/download' || window.location.pathname.startsWith('/download/')) {
-    return <DownloadSiteView />;
-  }
-
+function DesktopWebApp() {
   // Navigation & View State
   const [currentView, setCurrentView] = useState<ViewType>('home');
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
@@ -1704,6 +1683,7 @@ export function App() {
                 likedTracks={likedTracks}
                 recentTracks={recentTracks}
                 newReleases={newReleases}
+                currentUser={currentUser}
                 theme={theme}
                 language={musicLanguage}
                 onLanguageChange={(newLang) => {
@@ -2155,9 +2135,6 @@ export function App() {
         />
       )}
 
-      {/* Prompt mobile web users in landscape to download the native Android app */}
-      <LandscapeAppPrompt />
-
       {/* Full-Screen Driver-Friendly Car Mode Overlay */}
       <CarModeOverlay
         isOpen={isCarMode}
@@ -2208,6 +2185,57 @@ export function App() {
       />
     </div>
   );
+}
+
+const MOBILE_UA_REGEX = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i;
+
+function detectMobileDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.innerWidth <= 820 || MOBILE_UA_REGEX.test(navigator.userAgent);
+}
+
+export function App() {
+  const [isMobileView, setIsMobileView] = useState<boolean>(detectMobileDevice);
+
+  useEffect(() => {
+    const syncViewport = () => {
+      setIsMobileView(detectMobileDevice());
+    };
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('orientationchange', syncViewport);
+    return () => {
+      window.removeEventListener('resize', syncViewport);
+      window.removeEventListener('orientationchange', syncViewport);
+    };
+  }, []);
+
+  // Check if opened as Mobile QR Authentication Approval view
+  const searchParams = new URLSearchParams(window.location.search);
+  const qrSessionParam = searchParams.get('session') ||
+    (window.location.pathname.startsWith('/auth/qr') ? searchParams.get('session') : null);
+
+  if (qrSessionParam) {
+    return <MobileQrApprovalView sessionId={qrSessionParam} />;
+  }
+
+  // Check if opened as Firebase Email Verification action link
+  const emailMode = searchParams.get('mode');
+  const oobCode = searchParams.get('oobCode');
+  if (emailMode === 'verifyEmail' && oobCode) {
+    return <EmailActionView mode={emailMode} oobCode={oobCode} />;
+  }
+
+  // On mobile viewports or mobile devices, always show the dedicated Android APK download site (no web player)
+  if (isMobileView) {
+    return <MobileDownloadSite />;
+  }
+
+  // Check if opened as the Seeder Bauhaus download website (/download) on desktop
+  if (window.location.pathname === '/download' || window.location.pathname.startsWith('/download/')) {
+    return <DownloadSiteView />;
+  }
+
+  return <DesktopWebApp />;
 }
 
 export default App;
