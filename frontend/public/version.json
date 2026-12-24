@@ -1,7 +1,7 @@
 {
-  "version": "1.6.2",
-  "buildNumber": 4,
+  "version": "1.6.3",
+  "buildNumber": 5,
   "sizeMB": "78.7 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Christmas seasonal theme (loading wreath, interactive gift box, snowfall & Santa sleigh, holiday footer art, dynamic seasonal icon), Song Finder with real audio tune recognition & Google Music Find, custom app theme presets, and faster notifications."
+  "notes": "Hardened Android manifest & permissions for smooth installation across all Android devices, Christmas seasonal theme, Song Finder with real tune recognition & Google Music Find, and faster notifications."
 }
