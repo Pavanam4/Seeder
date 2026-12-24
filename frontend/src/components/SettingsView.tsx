@@ -9,16 +9,17 @@ import {
   User,
   LogIn,
   LogOut,
-  Smartphone,
-  Mail,
-  Copy,
-  ArrowRight,
-  Headphones,
-  CheckCircle2,
   Car,
   Download,
+  Heart,
+  ListMusic,
+  Trash2,
+  Cloud,
+  Sparkles,
+  FileDown,
 } from 'lucide-react';
 import type { ThemePalette, AudioQuality, AudioNormalizationMode, UserProfile } from '../types';
+import { loadLikedTracks, loadPlaylists } from '../services/storage';
 
 interface SettingsViewProps {
   theme: ThemePalette;
@@ -36,111 +37,86 @@ interface SettingsViewProps {
   likedTracksCount?: number;
   playlistsCount?: number;
   onOpenCarMode?: () => void;
+  searchHistoryCount?: number;
+  onClearHistory?: () => void;
 }
 
-type SettingsCategory = 'account' | 'themes' | 'language' | 'quality' | 'normalization';
-
-const THEMES: { id: ThemePalette; name: string; dotColor: string; desc: string; bgTone: string }[] = [
-  {
-    id: 'noir',
-    name: 'Midnight Pure Black (OLED)',
-    dotColor: '#ffffff',
-    desc: 'Deep pitch-black aesthetic with frosted acrylic blur, razor contrast, and platinum accents.',
-    bgTone: 'linear-gradient(135deg, rgba(255, 255, 255, 0.12), rgba(0, 0, 0, 0.98))',
-  },
+const THEMES: { id: ThemePalette; name: string; tag: string; dotColor: string; glow: string }[] = [
   {
     id: 'amber',
-    name: 'Warm Amber',
-    dotColor: '#F59E0B',
-    desc: 'Golden amber glow tailored with obsidian dark styling and warm acoustics.',
-    bgTone: 'linear-gradient(135deg, rgba(245, 158, 11, 0.15), rgba(18, 14, 10, 0.95))',
+    name: 'Sunlit Gold',
+    tag: 'Signature',
+    dotColor: '#FBBF24',
+    glow: 'rgba(251, 191, 36, 0.22)',
+  },
+  {
+    id: 'noir',
+    name: 'Pure Obsidian',
+    tag: 'Minimal',
+    dotColor: '#FFFFFF',
+    glow: 'rgba(255, 255, 255, 0.16)',
   },
   {
     id: 'aurora',
-    name: 'Emerald Aurora',
+    name: 'Northern Pine',
+    tag: 'Emerald',
     dotColor: '#10B981',
-    desc: 'Deep boreal emerald with crisp, vivid neon contrasts and dark slate foundation.',
-    bgTone: 'linear-gradient(135deg, rgba(16, 185, 129, 0.15), rgba(10, 18, 14, 0.95))',
+    glow: 'rgba(16, 185, 129, 0.22)',
   },
   {
     id: 'cyber',
-    name: 'Cyber Violet',
-    dotColor: '#8B5CF6',
-    desc: 'Electric purple with futuristic dark violet gradients and high-contrast accents.',
-    bgTone: 'linear-gradient(135deg, rgba(139, 92, 246, 0.15), rgba(16, 12, 24, 0.95))',
+    name: 'Midnight Violet',
+    tag: 'Electric',
+    dotColor: '#A855F7',
+    glow: 'rgba(168, 85, 247, 0.24)',
   },
 ];
 
-const QUALITIES: { id: AudioQuality; label: string; desc: string; badge: string }[] = [
-  {
-    id: 'highres',
-    label: 'Ultra High (1080p Stream)',
-    desc: 'Lossless audio fidelity extracted from maximum resolution video container with highest bitrate.',
-    badge: '1080p • 256kbps',
-  },
-  {
-    id: 'hd720',
-    label: 'High Quality (720p Stream)',
-    desc: 'Balanced high-fidelity audio stream with rapid load time and wide dynamic range.',
-    badge: '720p • 192kbps',
-  },
-  {
-    id: 'medium',
-    label: 'Standard (360p Stream)',
-    desc: 'Optimized data-efficient stream ideal for metered mobile data and rapid caching.',
-    badge: '360p • 128kbps',
-  },
-  {
-    id: 'auto',
-    label: 'Adaptive Dynamic (Auto)',
-    desc: 'Dynamically adapts audio stream buffer based on current network bandwidth.',
-    badge: 'Dynamic Bitrate',
-  },
+const QUALITIES: { id: AudioQuality; short: string; desc: string }[] = [
+  { id: 'auto', short: 'Auto', desc: 'Adapts cleanly to your internet speed' },
+  { id: 'medium', short: 'Data Saver', desc: 'Fast loading on mobile hotspots & limited data' },
+  { id: 'hd720', short: 'High', desc: 'Crisp balanced audio for everyday listening' },
+  { id: 'highres', short: 'Ultra', desc: 'Maximum studio fidelity when network is strong' },
 ];
 
 const LANGUAGES = [
-  { id: 'all', name: 'Global Hits (All)', desc: 'Trending worldwide chart toppers across all genres' },
-  { id: 'malayalam', name: 'Malayalam', desc: 'Fresh Mollywood releases, indie acoustics, and evergreen classics' },
-  { id: 'tamil', name: 'Tamil', desc: 'Latest Kollywood blockbusters, Anirudh hits, and soulful melodies' },
-  { id: 'hindi', name: 'Hindi', desc: 'Bollywood essentials, pop romance, and indie sensation tracks' },
-  { id: 'telugu', name: 'Telugu', desc: 'Tollywood blockbusters, melodic soundtracks, and mass anthems' },
-  { id: 'punjabi', name: 'Punjabi', desc: 'High-energy beats, Bhangra pop, and urban Punjabi chartbusters' },
-  { id: 'kannada', name: 'Kannada', desc: 'Sandalwood chartbusters, soulful melodies, and new age indie' },
-  { id: 'bengali', name: 'Bengali', desc: 'Timeless melodies, Rabindra Sangeet, and modern Bangla pop' },
-  { id: 'english', name: 'Global English', desc: 'Billboard Hot 100, viral hits, and contemporary pop anthems' },
-  { id: 'synthwave', name: 'Synthwave / Retro', desc: 'Outrun synthesizers, midnight drive electro, and 80s nostalgia' },
-  { id: 'lofi', name: 'Lo-Fi Chill Beats', desc: 'Mellow beats, soothing vinyl crackle, and study instrumental mixes' },
+  { id: 'all', name: 'All' },
+  { id: 'malayalam', name: 'Malayalam' },
+  { id: 'tamil', name: 'Tamil' },
+  { id: 'hindi', name: 'Hindi' },
+  { id: 'telugu', name: 'Telugu' },
+  { id: 'punjabi', name: 'Punjabi' },
+  { id: 'kannada', name: 'Kannada' },
+  { id: 'bengali', name: 'Bengali' },
+  { id: 'english', name: 'English' },
+  { id: 'lofi', name: 'Lo-Fi' },
+  { id: 'synthwave', name: 'Synthwave' },
 ];
 
 const NORMALIZATION_MODES: {
   id: AudioNormalizationMode;
-  title: string;
-  target: string;
+  short: string;
   desc: string;
 }[] = [
   {
     id: 'balanced',
-    title: 'Balanced Normalization',
-    target: '-14 LUFS (Standard)',
-    desc: 'Calibrates audio to international streaming loudness standard. Completely eliminates volume shocks when jumping between quiet acoustic songs and loud mastered tracks.',
+    short: 'Balanced',
+    desc: 'Keeps volume smooth & steady across quiet and loud tracks',
   },
   {
     id: 'loud',
-    title: 'Dynamic Club Normalization',
-    target: '-10 LUFS (Punchy)',
-    desc: 'Boosts quieter audio tracks while transparently compressing dynamic peaks for loud, consistent headphone output.',
+    short: 'Punchy',
+    desc: 'Extra presence and punch for speakers & party sessions',
   },
   {
     id: 'soft',
-    title: 'Night Mode & Soft Acoustic',
-    target: '-20 LUFS (Gentle)',
-    desc: 'Levels sound to a smooth, relaxed volume ceiling ideal for late-night listening and sensitive headphones.',
+    short: 'Night',
+    desc: 'Gentle evening volume ceiling for headphones & late hours',
   },
   {
     id: 'off',
-    title: 'Normalization Disabled',
-    target: 'Raw Source Volume',
-    desc: 'Plays original unprocessed YouTube audio levels directly with zero calibration applied.',
+    short: 'Off',
+    desc: 'Plays original track loudness without automatic leveling',
   },
 ];
 
@@ -160,495 +136,360 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   likedTracksCount = 0,
   playlistsCount = 0,
   onOpenCarMode,
+  searchHistoryCount = 0,
+  onClearHistory,
 }) => {
-  const [activeTab, setActiveTab] = useState<SettingsCategory>('account');
-  const [copiedUid, setCopiedUid] = useState(false);
+  const [exported, setExported] = useState(false);
 
-  const handleCopyUid = () => {
-    if (!currentUser?.id) return;
-    navigator.clipboard.writeText(currentUser.id);
-    setCopiedUid(true);
-    setTimeout(() => setCopiedUid(false), 2000);
+  const selectedQuality =
+    QUALITIES.find((q) => q.id === audioQuality) ||
+    QUALITIES.find((q) => q.id === 'highres') ||
+    QUALITIES[0];
+
+  const selectedNorm =
+    NORMALIZATION_MODES.find((m) => m.id === audioNormalization) || NORMALIZATION_MODES[0];
+
+  const handleExportBackup = () => {
+    try {
+      const payload = {
+        app: 'Seeder.play Web',
+        exportedAt: new Date().toISOString(),
+        account: currentUser ? { name: currentUser.displayName, email: currentUser.email } : null,
+        playlists: loadPlaylists(currentUser?.id),
+        likedTracks: loadLikedTracks(currentUser?.id),
+        preferences: { theme, audioQuality, musicLanguage, audioNormalization },
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `seeder-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setExported(true);
+      setTimeout(() => setExported(false), 2400);
+    } catch {
+      // ignore export failure
+    }
   };
 
   return (
-    <div className="settings-page-container">
-      {/* Page Header with Back Navigation */}
-      <div className="settings-page-header">
-        <button
-          type="button"
-          className="settings-back-btn"
-          onClick={onGoBack}
-          aria-label="Back to previous view"
-          title="Back"
-        >
-          <ChevronLeft size={20} />
-        </button>
-        <div className="settings-header-text">
-          <div className="settings-header-title-row">
-            <h1 className="settings-page-title">Settings &amp; Preferences</h1>
+    <div className="seeder-settings-shell">
+      {/* Top Bar */}
+      <header className="seeder-settings-topbar">
+        <div className="seeder-settings-title-group">
+          <button
+            type="button"
+            className="seeder-settings-back"
+            onClick={onGoBack}
+            aria-label="Back"
+            title="Back"
+          >
+            <ChevronLeft size={20} />
+          </button>
+          <div>
+            <h1 className="seeder-settings-h1">Settings</h1>
+            <p className="seeder-settings-sub">Personalize sound, taste &amp; appearance</p>
           </div>
-          <p className="settings-page-subtitle">
-            Manage your account authentication, cloud playback synchronization, streaming fidelity, and acoustics
-          </p>
         </div>
-      </div>
 
-      {/* Quick Actions: Car Mode & Android App Download */}
-      <div className="settings-quick-actions-row">
-        {onOpenCarMode && (
-          <button
-            type="button"
-            className="settings-quick-pill is-car"
-            onClick={onOpenCarMode}
+        <div className="seeder-settings-top-pills">
+          {onOpenCarMode && (
+            <button
+              type="button"
+              className="seeder-quick-chip"
+              onClick={onOpenCarMode}
+            >
+              <Car size={15} />
+              <span>Car Mode</span>
+            </button>
+          )}
+          <a
+            href="https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="seeder-quick-chip is-accent"
           >
-            <span className="settings-quick-icon is-car">
-              <Car size={18} />
-            </span>
-            <span className="settings-quick-text">
-              <strong>Car Mode</strong>
-              <small>Large driver-friendly player</small>
-            </span>
-          </button>
-        )}
-        <a
-          href="https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="settings-quick-pill is-download"
-        >
-          <span className="settings-quick-icon is-download">
-            <Download size={18} />
-          </span>
-          <span className="settings-quick-text">
-            <strong>Get Android App</strong>
-            <small>Direct APK • PC coming soon</small>
-          </span>
-        </a>
-      </div>
+            <Download size={15} />
+            <span>Android App</span>
+          </a>
+        </div>
+      </header>
 
-      {/* Main Settings Body */}
-      <div className="settings-page-body">
-        {/* Category Navigation Bar / Sidebar */}
-        <aside className="settings-nav-sidebar" aria-label="Settings Categories">
-          <button
-            type="button"
-            className={`settings-nav-tab ${activeTab === 'account' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('account')}
-          >
-            <User size={17} className="settings-tab-icon" />
-            <span className="settings-tab-label">Account &amp; Security</span>
-          </button>
+      {/* Main 2-Column Bento Layout */}
+      <div className="seeder-settings-grid">
+        {/* LEFT COLUMN: Audio & Discovery */}
+        <div className="seeder-settings-col">
+          {/* Streaming Quality Card */}
+          <section className="seeder-card">
+            <div className="seeder-card-head">
+              <div className="seeder-card-icon">
+                <Sliders size={17} />
+              </div>
+              <div>
+                <h2 className="seeder-card-title">Streaming Quality</h2>
+                <p className="seeder-card-desc">{selectedQuality.desc}</p>
+              </div>
+            </div>
 
-          <button
-            type="button"
-            className={`settings-nav-tab ${activeTab === 'themes' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('themes')}
-          >
-            <Palette size={17} className="settings-tab-icon" />
-            <span className="settings-tab-label">Theme &amp; Appearance</span>
-            <span
-              className="settings-theme-preview-dot"
-              style={{
-                backgroundColor:
-                  theme === 'amber'
-                    ? '#f59e0b'
-                    : theme === 'aurora'
-                    ? '#10b981'
-                    : theme === 'cyber'
-                    ? '#8b5cf6'
-                    : '#ffffff',
-              }}
-            />
-          </button>
+            <div className="seeder-capsule-group" role="radiogroup" aria-label="Streaming Quality">
+              {QUALITIES.map((q) => {
+                const active = audioQuality === q.id || (q.id === 'highres' && audioQuality === 'hd1080');
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`seeder-capsule-item ${active ? 'is-active' : ''}`}
+                    onClick={() => onQualityChange(q.id)}
+                  >
+                    {q.short}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
 
-          <button
-            type="button"
-            className={`settings-nav-tab ${activeTab === 'language' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('language')}
-          >
-            <Globe size={17} className="settings-tab-icon" />
-            <span className="settings-tab-label">Language &amp; Region</span>
-          </button>
+          {/* Music & Podcast Language Card */}
+          <section className="seeder-card">
+            <div className="seeder-card-head">
+              <div className="seeder-card-icon">
+                <Globe size={17} />
+              </div>
+              <div>
+                <h2 className="seeder-card-title">Music &amp; Podcast Region</h2>
+                <p className="seeder-card-desc">Tailors your home mixes and recommendations</p>
+              </div>
+            </div>
 
-          <button
-            type="button"
-            className={`settings-nav-tab ${activeTab === 'quality' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('quality')}
-          >
-            <Sliders size={17} className="settings-tab-icon" />
-            <span className="settings-tab-label">Streaming Quality</span>
-          </button>
+            <div className="seeder-pill-wrap">
+              {LANGUAGES.map((lang) => {
+                const active = musicLanguage === lang.id;
+                return (
+                  <button
+                    key={lang.id}
+                    type="button"
+                    className={`seeder-lang-pill ${active ? 'is-active' : ''}`}
+                    onClick={() => onLanguageChange(lang.id)}
+                  >
+                    {lang.name}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
 
-          <button
-            type="button"
-            className={`settings-nav-tab ${activeTab === 'normalization' ? 'is-active' : ''}`}
-            onClick={() => setActiveTab('normalization')}
-          >
-            <Volume2 size={17} className="settings-tab-icon" />
-            <span className="settings-tab-label">Audio Normalization</span>
-          </button>
-        </aside>
+          {/* Sound Leveling Card */}
+          <section className="seeder-card">
+            <div className="seeder-card-head">
+              <div className="seeder-card-icon">
+                <Volume2 size={17} />
+              </div>
+              <div>
+                <h2 className="seeder-card-title">Volume Leveling</h2>
+                <p className="seeder-card-desc">{selectedNorm.desc}</p>
+              </div>
+            </div>
 
-        {/* Category Content Area */}
-        <main className="settings-content-panel">
-          {/* ========================================================================= */}
-          {/* TAB 0: ACCOUNT & AUTHENTICATION (PROFESSIONAL PROFILE & CLOUD ENGINE) */}
-          {/* ========================================================================= */}
-          {activeTab === 'account' && (
-            <div className="pro-settings-account-view">
-              {/* Profile Hero Card */}
-              {currentUser ? (
-                <div className="pro-profile-hero-card">
-                  <div className="pro-hero-ambient-glow" />
+            <div className="seeder-capsule-group" role="radiogroup" aria-label="Volume Leveling">
+              {NORMALIZATION_MODES.map((m) => {
+                const active = audioNormalization === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`seeder-capsule-item ${active ? 'is-active' : ''}`}
+                    onClick={() => onNormalizationChange(m.id)}
+                  >
+                    {m.short}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </div>
 
-                  <div className="pro-hero-content">
-                    {/* Avatar with Status Ring */}
-                    <div className="pro-hero-avatar-box">
-                      {currentUser.photoUrl ? (
-                        <img
-                          src={currentUser.photoUrl}
-                          alt={currentUser.displayName}
-                          className="pro-hero-avatar-img"
-                        />
-                      ) : (
-                        <div className="pro-hero-avatar-placeholder">
-                          {currentUser.displayName.charAt(0).toUpperCase()}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* User Details */}
-                    <div className="pro-hero-details">
-                      <h2 className="pro-hero-name">{currentUser.displayName}</h2>
-
-                      <div className="pro-hero-meta-row">
-                        {currentUser.email && (
-                          <div className="pro-hero-meta-item">
-                            <Mail size={13} className="text-zinc-400" />
-                            <span>{currentUser.email}</span>
-                          </div>
-                        )}
-                        {currentUser.username && (
-                          <div className="pro-hero-meta-item">
-                            <span>@{currentUser.username}</span>
-                          </div>
-                        )}
-                        {currentUser.phoneNumber && (
-                          <div className="pro-hero-meta-item">
-                            <Smartphone size={13} className="text-zinc-400" />
-                            <span>{currentUser.phoneNumber}</span>
-                          </div>
-                        )}
-
-                        {/* Masked UID with 1-Click Copy */}
-                        <button
-                          type="button"
-                          className="pro-hero-uid-pill"
-                          onClick={handleCopyUid}
-                          title="Click to copy full User ID"
-                        >
-                          <span className="pro-uid-label">UID:</span>
-                          <span className="pro-uid-val">
-                            {currentUser.id.length > 12
-                              ? `${currentUser.id.slice(0, 6)}...${currentUser.id.slice(-4)}`
-                              : currentUser.id}
-                          </span>
-                          {copiedUid ? (
-                            <Check size={12} className="text-zinc-200" />
-                          ) : (
-                            <Copy size={12} className="text-zinc-400" />
-                          )}
-                          {copiedUid && <span className="pro-copied-tooltip">Copied!</span>}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Action Buttons */}
-                    <div className="pro-hero-actions">
-                      <button
-                        type="button"
-                        className="pro-btn-danger"
-                        onClick={onLogout}
-                        title="Sign Out of Seeder"
-                      >
-                        <LogOut size={13} />
-                        <span>Sign Out</span>
-                      </button>
-                    </div>
+        {/* RIGHT COLUMN: Account, Themes, Storage & Footer */}
+        <div className="seeder-settings-col">
+          {/* Account Hero Card */}
+          <section className="seeder-card seeder-account-card">
+            {currentUser ? (
+              <>
+                <div className="seeder-account-top">
+                  <div className="seeder-account-avatar">
+                    {currentUser.photoUrl ? (
+                      <img src={currentUser.photoUrl} alt={currentUser.displayName} />
+                    ) : (
+                      <span>{currentUser.displayName.charAt(0).toUpperCase()}</span>
+                    )}
                   </div>
-                </div>
-              ) : (
-                /* Guest Mode Welcome Card */
-                <div className="pro-guest-hero-card">
-                  <div className="pro-guest-ambient-glow" />
-                  <div className="pro-guest-content">
-                    <div className="pro-guest-icon-box">
-                      <User size={30} className="text-emerald-400" />
+                  <div className="seeder-account-meta">
+                    <div className="seeder-account-name-row">
+                      <h2 className="seeder-account-name">{currentUser.displayName}</h2>
+                      <span className="seeder-sync-pill">
+                        <Cloud size={11} />
+                        Synced
+                      </span>
                     </div>
-                    <div className="pro-guest-info">
-                      <div className="pro-guest-tag">GUEST MODE ACTIVE</div>
-                      <h2 className="pro-guest-title">Connect your account for continuous cloud flow</h2>
-                      <p className="pro-guest-subtitle">
-                        Sign in with Google, X, or GitHub to keep your Liked Songs, custom playlists, and playback position synced 24/7 across all devices.
-                      </p>
-                    </div>
+                    <p className="seeder-account-email">
+                      {currentUser.email || (currentUser.username ? `@${currentUser.username}` : 'Signed in')}
+                    </p>
+                  </div>
+                  {onLogout && (
                     <button
                       type="button"
-                      className="pro-guest-cta-btn"
-                      onClick={onOpenAuthModal}
+                      className="seeder-signout-btn"
+                      onClick={onLogout}
                     >
-                      <LogIn size={15} />
-                      <span>Sign In / Connect</span>
-                      <ArrowRight size={14} />
+                      <LogOut size={14} />
+                      <span>Sign Out</span>
                     </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Section 2: Connected Authentication & Identities */}
-              <div className="pro-settings-card">
-                <div className="pro-card-header">
-                  <div>
-                    <h3 className="pro-card-title">Authentication &amp; Identity Hub</h3>
-                    <p className="pro-card-subtitle">
-                      Connected provider accounts and multi-device identity credentials
-                    </p>
-                  </div>
+                  )}
                 </div>
 
-                <div className="pro-providers-list">
-                  {/* Google Identity Item */}
-                  <div className={`pro-provider-row ${currentUser?.provider === 'google' ? 'is-active' : ''}`}>
-                    <div className="pro-provider-left">
-                      <div className="pro-provider-logo-box google">
-                        <svg width="18" height="18" viewBox="0 0 24 24">
-                          <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                          <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                          <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z" />
-                          <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z" />
-                        </svg>
-                      </div>
-                      <div>
-                        <div className="pro-provider-title-row">
-                          <span className="pro-provider-name">Google Account</span>
-                          {currentUser?.provider === 'google' && (
-                            <span className="pro-active-chip">Active Session</span>
-                          )}
-                        </div>
-                        <p className="pro-provider-detail">
-                          {currentUser?.provider === 'google'
-                            ? `Connected as ${currentUser.email || currentUser.displayName}`
-                            : 'Connect with your Google profile'}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="pro-provider-right">
-                      {currentUser?.provider === 'google' ? (
-                        <span className="pro-connected-status">
-                          <Check size={14} className="text-zinc-300" />
-                          <span>Connected</span>
-                        </span>
-                      ) : (
-                        <button type="button" className="pro-link-btn" onClick={onOpenAuthModal}>
-                          Connect
-                        </button>
-                      )}
-                    </div>
+                <div className="seeder-account-stats">
+                  <div className="seeder-stat-chip">
+                    <Heart size={13} />
+                    <span>{likedTracksCount} Liked Songs</span>
+                  </div>
+                  <div className="seeder-stat-chip">
+                    <ListMusic size={13} />
+                    <span>{playlistsCount} Playlists</span>
                   </div>
                 </div>
+              </>
+            ) : (
+              <div className="seeder-guest-row">
+                <div className="seeder-account-avatar is-guest">
+                  <User size={22} />
+                </div>
+                <div className="seeder-account-meta">
+                  <h2 className="seeder-account-name">Guest Mode</h2>
+                  <p className="seeder-account-email">
+                    Sign in to sync your playlists &amp; likes with mobile
+                  </p>
+                </div>
+                {onOpenAuthModal && (
+                  <button
+                    type="button"
+                    className="seeder-signin-btn"
+                    onClick={onOpenAuthModal}
+                  >
+                    <LogIn size={14} />
+                    <span>Sign In</span>
+                  </button>
+                )}
               </div>
+            )}
+          </section>
+
+          {/* Theme Palette Grid */}
+          <section className="seeder-card">
+            <div className="seeder-card-head">
+              <div className="seeder-card-icon">
+                <Palette size={17} />
+              </div>
+              <div className="seeder-card-head-text">
+                <h2 className="seeder-card-title">Appearance</h2>
+                <p className="seeder-card-desc">Choose your player accent mood</p>
+              </div>
+              <span className="seeder-badge-soft">
+                <Sparkles size={11} />
+                Live
+              </span>
             </div>
-          )}
 
-          {/* TAB 1: THEMES */}
-          {activeTab === 'themes' && (
-            <div className="settings-category-view">
-              <div className="category-view-header">
-                <h2 className="category-title">Theme Palette</h2>
-                <p className="category-desc">
-                  Select your interface color accent. Changes are applied instantly across player controls, ambient glow, and navigation bars.
-                </p>
-              </div>
-
-              <div className="settings-theme-cards-grid">
-                {THEMES.map((t) => {
-                  const isSelected = theme === t.id;
-                  return (
-                    <div
-                      key={t.id}
-                      className={`settings-theme-card ${isSelected ? 'is-selected' : ''}`}
-                      onClick={() => onThemeChange(t.id)}
-                      role="button"
-                      tabIndex={0}
+            <div className="seeder-theme-grid">
+              {THEMES.map((t) => {
+                const active = theme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`seeder-theme-tile ${active ? 'is-active' : ''}`}
+                    style={{
+                      background: `linear-gradient(135deg, ${t.glow}, rgba(20, 19, 22, 0.96))`,
+                      borderColor: active ? t.dotColor : undefined,
+                    }}
+                    onClick={() => onThemeChange(t.id)}
+                  >
+                    <span
+                      className="seeder-theme-orb"
+                      style={{
+                        backgroundColor: t.dotColor,
+                        boxShadow: active ? `0 0 14px ${t.dotColor}` : 'none',
+                      }}
                     >
-                      <div className="theme-card-preview" style={{ background: t.bgTone }}>
-                        <span className="theme-color-dot" style={{ backgroundColor: t.dotColor }} />
-                        <span className="theme-preview-pill" style={{ color: t.dotColor, borderColor: t.dotColor }}>
-                          {t.name}
-                        </span>
-                      </div>
-                      <div className="theme-card-info">
-                        <div className="theme-title-row">
-                          <span className="theme-name">{t.name}</span>
-                          {isSelected && (
-                            <div className="selection-badge">
-                              <Check size={14} />
-                            </div>
-                          )}
-                        </div>
-                        <p className="theme-desc">{t.desc}</p>
-                      </div>
-                    </div>
-                  );
-                })}
+                      {active && <Check size={13} color="#0a0a0c" strokeWidth={3} />}
+                    </span>
+                    <span className="seeder-theme-text">
+                      <strong>{t.name}</strong>
+                      <small>{active ? 'Active' : t.tag}</small>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Data & Privacy Actions */}
+          <section className="seeder-card">
+            <div className="seeder-card-head">
+              <div className="seeder-card-icon">
+                <FileDown size={17} />
+              </div>
+              <div>
+                <h2 className="seeder-card-title">Library &amp; Privacy</h2>
+                <p className="seeder-card-desc">Back up your playlists or clear local search history</p>
               </div>
             </div>
-          )}
 
-          {/* TAB 2: LANGUAGE & REGION */}
-          {activeTab === 'language' && (
-            <div className="settings-category-view">
-              <div className="category-view-header">
-                <h2 className="category-title">Regional Music &amp; Language Curation</h2>
-                <p className="category-desc">
-                  Configure your primary music discovery language. This personalizes trending hits, home suggestions, and personalized playlists.
-                </p>
-              </div>
-
-              <div className="settings-language-cards-grid">
-                {LANGUAGES.map((lang) => {
-                  const isSelected = musicLanguage === lang.id;
-                  return (
-                    <div
-                      key={lang.id}
-                      className={`settings-lang-card ${isSelected ? 'is-selected' : ''}`}
-                      onClick={() => onLanguageChange(lang.id)}
-                      role="button"
-                      tabIndex={0}
-                    >
-                      <div className="lang-card-main">
-                        <div>
-                          <span className="lang-card-name">{lang.name}</span>
-                          <p className="lang-card-desc">{lang.desc}</p>
-                        </div>
-                        {isSelected && (
-                          <div className="selection-badge">
-                            <Check size={14} />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: STREAMING AUDIO QUALITY */}
-          {activeTab === 'quality' && (
-            <div className="settings-category-view">
-              <div className="category-view-header">
-                <h2 className="category-title">Streaming Audio Quality</h2>
-                <p className="category-desc">
-                  Select direct stream bitrate fidelity. The player extracts high-bitrate AAC/Opus audio streams directly from YouTube backend infrastructure.
-                </p>
-              </div>
-
-              <div className="settings-quality-cards-list">
-                {QUALITIES.map((q) => {
-                  const isSelected = audioQuality === q.id;
-                  return (
-                    <div
-                      key={q.id}
-                      className={`settings-quality-card ${isSelected ? 'is-selected' : ''}`}
-                      onClick={() => onQualityChange(q.id)}
-                      role="button"
-                      tabIndex={0}
-                    >
-                      <div className="quality-card-icon-wrap">
-                        <Headphones size={20} className="quality-card-icon" />
-                      </div>
-                      <div className="quality-card-meta">
-                        <div className="quality-title-row">
-                          <span className="quality-label">{q.label}</span>
-                          <span className="quality-badge">{q.badge}</span>
-                        </div>
-                        <p className="quality-desc">{q.desc}</p>
-                      </div>
-                      {isSelected && (
-                        <div className="selection-badge">
-                          <Check size={14} />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 4: WORKING AUDIO NORMALIZATION */}
-          {activeTab === 'normalization' && (
-            <div className="settings-category-view">
-              <div className="category-view-header">
-                <h2 className="category-title">Audio Normalization (Loudness Leveling)</h2>
-                <p className="category-desc">
-                  Real-time dynamic loudness equalization. Automatically evens out volume across different video uploads so you never have to constantly turn the volume knob up and down.
-                </p>
-              </div>
-
-              {/* Working Engine Status Banner */}
-              <div className="normalization-status-banner">
-                <div className="status-banner-left">
-                  <CheckCircle2 size={22} className="status-banner-icon" />
-                  <div>
-                    <h3 className="status-banner-title">
-                      {audioNormalization === 'off' ? 'Normalization Inactive' : 'Active Loudness Calibration'}
-                    </h3>
-                    <p className="status-banner-desc">
-                      {audioNormalization === 'off'
-                        ? 'Raw video levels are played without adjustment.'
-                        : 'Real-time dynamic gain leveling is maintaining steady volume across all stream transitions.'}
-                    </p>
-                  </div>
-                </div>
-                <span className={`status-pill ${audioNormalization !== 'off' ? 'is-active' : ''}`}>
-                  {audioNormalization.toUpperCase()}
+            <div className="seeder-action-rows">
+              <button
+                type="button"
+                className="seeder-action-row"
+                onClick={handleExportBackup}
+              >
+                <span className="seeder-action-row-left">
+                  <FileDown size={16} />
+                  <span>
+                    <strong>{exported ? 'Backup Downloaded' : 'Export Music Backup'}</strong>
+                    <small>Save playlists &amp; liked songs to your device</small>
+                  </span>
                 </span>
-              </div>
+                {exported ? <Check size={16} className="is-success" /> : null}
+              </button>
 
-              {/* Normalization Mode Selection */}
-              <div className="settings-norm-cards-list">
-                {NORMALIZATION_MODES.map((mode) => {
-                  const isSelected = audioNormalization === mode.id;
-                  return (
-                    <div
-                      key={mode.id}
-                      className={`settings-norm-card ${isSelected ? 'is-selected' : ''}`}
-                      onClick={() => onNormalizationChange(mode.id)}
-                      role="button"
-                      tabIndex={0}
-                    >
-                      <div className="norm-card-header">
-                        <div className="norm-card-title-group">
-                          <span className="norm-title">{mode.title}</span>
-                          <span className="norm-target">{mode.target}</span>
-                        </div>
-                        {isSelected && (
-                          <div className="selection-badge">
-                            <Check size={14} />
-                          </div>
-                        )}
-                      </div>
-                      <p className="norm-desc">{mode.desc}</p>
-                    </div>
-                  );
-                })}
-              </div>
+              {onClearHistory && (
+                <button
+                  type="button"
+                  className="seeder-action-row"
+                  onClick={onClearHistory}
+                  disabled={searchHistoryCount === 0}
+                >
+                  <span className="seeder-action-row-left">
+                    <Trash2 size={16} />
+                    <span>
+                      <strong>Clear Search History</strong>
+                      <small>
+                        {searchHistoryCount === 0
+                          ? 'Search history is clean'
+                          : `${searchHistoryCount} recent search${searchHistoryCount === 1 ? '' : 'es'} saved`}
+                      </small>
+                    </span>
+                  </span>
+                </button>
+              )}
             </div>
-          )}
-        </main>
+          </section>
+
+          <p className="seeder-settings-footer">Developed and designed by Pavan</p>
+        </div>
       </div>
     </div>
   );

@@ -20,6 +20,7 @@ import { SettingsView } from './components/SettingsView';
 import { AuthModal } from './components/AuthModal';
 import { MobileQrApprovalView } from './components/MobileQrApprovalView';
 import { EmailActionView } from './components/EmailActionView';
+import { DownloadSiteView } from './components/DownloadSiteView';
 import { CarModeOverlay } from './components/CarModeOverlay';
 import { LandscapeAppPrompt } from './components/LandscapeAppPrompt';
 import type {
@@ -109,6 +110,11 @@ export function App() {
   const oobCode = params.get('oobCode');
   if (emailMode === 'verifyEmail' && oobCode) {
     return <EmailActionView mode={emailMode} oobCode={oobCode} />;
+  }
+
+  // Check if opened as the Seeder Bauhaus download website (/download)
+  if (window.location.pathname === '/download' || window.location.pathname.startsWith('/download/')) {
+    return <DownloadSiteView />;
   }
 
   // Navigation & View State
@@ -1893,6 +1899,11 @@ export function App() {
                 likedTracksCount={likedTracks.length}
                 playlistsCount={playlists.length}
                 onOpenCarMode={() => setIsCarMode(true)}
+                searchHistoryCount={loadSearchHistory().length}
+                onClearHistory={() => {
+                  clearSearchHistory(currentUser?.id);
+                  showToast('Search history cleared');
+                }}
               />
             )}
           </main>
