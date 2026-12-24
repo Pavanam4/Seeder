@@ -1,7 +1,7 @@
 {
-  "version": "1.7.0",
-  "buildNumber": 12,
-  "sizeMB": "79.4 MB",
+  "version": "1.7.1",
+  "buildNumber": 13,
+  "sizeMB": "80.4 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Compact Ramp header button, clean top strip without green dot, Host press-and-hold floating volume slider, auto-pause when Ramp ends or disconnects, centered Christmas profile hat, 5-min top update badge, and Profile footer."
+  "notes": "Free-floating draggable Ramp speaker with press-and-hold vertical volume slider, redesigned Settings Theme Gift cards, and Christmas garland + snowfall decoration on the Login screen."
 }
