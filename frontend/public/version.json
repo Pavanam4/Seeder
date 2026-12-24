@@ -1,7 +1,7 @@
 {
-  "version": "1.6.6",
-  "buildNumber": 8,
-  "sizeMB": "79.3 MB",
+  "version": "1.6.7",
+  "buildNumber": 9,
+  "sizeMB": "79.4 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Smart Update Manager: cached APKs never force re-download on package conflict or failed install, dedicated Install Update button, and automatic Pause/Resume if you pause or close the app."
+  "notes": "Ramp multi-phone play redesign with compact connected top strip & new logo, mini Christmas profile accessory, cleaner Security settings without technical jargon, and closed-app background update & alert notifications."
 }
