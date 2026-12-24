@@ -1,7 +1,7 @@
 {
-  "version": "1.6.9",
-  "buildNumber": 11,
+  "version": "1.7.0",
+  "buildNumber": 12,
   "sizeMB": "79.4 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Ultra-slim flat edge-to-edge Ramp connection strip at top without taking extra vertical space."
+  "notes": "Compact Ramp header button, clean top strip without green dot, Host press-and-hold floating volume slider, auto-pause when Ramp ends or disconnects, centered Christmas profile hat, 5-min top update badge, and Profile footer."
 }
