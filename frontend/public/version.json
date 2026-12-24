@@ -1,7 +1,7 @@
 {
-  "version": "1.6.4",
-  "buildNumber": 6,
-  "sizeMB": "79.2 MB",
+  "version": "1.6.5",
+  "buildNumber": 7,
+  "sizeMB": "79.3 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Connect Devices (up to 5 phones play together in 0.0s sync via LAN/Cloud), hardened Android manifest & permissions, Christmas theme controls, and Song Finder tune recognition."
+  "notes": "Zero-delay Connect Devices sync upgrade (ranked Wi-Fi/Hotspot LAN discovery, Ready-Go barrier + ExoPlayer pre-warming, 350ms tight drift lock, and manual speaker delay fine-tune slider)."
 }
