@@ -1,7 +1,7 @@
 {
-  "version": "1.6.7",
-  "buildNumber": 9,
+  "version": "1.6.8",
+  "buildNumber": 10,
   "sizeMB": "79.4 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Ramp multi-phone play redesign with compact connected top strip & new logo, mini Christmas profile accessory, cleaner Security settings without technical jargon, and closed-app background update & alert notifications."
+  "notes": "Aligned mini Christmas profile hat, new Ramp emblem, cleaner Updates screen without extra banners, and reliable background-only notifications without opening the app."
 }
