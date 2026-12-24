@@ -1,7 +1,7 @@
 {
-  "version": "1.6.3",
-  "buildNumber": 5,
-  "sizeMB": "78.7 MB",
+  "version": "1.6.4",
+  "buildNumber": 6,
+  "sizeMB": "79.2 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Hardened Android manifest & permissions for smooth installation across all Android devices, Christmas seasonal theme, Song Finder with real tune recognition & Google Music Find, and faster notifications."
+  "notes": "Connect Devices (up to 5 phones play together in 0.0s sync via LAN/Cloud), hardened Android manifest & permissions, Christmas theme controls, and Song Finder tune recognition."
 }
