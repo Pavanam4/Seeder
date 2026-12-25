@@ -1,6 +1,69 @@
 // Vercel Serverless Function for Authentication (Phone OTP & Google Login)
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+
+function getFirebaseServiceAccount() {
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    try {
+      const parsed = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+      if (parsed?.client_email && parsed?.private_key && parsed?.project_id) {
+        return {
+          clientEmail: parsed.client_email,
+          privateKey: String(parsed.private_key).replace(/\\n/g, '\n'),
+          projectId: parsed.project_id,
+        };
+      }
+    } catch {}
+  }
+  if (process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) {
+    return {
+      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+      privateKey: String(process.env.FIREBASE_PRIVATE_KEY).replace(/\\n/g, '\n'),
+      projectId: process.env.FIREBASE_PROJECT_ID || 'playmusic-1bcca',
+    };
+  }
+  return null;
+}
+
+function base64UrlEncode(input) {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
+async function getFirebaseAccessToken(sa) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = base64UrlEncode(
+    JSON.stringify({
+      iss: sa.clientEmail,
+      scope: 'https://www.googleapis.com/auth/firebase.messaging',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: nowSec,
+      exp: nowSec + 3600,
+    })
+  );
+  const unsigned = `${header}.${claim}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(unsigned);
+  const sig = base64UrlEncode(signer.sign(sa.privateKey));
+  const assertion = `${unsigned}.${sig}`;
+
+  const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }).toString(),
+  });
+  if (!tokenRes.ok) return null;
+  const json = await tokenRes.json().catch(() => null);
+  return json?.access_token || null;
+}
 
 const dbFile = '/tmp/cloud_sync.json';
 
@@ -230,6 +293,71 @@ module.exports = async (req, res) => {
       likedTracks: userEntry.likedTracks || [],
       playbackSession: userEntry.playbackSession || null,
     });
+  }
+
+  if (action === 'send-login-push' && req.method === 'POST') {
+    const challengeId = String(req.body?.challengeId || '').trim();
+    const code = String(req.body?.code || '').trim();
+    const deviceName = String(req.body?.deviceName || 'Web Browser').trim();
+    const rawTokens = Array.isArray(req.body?.fcmTokens) ? req.body.fcmTokens : [];
+    const tokens = Array.from(
+      new Set(rawTokens.map((t) => String(t || '').trim()).filter(Boolean))
+    );
+
+    if (!challengeId || !code || tokens.length === 0) {
+      return res.status(400).json({ success: false, error: 'Missing challenge or device tokens' });
+    }
+
+    const sa = getFirebaseServiceAccount();
+    if (!sa) {
+      return res.status(200).json({
+        success: true,
+        sent: 0,
+        reason: 'fcm_credentials_not_configured',
+      });
+    }
+
+    try {
+      const accessToken = await getFirebaseAccessToken(sa);
+      if (!accessToken) {
+        return res.status(200).json({ success: true, sent: 0, reason: 'oauth_failed' });
+      }
+      const fcmUrl = `https://fcm.googleapis.com/v1/projects/${sa.projectId}/messages:send`;
+      let sent = 0;
+      await Promise.all(
+        tokens.map(async (token) => {
+          try {
+            const fcmRes = await fetch(fcmUrl, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                message: {
+                  token,
+                  android: {
+                    priority: 'HIGH',
+                    ttl: '300s',
+                  },
+                  data: {
+                    type: 'login_challenge',
+                    challengeId,
+                    docId: challengeId,
+                    code,
+                    deviceName,
+                  },
+                },
+              }),
+            });
+            if (fcmRes.ok) sent += 1;
+          } catch {}
+        })
+      );
+      return res.status(200).json({ success: true, sent });
+    } catch {
+      return res.status(200).json({ success: true, sent: 0, reason: 'send_error' });
+    }
   }
 
   res.status(404).json({ error: 'Endpoint not found' });

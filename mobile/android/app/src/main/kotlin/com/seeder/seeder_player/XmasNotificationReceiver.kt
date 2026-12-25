@@ -16,9 +16,12 @@ class XmasNotificationReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_XMAS_MIDNIGHT = "com.seeder.seeder_player.ACTION_XMAS_MIDNIGHT"
         const val ACTION_BG_CHECK = "com.seeder.seeder_player.ACTION_BG_CHECK"
+        const val ACTION_SECURITY_CHECK = "com.seeder.seeder_player.ACTION_SECURITY_CHECK"
         private const val REQUEST_CODE = 2512
         private const val BG_CHECK_REQUEST_CODE = 4209
+        private const val SECURITY_CHECK_REQUEST_CODE = 4215
         private const val BG_CHECK_INTERVAL_MS = 5L * 60L * 1000L
+        private const val SECURITY_CHECK_INTERVAL_MS = 20L * 1000L
         private const val NOTIF_ID = 5010
         private const val FS_THEME_URL =
             "https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents/seeder_config/theme"
@@ -39,6 +42,41 @@ class XmasNotificationReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val triggerAtMs = System.currentTimeMillis() + BG_CHECK_INTERVAL_MS
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtMs,
+                        pendingIntent
+                    )
+                } else {
+                    alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+                }
+            } catch (_: Exception) {}
+        }
+
+        fun scheduleSecurityCheckAlarm(context: Context) {
+            val appCtx = context.applicationContext
+            val prefs = appCtx.getSharedPreferences(
+                SeederBackgroundCheckService.PREFS_NAME,
+                Context.MODE_PRIVATE
+            )
+            val activeUser = prefs.getString("active_auth_user_key", "")?.trim() ?: ""
+            val alarmManager = appCtx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(appCtx, XmasNotificationReceiver::class.java).apply {
+                action = ACTION_SECURITY_CHECK
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                appCtx,
+                SECURITY_CHECK_REQUEST_CODE,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (activeUser.isEmpty()) {
+                alarmManager.cancel(pendingIntent)
+                return
+            }
+            val triggerAtMs = System.currentTimeMillis() + SECURITY_CHECK_INTERVAL_MS
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     alarmManager.setAndAllowWhileIdle(
@@ -139,12 +177,34 @@ class XmasNotificationReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
+        if (action == ACTION_SECURITY_CHECK) {
+            val pendingResult = goAsync()
+            val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Seeder:SecCheckWakeLock").apply {
+                setReferenceCounted(false)
+                acquire(10_000L)
+            }
+            Thread {
+                try {
+                    SeederBackgroundCheckService.runSecurityChallengeCheckSync(context)
+                } catch (_: Exception) {
+                } finally {
+                    scheduleSecurityCheckAlarm(context)
+                    try {
+                        if (wl.isHeld) wl.release()
+                    } catch (_: Exception) {}
+                    pendingResult.finish()
+                }
+            }.start()
+            return
+        }
         if (action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
             action == ACTION_BG_CHECK
         ) {
             SeederBackgroundCheckService.schedule(context)
             scheduleMidnightAlarm(context)
+            scheduleSecurityCheckAlarm(context)
             val pendingResult = goAsync()
             val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
             val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Seeder:BgCheckWakeLock").apply {

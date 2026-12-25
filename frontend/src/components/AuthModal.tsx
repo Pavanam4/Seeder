@@ -245,8 +245,32 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setSuccessSession({ user, playlists, likedTracks });
   };
 
-  // 1. Send Code to Email
+  // 1. Send / Resend Code (handles both Mobile 2FA push challenges & Email OTP)
   const handleSendCode = async (emailToUse?: string) => {
+    if (mobileChallenge && !emailToUse) {
+      setAuthError(null);
+      setIsEmailSending(true);
+      try {
+        const nextChallenge = await createMobileLoginChallenge(mobileChallenge.pendingUser);
+        setIsEmailSending(false);
+        if (nextChallenge.success && nextChallenge.challengeId) {
+          setMobileChallenge({
+            ...mobileChallenge,
+            challengeId: nextChallenge.challengeId,
+          });
+          setCodeDigits(['', '', '', '', '', '']);
+          setResendCountdown(30);
+          setCanResend(false);
+        } else {
+          setAuthError('Could not resend push code to your phone.');
+        }
+      } catch (err: any) {
+        setIsEmailSending(false);
+        setAuthError(err.message || 'Could not resend push code to your phone.');
+      }
+      return;
+    }
+
     const rawEmail = (emailToUse || email).trim().toLowerCase();
     if (!rawEmail || !rawEmail.includes('@') || !rawEmail.includes('.')) {
       setAuthError('Please enter a valid email address.');

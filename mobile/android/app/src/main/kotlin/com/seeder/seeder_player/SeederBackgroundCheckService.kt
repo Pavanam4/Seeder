@@ -1,5 +1,6 @@
 package com.seeder.seeder_player
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -22,12 +23,15 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 class SeederBackgroundCheckService : JobService() {
     companion object {
         const val JOB_ID = 4201
         const val CHANNEL_ID = "seeder_alerts_v2"
         const val CHANNEL_PICKS_ID = "seeder_picks_v2"
+        const val CHANNEL_SECURITY_ID = "seeder_security_v1"
+        const val SECURITY_NOTIF_ID = 6100
         const val PREFS_NAME = "seeder_bg_alerts"
         private const val FS_BASE =
             "https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents"
@@ -60,6 +64,170 @@ class SeederBackgroundCheckService : JobService() {
             SeederBackgroundCheckServiceRunner(context.applicationContext).checkForUpdateAndAlerts()
         }
 
+        fun runSecurityChallengeCheckSync(context: Context) {
+            SeederBackgroundCheckServiceRunner(context.applicationContext).checkPendingSecurityChallenges()
+        }
+
+        fun markChallengeHandled(context: Context, docId: String) {
+            if (docId.isBlank()) return
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val arr = try {
+                JSONArray(prefs.getString("handled_challenge_ids", "[]") ?: "[]")
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            val next = JSONArray().apply {
+                put(docId)
+                for (i in 0 until arr.length().coerceAtMost(24)) {
+                    val v = arr.optString(i)
+                    if (v.isNotBlank() && v != docId) put(v)
+                }
+            }
+            prefs.edit().putString("handled_challenge_ids", next.toString()).apply()
+        }
+
+        private fun hasChallengeBeenNotified(prefs: SharedPreferences, docId: String): Boolean {
+            if (docId.isBlank()) return true
+            val handledArr = try {
+                JSONArray(prefs.getString("handled_challenge_ids", "[]") ?: "[]")
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            for (i in 0 until handledArr.length()) {
+                if (handledArr.optString(i) == docId) return true
+            }
+            val notifiedArr = try {
+                JSONArray(prefs.getString("notified_challenge_ids", "[]") ?: "[]")
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            for (i in 0 until notifiedArr.length()) {
+                if (notifiedArr.optString(i) == docId) return true
+            }
+            return false
+        }
+
+        private fun recordChallengeNotified(prefs: SharedPreferences, docId: String) {
+            val arr = try {
+                JSONArray(prefs.getString("notified_challenge_ids", "[]") ?: "[]")
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            val next = JSONArray().apply {
+                put(docId)
+                for (i in 0 until arr.length().coerceAtMost(24)) {
+                    val v = arr.optString(i)
+                    if (v.isNotBlank() && v != docId) put(v)
+                }
+            }
+            prefs.edit()
+                .putString("notified_challenge_ids", next.toString())
+                .putString("active_security_challenge_id", docId)
+                .apply()
+        }
+
+        fun showSecurityCodeNotification(
+            context: Context,
+            docId: String,
+            code: String,
+            deviceName: String,
+            fromPoll: Boolean = false
+        ) {
+            val appCtx = context.applicationContext
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (fromPoll && hasChallengeBeenNotified(prefs, docId)) {
+                return
+            }
+
+            ensureChannel(appCtx)
+            recordChallengeNotified(prefs, docId)
+
+            val cleanCode = code.trim()
+            val formattedCode = if (cleanCode.length == 6) {
+                "${cleanCode.substring(0, 3)} ${cleanCode.substring(3)}"
+            } else {
+                cleanCode
+            }
+            val device = if (deviceName.isBlank()) "Web Browser" else deviceName.trim()
+            val title = "Seeder Security Code: $formattedCode"
+            val body = "$device is signing in with Google. Enter this code on web or tap Approve."
+
+            val openIntent = appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)?.apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra("seeder_login_challenge_id", docId)
+            }
+            val openPending = if (openIntent != null) {
+                PendingIntent.getActivity(
+                    appCtx,
+                    SECURITY_NOTIF_ID,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            } else null
+
+            val approveIntent = Intent(appCtx, LoginChallengeActionReceiver::class.java).apply {
+                action = LoginChallengeActionReceiver.ACTION_APPROVE
+                putExtra(LoginChallengeActionReceiver.EXTRA_DOC_ID, docId)
+                putExtra(LoginChallengeActionReceiver.EXTRA_NOTIF_ID, SECURITY_NOTIF_ID)
+            }
+            val approvePending = PendingIntent.getBroadcast(
+                appCtx,
+                SECURITY_NOTIF_ID + 1,
+                approveIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val denyIntent = Intent(appCtx, LoginChallengeActionReceiver::class.java).apply {
+                action = LoginChallengeActionReceiver.ACTION_DENY
+                putExtra(LoginChallengeActionReceiver.EXTRA_DOC_ID, docId)
+                putExtra(LoginChallengeActionReceiver.EXTRA_NOTIF_ID, SECURITY_NOTIF_ID)
+            }
+            val denyPending = PendingIntent.getBroadcast(
+                appCtx,
+                SECURITY_NOTIF_ID + 2,
+                denyIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val builder = NotificationCompat.Builder(appCtx, CHANNEL_SECURITY_ID)
+                .setSmallIcon(R.drawable.ic_stat_music_note)
+                .setContentTitle(title)
+                .setContentText("$device • Tap Approve or enter $formattedCode")
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .setBigContentTitle(title)
+                        .bigText(body)
+                )
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setDefaults(NotificationCompat.DEFAULT_SOUND or NotificationCompat.DEFAULT_LIGHTS)
+                .setVibrate(longArrayOf(0L, 280L, 120L, 280L))
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(false)
+                .setTimeoutAfter(5L * 60L * 1000L)
+                .addAction(0, "Approve", approvePending)
+                .addAction(0, "Deny", denyPending)
+
+            if (openPending != null) {
+                builder.setContentIntent(openPending)
+            }
+
+            val manager = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(SECURITY_NOTIF_ID, builder.build())
+        }
+
+        fun dismissSecurityCodeNotification(context: Context, docId: String, markHandled: Boolean = true) {
+            val appCtx = context.applicationContext
+            if (markHandled && docId.isNotBlank()) {
+                markChallengeHandled(appCtx, docId)
+            }
+            val manager = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.cancel(SECURITY_NOTIF_ID)
+        }
+
         fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -84,6 +252,20 @@ class SeederBackgroundCheckService : JobService() {
                         enableVibration(true)
                     }
                     manager.createNotificationChannel(picksChannel)
+                }
+                if (manager.getNotificationChannel(CHANNEL_SECURITY_ID) == null) {
+                    val secChannel = NotificationChannel(
+                        CHANNEL_SECURITY_ID,
+                        "Google Login Security Codes",
+                        NotificationManager.IMPORTANCE_HIGH
+                    ).apply {
+                        description = "Instant high-priority 6-digit login verification codes and one-tap approval alerts"
+                        enableVibration(true)
+                        vibrationPattern = longArrayOf(0L, 280L, 120L, 280L)
+                        enableLights(true)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    }
+                    manager.createNotificationChannel(secChannel)
                 }
             }
         }
@@ -336,7 +518,110 @@ private class SeederBackgroundCheckServiceRunner(private val context: Context) {
         }
     }
 
+    private fun parseIsoUtcMillis(raw: String): Long {
+        if (raw.isBlank()) return 0L
+        val patterns = arrayOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        )
+        for (p in patterns) {
+            try {
+                val sdf = SimpleDateFormat(p, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val parsed = sdf.parse(raw.trim())
+                if (parsed != null) return parsed.time
+            } catch (_: Exception) {}
+        }
+        return 0L
+    }
+
+    fun checkPendingSecurityChallenges() {
+        val prefs = getSharedPreferences(SeederBackgroundCheckService.PREFS_NAME, Context.MODE_PRIVATE)
+        val userKey = prefs.getString("active_auth_user_key", "")?.trim() ?: ""
+        if (userKey.isEmpty()) return
+
+        var conn: HttpURLConnection? = null
+        try {
+            val payload = JSONObject().put(
+                "structuredQuery",
+                JSONObject()
+                    .put("from", JSONArray().put(JSONObject().put("collectionId", "seeder_login_challenges")))
+                    .put(
+                        "where",
+                        JSONObject().put(
+                            "fieldFilter",
+                            JSONObject()
+                                .put("field", JSONObject().put("fieldPath", "userId"))
+                                .put("op", "EQUAL")
+                                .put("value", JSONObject().put("stringValue", userKey))
+                        )
+                    )
+            ).toString()
+
+            conn = (URL("$FS_BASE:runQuery").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6000
+                readTimeout = 6000
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
+            if (conn.responseCode !in 200..299) return
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val rows = JSONArray(body)
+            val nowMs = System.currentTimeMillis()
+            var latestDocId = ""
+            var latestCode = ""
+            var latestDevice = "Web Browser"
+            var latestCreatedMs = Long.MIN_VALUE
+
+            for (i in 0 until rows.length()) {
+                val doc = rows.optJSONObject(i)?.optJSONObject("document") ?: continue
+                val fields = doc.optJSONObject("fields") ?: continue
+                val status = fields.optJSONObject("status")?.optString("stringValue") ?: ""
+                if (status != "pending") continue
+
+                val expiresStr = fields.optJSONObject("expiresAt")?.optString("stringValue") ?: ""
+                val expiresMs = parseIsoUtcMillis(expiresStr)
+                if (expiresMs > 0L && nowMs > expiresMs) continue
+
+                val docId = doc.optString("name", "").substringAfterLast("/")
+                val code = fields.optJSONObject("code")?.optString("stringValue") ?: ""
+                val deviceName = fields.optJSONObject("deviceName")?.optString("stringValue") ?: "Web Browser"
+                val createdStr = fields.optJSONObject("createdAt")?.optString("stringValue") ?: ""
+                val createdMs = parseIsoUtcMillis(createdStr)
+                if (docId.isNotBlank() && code.isNotBlank() && createdMs >= latestCreatedMs) {
+                    latestCreatedMs = createdMs
+                    latestDocId = docId
+                    latestCode = code
+                    latestDevice = deviceName
+                }
+            }
+
+            if (latestDocId.isNotBlank()) {
+                SeederBackgroundCheckService.showSecurityCodeNotification(
+                    context,
+                    docId = latestDocId,
+                    code = latestCode,
+                    deviceName = latestDevice,
+                    fromPoll = true
+                )
+            } else {
+                val prevId = prefs.getString("active_security_challenge_id", "") ?: ""
+                if (prevId.isNotEmpty()) {
+                    SeederBackgroundCheckService.dismissSecurityCodeNotification(context, prevId, markHandled = false)
+                    prefs.edit().remove("active_security_challenge_id").apply()
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     fun checkForUpdateAndAlerts() {
+        checkPendingSecurityChallenges()
         val prefs = getSharedPreferences(SeederBackgroundCheckService.PREFS_NAME, Context.MODE_PRIVATE)
         val installedBuild = getInstalledBuildNumber()
 

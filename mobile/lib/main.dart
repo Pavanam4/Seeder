@@ -156,6 +156,7 @@ class _SeederMobileAppState extends State<SeederMobileApp>
   CloudUserProfile? _connectedRevealUser;
   Timer? _challengeTimer;
   bool _challengeDialogOpen = false;
+  bool _isAppInForeground = true;
 
   @override
   void initState() {
@@ -169,33 +170,41 @@ class _SeederMobileAppState extends State<SeederMobileApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _isAppInForeground = true;
       _checkPendingLoginChallenge();
       SeasonalThemeService().refreshFromRemote();
       SmartNotificationService().consumePendingNotificationTrack();
       SmartNotificationService().syncProfile();
     } else if (state == AppLifecycleState.paused) {
+      _isAppInForeground = false;
       SmartNotificationService().evaluateAndNotifyIfDue(
         isPlaying: widget.audioHandler.player.playing,
       );
+    } else if (state == AppLifecycleState.inactive || state == AppLifecycleState.detached) {
+      _isAppInForeground = false;
     }
   }
 
   void _startChallengePolling() {
     _challengeTimer?.cancel();
     _challengeTimer = Timer.periodic(
-      const Duration(seconds: 6),
+      const Duration(seconds: 3),
       (_) => _checkPendingLoginChallenge(),
     );
     _checkPendingLoginChallenge();
   }
 
   Future<void> _checkPendingLoginChallenge() async {
-    if (_challengeDialogOpen) return;
     final user = _cloudSync.userNotifier.value;
     if (user == null || !mounted) return;
 
     final challenge = await LoginChallengeService().fetchPendingChallenge(user);
-    if (challenge == null || !mounted || _challengeDialogOpen) return;
+    if (challenge == null || !mounted) return;
+
+    // Always fire a high-priority Android heads-up hard push notification for the code
+    await LoginChallengeService().triggerNativePushNotification(challenge);
+
+    if (!_isAppInForeground || _challengeDialogOpen) return;
     final dialogCtx = widget.navigatorKey.currentContext;
     if (dialogCtx == null || !dialogCtx.mounted) return;
 

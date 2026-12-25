@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/login_challenge_service.dart';
@@ -29,6 +30,30 @@ class _LoginChallengeSheetBody extends StatefulWidget {
 
 class _LoginChallengeSheetBodyState extends State<_LoginChallengeSheetBody> {
   bool _submitting = false;
+  Timer? _statusTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _statusTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      if (_submitting || !mounted) return;
+      final stillPending = await LoginChallengeService()
+          .isChallengeStillPending(widget.challenge.docId);
+      if (!stillPending && mounted && !_submitting) {
+        await LoginChallengeService().dismissNativePushNotification(
+          widget.challenge.docId,
+          markHandledFlag: true,
+        );
+        if (mounted) Navigator.of(context).pop();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _statusTimer?.cancel();
+    super.dispose();
+  }
 
   Future<void> _respond(bool approve) async {
     setState(() => _submitting = true);

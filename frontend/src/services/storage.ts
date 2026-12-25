@@ -980,8 +980,49 @@ export async function hasActiveMobileSession(user: UserProfile): Promise<boolean
 }
 
 /**
- * Creates a 6-digit mobile security code challenge in Firestore.
- * The signed-in mobile app pops this code immediately for verification or one-tap approve/deny.
+ * Collects FCM push tokens from active Android/iOS mobile app sessions in Firestore.
+ */
+async function getActiveMobileFcmTokens(user: UserProfile): Promise<string[]> {
+  try {
+    const userId = getSessionUserKey(user);
+    const res = await fetch(FIRESTORE_RUN_QUERY, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'seeder_sessions' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'userId' },
+              op: 'EQUAL',
+              value: { stringValue: userId },
+            },
+          },
+        },
+      }),
+    });
+    if (!res.ok) return [];
+    const rows = (await res.json().catch(() => [])) as any[];
+    const tokens = new Set<string>();
+    for (const row of rows) {
+      const fields = row?.document?.fields;
+      if (!fields) continue;
+      const status = readFsString(fields, 'status');
+      const platform = readFsString(fields, 'platform').toLowerCase();
+      const token = readFsString(fields, 'fcmToken').trim();
+      if (status === 'active' && (platform === 'android' || platform === 'ios') && token) {
+        tokens.add(token);
+      }
+    }
+    return Array.from(tokens);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Creates a 6-digit mobile security code challenge in Firestore and triggers a
+ * high-priority Android push notification when registered mobile tokens exist.
  */
 export async function createMobileLoginChallenge(user: UserProfile): Promise<{
   success: boolean;
@@ -998,6 +1039,7 @@ export async function createMobileLoginChallenge(user: UserProfile): Promise<{
   const challengeId = `chl_${Date.now().toString(36)}_${code}`;
   const now = new Date();
   const expires = new Date(now.getTime() + 5 * 60 * 1000);
+  const deviceName = getWebDeviceName();
 
   try {
     const res = await fetch(`${LOGIN_CHALLENGES_BASE}/${encodeURIComponent(challengeId)}`, {
@@ -1008,7 +1050,7 @@ export async function createMobileLoginChallenge(user: UserProfile): Promise<{
           userId: fsString(getSessionUserKey(user)),
           email: fsString(user.email || ''),
           code: fsString(code),
-          deviceName: fsString(getWebDeviceName()),
+          deviceName: fsString(deviceName),
           status: fsString('pending'),
           createdAt: fsString(now.toISOString()),
           expiresAt: fsString(expires.toISOString()),
@@ -1016,6 +1058,22 @@ export async function createMobileLoginChallenge(user: UserProfile): Promise<{
       }),
     });
     if (res.ok) {
+      // Trigger instant FCM push to registered phones if configured on server (never blocks sign-in flow)
+      getActiveMobileFcmTokens(user)
+        .then((fcmTokens) => {
+          if (fcmTokens.length === 0) return;
+          return fetch('/api/auth?action=send-login-push', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              challengeId,
+              code,
+              deviceName,
+              fcmTokens,
+            }),
+          });
+        })
+        .catch(() => {});
       return { success: true, challengeId, code };
     }
     return { success: false };

@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'cloud_sync_service.dart';
 
@@ -38,8 +41,11 @@ class LoginChallengeService {
   static const String _firestoreBase =
       'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents';
   static const String _collection = 'seeder_login_challenges';
+  static const MethodChannel _platformChannel =
+      MethodChannel('com.seeder.seeder_player/updater');
 
   final Set<String> _handledIds = {};
+  final Set<String> _notifiedIds = {};
 
   String _userKey(CloudUserProfile user) {
     if (user.email != null && user.email!.isNotEmpty) {
@@ -49,6 +55,50 @@ class LoginChallengeService {
   }
 
   void markHandled(String docId) => _handledIds.add(docId);
+
+  Future<void> triggerNativePushNotification(LoginChallenge challenge) async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    if (_handledIds.contains(challenge.docId) || _notifiedIds.contains(challenge.docId)) {
+      return;
+    }
+    _notifiedIds.add(challenge.docId);
+    try {
+      await _platformChannel.invokeMethod('showSecurityCodeNotification', {
+        'docId': challenge.docId,
+        'code': challenge.code,
+        'deviceName': challenge.deviceName,
+        'fromPoll': true,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> dismissNativePushNotification(
+    String docId, {
+    bool markHandledFlag = true,
+  }) async {
+    if (markHandledFlag) _handledIds.add(docId);
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _platformChannel.invokeMethod('dismissSecurityCodeNotification', {
+        'docId': docId,
+        'markHandled': markHandledFlag,
+      });
+    } catch (_) {}
+  }
+
+  Future<bool> isChallengeStillPending(String docId) async {
+    try {
+      final url = Uri.parse('$_firestoreBase/$_collection/$docId');
+      final res = await http.get(url).timeout(const Duration(seconds: 6));
+      if (res.statusCode < 200 || res.statusCode >= 300) return false;
+      final doc = jsonDecode(res.body) as Map<String, dynamic>;
+      final fields = doc['fields'] as Map<String, dynamic>?;
+      final status = (fields?['status']?['stringValue'] as String?) ?? '';
+      return status == 'pending';
+    } catch (_) {
+      return true;
+    }
+  }
 
   Future<LoginChallenge?> fetchPendingChallenge(CloudUserProfile user) async {
     try {
@@ -80,6 +130,8 @@ class LoginChallengeService {
       }
 
       final rows = jsonDecode(response.body) as List<dynamic>;
+      LoginChallenge? newest;
+      DateTime? newestCreatedAt;
       for (final row in rows) {
         final doc =
             (row as Map<String, dynamic>)['document'] as Map<String, dynamic>?;
@@ -103,16 +155,25 @@ class LoginChallengeService {
 
         if (DateTime.now().isAfter(expiresAt)) continue;
 
-        return LoginChallenge(
-          docId: docId,
-          userId: userId,
-          code: code,
-          deviceName: deviceName,
-          status: status,
-          expiresAt: expiresAt,
-        );
+        final createdStr = (fields['createdAt']?['stringValue'] as String?) ?? '';
+        final createdAt = DateTime.tryParse(createdStr)?.toUtc() ??
+            DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
+        if (newest == null ||
+            newestCreatedAt == null ||
+            createdAt.isAfter(newestCreatedAt)) {
+          newestCreatedAt = createdAt;
+          newest = LoginChallenge(
+            docId: docId,
+            userId: userId,
+            code: code,
+            deviceName: deviceName,
+            status: status,
+            expiresAt: expiresAt,
+          );
+        }
       }
-      return null;
+      return newest;
     } catch (_) {
       return null;
     }
@@ -120,7 +181,7 @@ class LoginChallengeService {
 
   Future<bool> respondToChallenge(String docId, {required bool approve}) async {
     try {
-      _handledIds.add(docId);
+      await dismissNativePushNotification(docId, markHandledFlag: true);
       const mask = 'updateMask.fieldPaths=status&updateMask.fieldPaths=respondedAt';
       final url = Uri.parse('$_firestoreBase/$_collection/$docId?$mask');
       final res = await http

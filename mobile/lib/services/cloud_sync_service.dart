@@ -202,6 +202,7 @@ class CloudSyncService {
               await StorageService().reloadForActiveUser();
               await DownloadService().reloadForActiveUser();
               await ChristmasGiftService().reloadForActiveUser();
+              DeviceSessionService().registerCurrentSession(profile);
               pullFromCloud(profile.id);
             }
           }
@@ -262,6 +263,7 @@ class CloudSyncService {
     }
 
     if (restoredUser != null) {
+      DeviceSessionService().registerCurrentSession(restoredUser);
       pullFromCloud(restoredUser.id);
     }
   }

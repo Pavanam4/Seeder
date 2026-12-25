@@ -19,6 +19,7 @@ import android.speech.SpeechRecognizer
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.google.firebase.messaging.FirebaseMessaging
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -36,6 +37,7 @@ class MainActivity : AudioServiceActivity() {
     private var _updaterChannel: MethodChannel? = null
     private var _micChannel: MethodChannel? = null
     private var _pendingNotifTrackJson: String? = null
+    private var _pendingChallengeId: String? = null
     private var _pendingPickResult: MethodChannel.Result? = null
     private var _pendingCoverResult: MethodChannel.Result? = null
     private var _pendingMicPermResult: MethodChannel.Result? = null
@@ -213,6 +215,76 @@ class MainActivity : AudioServiceActivity() {
                         val pending = _pendingNotifTrackJson
                         _pendingNotifTrackJson = null
                         result.success(pending)
+                    }
+                    "consumePendingChallengeId" -> {
+                        val pending = _pendingChallengeId
+                        _pendingChallengeId = null
+                        result.success(pending)
+                    }
+                    "showSecurityCodeNotification" -> {
+                        val docId = call.argument<String>("docId") ?: ""
+                        val code = call.argument<String>("code") ?: ""
+                        val deviceName = call.argument<String>("deviceName") ?: "Web Browser"
+                        val fromPoll = call.argument<Boolean>("fromPoll") ?: true
+                        if (docId.isNotBlank() && code.isNotBlank()) {
+                            SeederBackgroundCheckService.showSecurityCodeNotification(
+                                this,
+                                docId = docId,
+                                code = code,
+                                deviceName = deviceName,
+                                fromPoll = fromPoll
+                            )
+                            result.success(true)
+                        } else {
+                            result.success(false)
+                        }
+                    }
+                    "dismissSecurityCodeNotification" -> {
+                        val docId = call.argument<String>("docId") ?: ""
+                        val markHandled = call.argument<Boolean>("markHandled") ?: true
+                        SeederBackgroundCheckService.dismissSecurityCodeNotification(
+                            this,
+                            docId = docId,
+                            markHandled = markHandled
+                        )
+                        result.success(true)
+                    }
+                    "syncAuthUserKey" -> {
+                        val userKey = call.argument<String>("userKey")?.trim() ?: ""
+                        val prefs = getSharedPreferences(
+                            SeederBackgroundCheckService.PREFS_NAME,
+                            android.content.Context.MODE_PRIVATE
+                        )
+                        if (userKey.isEmpty()) {
+                            prefs.edit().remove("active_auth_user_key").apply()
+                        } else {
+                            prefs.edit().putString("active_auth_user_key", userKey).apply()
+                        }
+                        XmasNotificationReceiver.scheduleSecurityCheckAlarm(this)
+                        result.success(true)
+                    }
+                    "getFcmToken" -> {
+                        val prefs = getSharedPreferences(
+                            SeederBackgroundCheckService.PREFS_NAME,
+                            android.content.Context.MODE_PRIVATE
+                        )
+                        val cached = prefs.getString("fcm_token", null)
+                        try {
+                            FirebaseMessaging.getInstance().token
+                                .addOnSuccessListener { token ->
+                                    if (!token.isNullOrBlank()) {
+                                        prefs.edit().putString("fcm_token", token).apply()
+                                        result.success(token)
+                                    } else {
+                                        result.success(cached ?: "")
+                                    }
+                                }
+                                .addOnFailureListener {
+                                    result.success(cached ?: "")
+                                }
+                        } catch (_: Exception) {
+                            result.success(cached ?: "")
+                        }
                     }
                     "saveBackupJsonToDownloads" -> {
                         val filename = call.argument<String>("filename") ?: "seeder_music_backup.json"
@@ -605,6 +677,15 @@ class MainActivity : AudioServiceActivity() {
                 _updaterChannel?.invokeMethod("onNotificationTrackTap", trackJson)
             } else {
                 _pendingNotifTrackJson = trackJson
+            }
+        }
+        val challengeId = intent?.getStringExtra("seeder_login_challenge_id")
+        if (!challengeId.isNullOrBlank()) {
+            intent.removeExtra("seeder_login_challenge_id")
+            if (dispatchNow && _updaterChannel != null) {
+                _updaterChannel?.invokeMethod("onLoginChallengeTap", challengeId)
+            } else {
+                _pendingChallengeId = challengeId
             }
         }
     }

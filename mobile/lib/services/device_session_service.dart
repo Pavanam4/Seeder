@@ -120,21 +120,34 @@ class DeviceSessionService {
       final now = DateTime.now().toUtc().toIso8601String();
       final url = Uri.parse('$_firestoreBase/$_sessionsCollection/$docId');
 
+      String fcmToken = '';
+      if (!kIsWeb && Platform.isAndroid) {
+        try {
+          await _platformChannel.invokeMethod('syncAuthUserKey', {'userKey': userId});
+        } catch (_) {}
+        try {
+          fcmToken = (await _platformChannel.invokeMethod<String>('getFcmToken'))?.trim() ?? '';
+        } catch (_) {}
+      }
+
+      final fields = <String, dynamic>{
+        'userId': {'stringValue': userId},
+        'deviceId': {'stringValue': deviceId},
+        'deviceName': {'stringValue': _localDeviceName()},
+        'platform': {'stringValue': 'android'},
+        'status': {'stringValue': 'active'},
+        'lastActive': {'stringValue': now},
+        'createdAt': {'stringValue': now},
+      };
+      if (fcmToken.isNotEmpty) {
+        fields['fcmToken'] = {'stringValue': fcmToken};
+      }
+
       await http
           .patch(
             url,
             headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'fields': {
-                'userId': {'stringValue': userId},
-                'deviceId': {'stringValue': deviceId},
-                'deviceName': {'stringValue': _localDeviceName()},
-                'platform': {'stringValue': 'android'},
-                'status': {'stringValue': 'active'},
-                'lastActive': {'stringValue': now},
-                'createdAt': {'stringValue': now},
-              },
-            }),
+            body: jsonEncode({'fields': fields}),
           )
           .timeout(const Duration(seconds: 8));
     } catch (_) {}
@@ -257,6 +270,11 @@ class DeviceSessionService {
 
   /// Marks this phone's own session as revoked on logout so web won't ask for a mobile code.
   Future<void> revokeCurrentSession(CloudUserProfile user) async {
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        await _platformChannel.invokeMethod('syncAuthUserKey', {'userKey': ''});
+      } catch (_) {}
+    }
     try {
       final deviceId = await getOrCreateDeviceId();
       final userId = _userKey(user);
