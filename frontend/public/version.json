@@ -1,7 +1,7 @@
 {
-  "version": "1.7.1",
-  "buildNumber": 13,
-  "sizeMB": "80.4 MB",
+  "version": "1.7.2",
+  "buildNumber": 14,
+  "sizeMB": "80.8 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Free-floating draggable Ramp speaker with press-and-hold vertical volume slider, redesigned Settings Theme Gift cards, and Christmas garland + snowfall decoration on the Login screen."
+  "notes": "Integrated YouTube-free podcast & video player, fixed podcast background audio playback, redesigned Continue with Email flow, animated login song collage, and reliable background notification delivery."
 }

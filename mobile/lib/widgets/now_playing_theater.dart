@@ -4,7 +4,6 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:audio_service/audio_service.dart';
-import 'package:webview_flutter/webview_flutter.dart';
 import '../theme/app_theme.dart';
 import '../models/track.dart';
 import '../services/audio_player_handler.dart';
@@ -14,6 +13,7 @@ import '../services/music_service.dart';
 import '../services/storage_service.dart';
 import 'add_to_playlist_sheet.dart';
 import 'connect_devices_sheet.dart';
+import 'seeder_native_video_player.dart';
 
 class NowPlayingTheater extends StatefulWidget {
   final AudioPlayerHandler audioHandler;
@@ -27,13 +27,11 @@ class NowPlayingTheater extends StatefulWidget {
 class _NowPlayingTheaterState extends State<NowPlayingTheater> {
   bool _showLyrics = false;
   bool _showVideo = false;
-  WebViewController? _webViewController;
+  SeederNativeVideoController? _videoController;
   String? _loadedVideoForId;
   bool _isLoadingVideo = false;
   String? _videoError;
   bool? _lastSyncedPlaying;
-  bool _videoRevealDone = false;
-  Timer? _videoRevealTimer;
   final StorageService _storageService = StorageService();
   final MusicService _musicService = MusicService();
   final LyricsService _lyricsService = LyricsService();
@@ -64,16 +62,11 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
   }
 
   void _disposeVideoController() {
-    _videoRevealTimer?.cancel();
-    _videoRevealTimer = null;
-    _videoRevealDone = false;
-    final c = _webViewController;
-    _webViewController = null;
+    final c = _videoController;
+    _videoController = null;
     _loadedVideoForId = null;
     _lastSyncedPlaying = null;
-    if (c != null) {
-      c.loadRequest(Uri.parse('about:blank')).catchError((_) {});
-    }
+    c?.dispose();
   }
 
   Future<void> _loadVideoForItem(MediaItem item) async {
@@ -82,7 +75,7 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
       if (mounted) setState(() => _showVideo = false);
       return;
     }
-    if (_loadedVideoForId == item.id && _webViewController != null) return;
+    if (_loadedVideoForId == item.id && _videoController != null) return;
     _disposeVideoController();
     _loadedVideoForId = item.id;
     if (mounted) {
@@ -93,12 +86,19 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
     }
 
     try {
+      final list = await _musicService
+          .getIntegratedVideoCandidates(
+            item.id,
+            fallbackQuery: '${item.title} ${item.artist ?? ''}',
+          )
+          .timeout(const Duration(seconds: 5), onTimeout: () => const []);
+      if (!mounted || !_showVideo || _loadedVideoForId != item.id) return;
       final ytId = await _musicService.resolveYoutubeVideoId(
         item.id,
         fallbackQuery: '${item.title} ${item.artist ?? ''}',
       );
       if (!mounted || !_showVideo || _loadedVideoForId != item.id) return;
-      if (ytId == null) {
+      if (list.isEmpty && ytId == null) {
         setState(() {
           _isLoadingVideo = false;
           _videoError = 'Video unavailable for this track.';
@@ -106,100 +106,27 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
         return;
       }
 
-      final startSec = widget.audioHandler.player.position.inSeconds;
+      final startMs = widget.audioHandler.player.position.inMilliseconds;
       final shouldPlay = widget.audioHandler.player.playing;
-      const appOrigin = 'https://seeder.play';
-      final html = '''
-<!DOCTYPE html>
-<html>
-<head>
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<meta name="referrer" content="strict-origin-when-cross-origin">
-<style>
-  html, body { margin: 0; padding: 0; background: #000; width: 100%; height: 100%; overflow: hidden; }
-  #wrap { position: fixed; inset: 0; overflow: hidden; background: #000; }
-  #ytplayer { width: 100%; height: 100%; border: 0; pointer-events: none; transform: scale(1.08); transform-origin: center center; }
-</style>
-</head>
-<body>
-  <div id="wrap"><div id="ytplayer"></div></div>
-  <script src="https://www.youtube.com/iframe_api"></script>
-  <script>
-    var player;
-    var pendingPlay = ${shouldPlay ? 'true' : 'false'};
-    var pendingSeek = $startSec;
+      final controller = SeederNativeVideoController();
+      await controller.loadCandidates(
+        candidates: list
+            .map((e) => SeederVideoCandidate(videoUrl: e.videoUrl.toString()))
+            .toList(),
+        fallbackYoutubeId: ytId,
+        muted: true,
+        startMs: startMs,
+        autoplay: shouldPlay,
+      );
 
-    function onYouTubeIframeAPIReady() {
-      player = new YT.Player('ytplayer', {
-        videoId: '$ytId',
-        host: 'https://www.youtube-nocookie.com',
-        playerVars: {
-          autoplay: ${shouldPlay ? 1 : 0},
-          mute: 1,
-          controls: 0,
-          disablekb: 1,
-          fs: 0,
-          rel: 0,
-          modestbranding: 1,
-          playsinline: 1,
-          iv_load_policy: 3,
-          start: $startSec,
-          origin: '$appOrigin'
-        },
-        events: {
-          onReady: function(e) {
-            try {
-              e.target.mute();
-              if (pendingSeek > 0) e.target.seekTo(pendingSeek, true);
-              if (pendingPlay) e.target.playVideo();
-            } catch (_) {}
-          }
-        }
-      });
-    }
-
-    function seederCmd(func, args) {
-      if (func === 'playVideo') pendingPlay = true;
-      if (func === 'pauseVideo') pendingPlay = false;
-      if (!player || typeof player[func] !== 'function') return;
-      try {
-        player[func].apply(player, args || []);
-      } catch (_) {}
-    }
-
-    function seederSeek(sec) {
-      pendingSeek = sec;
-      if (player && typeof player.seekTo === 'function') {
-        try { player.seekTo(sec, true); } catch (_) {}
+      if (!mounted || !_showVideo || _loadedVideoForId != item.id) {
+        controller.dispose();
+        return;
       }
-    }
-  </script>
-</body>
-</html>
-''';
-
-      final controller = WebViewController()
-        ..setJavaScriptMode(JavaScriptMode.unrestricted)
-        ..setBackgroundColor(Colors.black)
-        ..setUserAgent(
-          'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36',
-        )
-        ..loadHtmlString(html, baseUrl: appOrigin);
-
-      if (!mounted || !_showVideo || _loadedVideoForId != item.id) return;
-      _lastSyncedPlaying = widget.audioHandler.player.playing;
-      _videoRevealTimer?.cancel();
-      _videoRevealDone = false;
+      _lastSyncedPlaying = shouldPlay;
       setState(() {
-        _webViewController = controller;
+        _videoController = controller;
         _isLoadingVideo = false;
-      });
-      // Keep a sleek blurred cover preview over the WebView for the first 8s
-      // so YouTube's initial title/overlay fades out behind the blur.
-      _videoRevealTimer = Timer(const Duration(seconds: 8), () {
-        if (mounted && _showVideo && _loadedVideoForId == item.id) {
-          setState(() => _videoRevealDone = true);
-        }
       });
     } catch (_) {
       if (mounted && _loadedVideoForId == item.id) {
@@ -212,25 +139,20 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
   }
 
   void _syncVideoPlayback(bool isPlaying) {
-    final vc = _webViewController;
+    final vc = _videoController;
     if (vc == null || _lastSyncedPlaying == isPlaying) return;
     _lastSyncedPlaying = isPlaying;
-    vc.runJavaScript(isPlaying ? "seederCmd('playVideo');" : "seederCmd('pauseVideo');").catchError((_) {});
+    if (isPlaying) {
+      vc.play();
+    } else {
+      vc.pause();
+    }
   }
 
   void _seekVideoTo(double seconds) {
-    final vc = _webViewController;
+    final vc = _videoController;
     if (vc == null || !_showVideo) return;
-    _videoRevealTimer?.cancel();
-    if (mounted) {
-      setState(() => _videoRevealDone = false);
-    }
-    vc.runJavaScript('seederSeek(${seconds.floor()});').catchError((_) {});
-    _videoRevealTimer = Timer(const Duration(seconds: 7), () {
-      if (mounted && _showVideo) {
-        setState(() => _videoRevealDone = true);
-      }
-    });
+    vc.seekTo((seconds * 1000).round());
   }
 
   Widget _buildModeSwitcher(MediaItem mediaItem, {bool compact = false}) {
@@ -354,7 +276,7 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
       );
     }
 
-    if (_videoError != null || _webViewController == null) {
+    if (_videoError != null || _videoController == null) {
       return Container(
         width: double.infinity,
         decoration: BoxDecoration(
@@ -392,61 +314,10 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
         color: Colors.black,
         child: AspectRatio(
           aspectRatio: 16 / 9,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              IgnorePointer(
-                child: WebViewWidget(controller: _webViewController!),
-              ),
-              IgnorePointer(
-                ignoring: _videoRevealDone,
-                child: AnimatedOpacity(
-                  opacity: _videoRevealDone ? 0.0 : 1.0,
-                  duration: const Duration(milliseconds: 700),
-                  curve: Curves.easeOutCubic,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (mediaItem.artUri != null)
-                        CachedNetworkImage(
-                          imageUrl: mediaItem.artUri.toString(),
-                          fit: BoxFit.cover,
-                        ),
-                      BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                        child: Container(
-                          color: Colors.black.withValues(alpha: 0.38),
-                        ),
-                      ),
-                      const Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.4,
-                                color: Colors.white,
-                              ),
-                            ),
-                            SizedBox(height: 10),
-                            Text(
-                              'Preparing video...',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+          child: SeederNativeVideoPlayer(
+            controller: _videoController!,
+            posterUrl: mediaItem.artUri?.toString(),
+            showBuiltInControls: false,
           ),
         ),
       ),

@@ -263,6 +263,7 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       final fallbacks = await _musicService.getFallbackStreamCandidates(
         track.id,
         fallbackQuery: '${track.title} ${track.artist}',
+        allowCatalogFallback: !track.isPodcast,
       );
       if (_playGeneration != errorGen) return;
       for (final uri in fallbacks) {
@@ -372,12 +373,13 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
   }
 
   // Play a specific track with optional surrounding queue
-  Future<void> playTrack(MusicTrack track, [List<MusicTrack>? newQueue, Duration? initialPosition]) async {
+  Future<bool> playTrack(MusicTrack track, [List<MusicTrack>? newQueue, Duration? initialPosition]) async {
     final generation = ++_playGeneration;
     _isResolvingTrack = true;
     _lastFallbackRetryTrackId = null;
     final startPos = initialPosition ?? Duration.zero;
     _pendingResumePosition = null;
+    final allowCatalogFallback = !track.isPodcast;
 
     if (newQueue != null && newQueue.isNotEmpty) {
       _currentQueue = List.from(newQueue);
@@ -404,18 +406,18 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
         await _player.pause();
       } catch (_) {}
     });
-    if (_playGeneration != generation) return;
+    if (_playGeneration != generation) return false;
 
     // 0. Instant Offline Playback if track was downloaded locally (never touches network!)
     await DownloadService().init();
-    if (_playGeneration != generation) return;
+    if (_playGeneration != generation) return false;
     final localPath = DownloadService().getLocalPath(track.id);
     if (localPath != null) {
       try {
         final session = await AudioSession.instance;
         await session.setActive(true);
       } catch (_) {}
-      if (_playGeneration != generation) return;
+      if (_playGeneration != generation) return false;
       try {
         statusNotifier.value = null;
         final ok = await _runOnPlayer(() async {
@@ -426,7 +428,7 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           );
           return true;
         });
-        if (!ok || _playGeneration != generation) return;
+        if (!ok || _playGeneration != generation) return false;
         _isResolvingTrack = false;
         mediaItem.add(track.toMediaItem(streamUri: Uri.file(localPath)));
         if (GroupJamService().isHostSyncActive &&
@@ -438,11 +440,11 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           );
           if (leadMs > 0) {
             await Future.delayed(Duration(milliseconds: leadMs));
-            if (_playGeneration != generation) return;
+            if (_playGeneration != generation) return false;
           }
         }
         _player.play();
-        return;
+        return true;
       } catch (_) {}
     }
 
@@ -450,25 +452,28 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       final session = await AudioSession.instance;
       await session.setActive(true);
     } catch (_) {}
-    if (_playGeneration != generation) return;
+    if (_playGeneration != generation) return false;
 
     // Extract playable audio stream candidates and try until one loads
     final candidates = await _musicService.getAudioStreamCandidates(
       track.id,
       fallbackQuery: '${track.title} ${track.artist}',
+      allowCatalogFallback: allowCatalogFallback,
     );
 
-    if (_playGeneration != generation) return;
+    if (_playGeneration != generation) return false;
     if (candidates.isEmpty) {
       debugPrint('[SEEDER_AUDIO] no candidates for ${track.id}');
       _isResolvingTrack = false;
       final online = await _hasInternet();
-      if (_playGeneration != generation) return;
+      if (_playGeneration != generation) return false;
       statusNotifier.value = online
-          ? 'Could not load this song right now. Try another track.'
+          ? (track.isPodcast
+              ? 'Could not load podcast audio right now.'
+              : 'Could not load this song right now. Try another track.')
           : 'Network error — no internet connection. Try your Downloaded Songs.';
       _emitCurrentState();
-      return;
+      return false;
     }
 
     Future<bool> tryPlayCandidates(List<Uri> uris) async {
@@ -477,7 +482,8 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
       for (int i = 0; i < uris.length; i++) {
         final streamUri = uris[i];
         if (_playGeneration != generation) return true;
-        if (failedHosts.contains(streamUri.host)) {
+        if (streamUri.host.contains('googlevideo.com') &&
+            failedHosts.contains(streamUri.host)) {
           debugPrint('[SEEDER_AUDIO] skipping cached failed host=${streamUri.host} (#$i)');
           continue;
         }
@@ -486,7 +492,9 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           final reachable = await _preflightStreamUrl(streamUri);
           if (_playGeneration != generation) return true;
           if (!reachable) {
-            failedHosts.add(streamUri.host);
+            if (streamUri.host.contains('googlevideo.com')) {
+              failedHosts.add(streamUri.host);
+            }
             continue;
           }
 
@@ -528,38 +536,44 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
           return true;
         } catch (e) {
           debugPrint('[SEEDER_AUDIO] candidate #$i FAILED: $e');
-          failedHosts.add(streamUri.host);
+          if (streamUri.host.contains('googlevideo.com')) {
+            failedHosts.add(streamUri.host);
+          }
         }
       }
       return false;
     }
 
-    if (await tryPlayCandidates(candidates)) return;
+    if (await tryPlayCandidates(candidates)) return true;
 
     // Primary candidates all failed (e.g. 403 on googlevideo): invalidate cache & try fallbacks
-    if (_playGeneration != generation) return;
+    if (_playGeneration != generation) return false;
     _musicService.invalidateStreamCache(track.id);
     final fallbackCandidates = await _musicService.getFallbackStreamCandidates(
       track.id,
       fallbackQuery: '${track.title} ${track.artist}',
+      allowCatalogFallback: allowCatalogFallback,
     );
-    if (_playGeneration != generation) return;
+    if (_playGeneration != generation) return false;
     if (fallbackCandidates.isNotEmpty && await tryPlayCandidates(fallbackCandidates)) {
-      return;
+      return true;
     }
 
     if (_playGeneration == generation) {
       _isResolvingTrack = false;
       final online = await _hasInternet();
-      if (_playGeneration != generation) return;
+      if (_playGeneration != generation) return false;
       statusNotifier.value = online
-          ? 'Could not load this song right now. Try another track.'
+          ? (track.isPodcast
+              ? 'Could not load podcast audio right now.'
+              : 'Could not load this song right now. Try another track.')
           : 'Network error — no internet connection. Try your Downloaded Songs.';
       try {
         await _player.stop();
       } catch (_) {}
       _emitCurrentState();
     }
+    return false;
   }
 
   Future<bool> _prepareAndPrewarmGuestSource(
@@ -797,11 +811,13 @@ class AudioPlayerHandler extends BaseAudioHandler with QueueHandler, SeekHandler
     final seed = currentTrack;
     if (seed != null) {
       try {
-        var related = await _musicService.getRelatedTracks(seed, limit: 15);
+        var related = seed.isPodcast
+            ? await _musicService.searchPodcasts('${seed.artist} podcast', limit: 8)
+            : await _musicService.getRelatedTracks(seed, limit: 15);
         related = related
             .where((t) => !_currentQueue.any((q) => _musicService.isSameSong(q, t)))
             .toList();
-        if (related.isEmpty) {
+        if (related.isEmpty && !seed.isPodcast) {
           related = (await _musicService.getMadeForYouFeed())
               .where((t) => !_currentQueue.any((q) => _musicService.isSameSong(q, t)))
               .toList();

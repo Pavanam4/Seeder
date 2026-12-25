@@ -25,6 +25,11 @@ class MusicTrack {
     this.source = 'ytmusic',
   });
 
+  bool get isPodcast =>
+      source == 'podcast' ||
+      album.toLowerCase() == 'podcast' ||
+      durationSeconds >= 900;
+
   factory MusicTrack.fromJson(Map<String, dynamic> json) {
     final id = (json['id'] ?? '').toString();
     final rawDuration = json['durationSeconds'];

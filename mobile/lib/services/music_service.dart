@@ -874,7 +874,21 @@ class MusicService {
             ? '$lang ${query.trim()} podcast'
             : query.trim());
     final raw = await search(q, limit: limit);
-    return raw.where((t) => t.id.length == 11).toList();
+    return raw
+        .where((t) => t.id.length == 11)
+        .map((t) => MusicTrack(
+              id: t.id,
+              title: t.title,
+              artist: t.artist,
+              album: 'Podcast',
+              duration: t.duration,
+              durationSeconds: t.durationSeconds,
+              thumbnailUrl: t.thumbnailUrl,
+              youtubeUrl: t.youtubeUrl,
+              isEmbeddableCandidate: t.isEmbeddableCandidate,
+              source: 'podcast',
+            ))
+        .toList();
   }
 
   Future<List<MusicTrack>> _getItunesTopCharts() async {
@@ -1124,9 +1138,371 @@ class MusicService {
     return null;
   }
 
-  /// Extract candidate playable audio stream URLs for ExoPlayer (with 20m cache)
-  Future<List<Uri>> getAudioStreamCandidates(String videoId, {String? fallbackQuery}) async {
-    final cacheKey = '$videoId|${fallbackQuery ?? ''}';
+  Uri _resolveHostUri(String host, String rawUrl) {
+    final full = rawUrl.startsWith('http') ? rawUrl : '$host$rawUrl';
+    return Uri.parse(full);
+  }
+
+  Future<bool> _probeStreamUrl(Uri uri) async {
+    final client = http.Client();
+    try {
+      final req = http.Request('GET', uri);
+      req.headers['Range'] = 'bytes=0-1024';
+      req.headers['User-Agent'] =
+          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36';
+      final res = await client.send(req).timeout(const Duration(seconds: 4));
+      await res.stream.drain<void>().catchError((_) {});
+      return res.statusCode == 200 || res.statusCode == 206;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<List<Uri>> _extractInvidiousAudioFromHost(
+    String host,
+    String targetId,
+  ) async {
+    final quality = AppSettingsService().streamingQualityNotifier.value;
+    final out = <Uri>[];
+    try {
+      final res = await http
+          .get(Uri.parse('$host/api/v1/videos/$targetId?local=true'))
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        final adaptive = data['adaptiveFormats'] as List? ?? [];
+        final audioList = adaptive
+            .where((f) => (f['type'] as String? ?? '').startsWith('audio/'))
+            .toList();
+        audioList.sort((a, b) {
+          final aMp4 = (a['type'] as String? ?? '').contains('audio/mp4') ? 1 : 0;
+          final bMp4 = (b['type'] as String? ?? '').contains('audio/mp4') ? 1 : 0;
+          if (aMp4 != bMp4) return bMp4.compareTo(aMp4);
+          final ab = int.tryParse(a['bitrate']?.toString() ?? '') ?? 0;
+          final bb = int.tryParse(b['bitrate']?.toString() ?? '') ?? 0;
+          return quality == StreamingQuality.low ? ab.compareTo(bb) : bb.compareTo(ab);
+        });
+        for (final f in audioList.take(3)) {
+          final raw = f['url']?.toString() ?? '';
+          if (raw.isNotEmpty) {
+            final uri = _resolveHostUri(host, raw);
+            if (!out.contains(uri)) out.add(uri);
+          }
+        }
+      }
+    } catch (_) {}
+
+    // Always append/probe direct Invidious local=true audio itags (works even when adaptiveFormats is empty)
+    final probeItags = quality == StreamingQuality.low ? [139, 140] : [140, 139];
+    final probed = await Future.wait(
+      probeItags.map((itag) async {
+        final uri = Uri.parse('$host/latest_version?id=$targetId&itag=$itag&local=true');
+        return await _probeStreamUrl(uri) ? uri : null;
+      }),
+    );
+    for (final uri in probed) {
+      if (uri != null && !out.contains(uri)) out.add(uri);
+    }
+
+    // Filter adaptive candidates down to confirmed reachable URLs when needed
+    if (out.isEmpty) return const [];
+    final verified = <Uri>[];
+    for (final u in out) {
+      if (u.path.endsWith('/latest_version') || await _probeStreamUrl(u)) {
+        verified.add(u);
+      }
+    }
+    return verified;
+  }
+
+  Future<List<({Uri videoUrl, Uri? audioUrl})>?> _extractInvidiousVideoFromHost(
+    String host,
+    String targetId,
+  ) async {
+    final quality = AppSettingsService().streamingQualityNotifier.value;
+    final muxedOut = <({Uri videoUrl, Uri? audioUrl})>[];
+    final vList = <Uri>[];
+    final aList = <Uri>[];
+
+    try {
+      final res = await http
+          .get(Uri.parse('$host/api/v1/videos/$targetId?local=true'))
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body);
+        final formats = (data['formatStreams'] as List? ?? [])
+            .where((f) =>
+                (f['type']?.toString() ?? '').contains('mp4') &&
+                (f['url']?.toString() ?? '').isNotEmpty)
+            .toList();
+        for (final f in formats) {
+          muxedOut.add((
+            videoUrl: _resolveHostUri(host, f['url'].toString()),
+            audioUrl: null,
+          ));
+        }
+
+        final adaptive = data['adaptiveFormats'] as List? ?? [];
+        final videos = adaptive.where((f) {
+          final t = f['type']?.toString() ?? '';
+          final u = f['url']?.toString() ?? '';
+          return t.contains('video/mp4') && u.isNotEmpty;
+        }).toList();
+
+        videos.sort((a, b) {
+          final aAvc = (a['type']?.toString() ?? '').contains('avc1') ? 1 : 0;
+          final bAvc = (b['type']?.toString() ?? '').contains('avc1') ? 1 : 0;
+          if (aAvc != bAvc) return bAvc.compareTo(aAvc);
+          int resNum(dynamic q) =>
+              int.tryParse(RegExp(r'(\d+)').firstMatch(q?.toString() ?? '')?.group(1) ?? '') ?? 0;
+          final ar = resNum(a['qualityLabel'] ?? a['resolution']);
+          final br = resNum(b['qualityLabel'] ?? b['resolution']);
+          if (quality == StreamingQuality.high) {
+            final aOk = ar <= 720 ? 1 : 0;
+            final bOk = br <= 720 ? 1 : 0;
+            if (aOk != bOk) return bOk.compareTo(aOk);
+            return br.compareTo(ar);
+          }
+          // Prefer crisp 360p-480p for fast smooth playback
+          final aTarget = (ar >= 360 && ar <= 480) ? 1 : 0;
+          final bTarget = (br >= 360 && br <= 480) ? 1 : 0;
+          if (aTarget != bTarget) return bTarget.compareTo(aTarget);
+          return br.compareTo(ar);
+        });
+
+        for (final v in videos.take(3)) {
+          vList.add(_resolveHostUri(host, v['url'].toString()));
+        }
+
+        final audios = adaptive.where((f) {
+          final t = f['type']?.toString() ?? '';
+          final u = f['url']?.toString() ?? '';
+          return t.contains('audio/mp4') && u.isNotEmpty;
+        }).toList();
+        audios.sort((a, b) {
+          final ab = int.tryParse(a['bitrate']?.toString() ?? '') ?? 0;
+          final bb = int.tryParse(b['bitrate']?.toString() ?? '') ?? 0;
+          return bb.compareTo(ab);
+        });
+        for (final a in audios.take(2)) {
+          aList.add(_resolveHostUri(host, a['url'].toString()));
+        }
+      }
+    } catch (_) {}
+
+    // If adaptiveFormats had gaps or was empty, probe direct local=true itags in parallel
+    final vItags = quality == StreamingQuality.high ? [136, 135, 134, 133] : [135, 134, 133];
+    const aItags = [140, 139];
+
+    Uri? verifiedVideo;
+    for (final v in vList) {
+      if (await _probeStreamUrl(v)) {
+        verifiedVideo = v;
+        break;
+      }
+    }
+    if (verifiedVideo == null) {
+      final vProbed = await Future.wait(
+        vItags.map((itag) async {
+          final uri = Uri.parse('$host/latest_version?id=$targetId&itag=$itag&local=true');
+          return await _probeStreamUrl(uri) ? uri : null;
+        }),
+      );
+      for (final uri in vProbed) {
+        if (uri != null) {
+          verifiedVideo = uri;
+          break;
+        }
+      }
+    }
+
+    Uri? verifiedAudio;
+    for (final a in aList) {
+      if (await _probeStreamUrl(a)) {
+        verifiedAudio = a;
+        break;
+      }
+    }
+    if (verifiedAudio == null && verifiedVideo != null) {
+      final aProbed = await Future.wait(
+        aItags.map((itag) async {
+          final uri = Uri.parse('$host/latest_version?id=$targetId&itag=$itag&local=true');
+          return await _probeStreamUrl(uri) ? uri : null;
+        }),
+      );
+      for (final uri in aProbed) {
+        if (uri != null) {
+          verifiedAudio = uri;
+          break;
+        }
+      }
+    }
+
+    final results = <({Uri videoUrl, Uri? audioUrl})>[];
+    if (verifiedVideo != null && verifiedAudio != null) {
+      results.add((videoUrl: verifiedVideo, audioUrl: verifiedAudio));
+    }
+    for (final m in muxedOut) {
+      if (await _probeStreamUrl(m.videoUrl)) {
+        results.add(m);
+        break;
+      }
+    }
+    return results.isNotEmpty ? results : null;
+  }
+
+  /// Extracts ranked native playable video + audio URL candidates for Seeder's
+  /// integrated Media3 ExoPlayer (races all sources in parallel with _raceForFirst).
+  Future<List<({Uri videoUrl, Uri? audioUrl})>> getIntegratedVideoCandidates(
+    String videoId, {
+    String? fallbackQuery,
+  }) async {
+    Future<List<({Uri videoUrl, Uri? audioUrl})>> tryExtractAll(String targetId) async {
+      final quality = AppSettingsService().streamingQualityNotifier.value;
+
+      Future<List<({Uri videoUrl, Uri? audioUrl})>?> extractFromClient(
+        yt.YoutubeApiClient client,
+      ) async {
+        try {
+          final manifest = await _ytExplode.videos.streamsClient
+              .getManifest(targetId, ytClients: [client], requireWatchPage: false)
+              .timeout(const Duration(seconds: 7));
+          final out = <({Uri videoUrl, Uri? audioUrl})>[];
+
+          // 1. Progressive muxed MP4 FIRST (single HTTP connection, audio+video together)
+          if (manifest.muxed.isNotEmpty) {
+            final sortedMuxed = manifest.muxed.toList()
+              ..sort((a, b) => quality == StreamingQuality.high
+                  ? b.bitrate.bitsPerSecond.compareTo(a.bitrate.bitsPerSecond)
+                  : a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond));
+            for (final m in sortedMuxed) {
+              out.add((videoUrl: m.url, audioUrl: null));
+            }
+          }
+
+          // 2. Adaptive MP4 video (<=720p) paired with M4A/MP4 audio fallback
+          final mp4Videos = manifest.videoOnly
+              .where((s) => s.container.name.toLowerCase() == 'mp4')
+              .toList();
+          final mp4Audios = manifest.audioOnly
+              .where((s) =>
+                  s.container.name.toLowerCase() == 'mp4' ||
+                  s.codec.mimeType.contains('mp4'))
+              .toList();
+          final audios = mp4Audios.isNotEmpty ? mp4Audios : manifest.audioOnly.toList();
+
+          if (mp4Videos.isNotEmpty && audios.isNotEmpty) {
+            mp4Videos.sort((a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond));
+            audios.sort((a, b) => a.bitrate.bitsPerSecond.compareTo(b.bitrate.bitsPerSecond));
+            final chosenAudio = audios.last;
+            if (quality == StreamingQuality.high) {
+              final hd = mp4Videos.where((s) => s.videoResolution.height <= 720).toList();
+              final chosenVideo = hd.isNotEmpty ? hd.last : mp4Videos.last;
+              out.add((videoUrl: chosenVideo.url, audioUrl: chosenAudio.url));
+            } else {
+              final sd = mp4Videos.where((s) => s.videoResolution.height >= 360).toList();
+              final chosenVideo = sd.isNotEmpty ? sd.first : mp4Videos.first;
+              out.add((videoUrl: chosenVideo.url, audioUrl: chosenAudio.url));
+            }
+          }
+
+          return out.isNotEmpty ? out : null;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      final raceTasks = <Future<List<({Uri videoUrl, Uri? audioUrl})>?>>[
+        extractFromClient(yt.YoutubeApiClient.androidSdkless),
+        extractFromClient(yt.YoutubeApiClient.androidVr),
+        extractFromClient(yt.YoutubeApiClient.ios),
+        extractFromClient(yt.YoutubeApiClient.android),
+        extractFromClient(yt.YoutubeApiClient.tv),
+        () async {
+          try {
+            final hls = await _ytExplode.videos.streamsClient
+                .getHttpLiveStreamUrl(yt.VideoId(targetId))
+                .timeout(const Duration(seconds: 7));
+            if (hls.isNotEmpty) {
+              return [(videoUrl: Uri.parse(hls), audioUrl: null)];
+            }
+          } catch (_) {}
+          return null;
+        }(),
+      ];
+
+      for (final host in _invidiousHosts) {
+        raceTasks.add(_extractInvidiousVideoFromHost(host, targetId));
+      }
+
+      for (final host in _pipedHosts) {
+        raceTasks.add(() async {
+          try {
+            final res = await http
+                .get(Uri.parse('$host/streams/$targetId'))
+                .timeout(const Duration(seconds: 6));
+            if (res.statusCode != 200) return null;
+            final data = jsonDecode(res.body);
+            final out = <({Uri videoUrl, Uri? audioUrl})>[];
+            final hls = data['hls']?.toString() ?? '';
+            if (hls.isNotEmpty) {
+              out.add((videoUrl: Uri.parse(hls), audioUrl: null));
+            }
+            final vStreams = (data['videoStreams'] as List? ?? [])
+                .where((v) =>
+                    (v['mimeType']?.toString() ?? '').contains('mp4') &&
+                    v['videoOnly'] == false &&
+                    (v['url']?.toString() ?? '').isNotEmpty)
+                .toList();
+            for (final v in vStreams) {
+              out.add((videoUrl: Uri.parse(v['url'].toString()), audioUrl: null));
+            }
+            return out.isNotEmpty ? out : null;
+          } catch (_) {
+            return null;
+          }
+        }());
+      }
+
+      final winner = await _raceForFirst(raceTasks);
+      return winner ?? const [];
+    }
+
+    if (videoId.length == 11) {
+      final direct = await tryExtractAll(videoId);
+      if (direct.isNotEmpty) return direct;
+    }
+    final query = (fallbackQuery != null && fallbackQuery.trim().isNotEmpty)
+        ? fallbackQuery.trim()
+        : videoId;
+    final searchResult = await search(query, limit: 3);
+    for (final t in searchResult.where((x) => x.id.length == 11 && x.id != videoId).take(2)) {
+      final resolved = await tryExtractAll(t.id);
+      if (resolved.isNotEmpty) return resolved;
+    }
+    return const [];
+  }
+
+  /// Convenience wrapper returning first working integrated video source.
+  Future<({Uri videoUrl, Uri? audioUrl})?> getIntegratedVideoSources(
+    String videoId, {
+    String? fallbackQuery,
+  }) async {
+    final list = await getIntegratedVideoCandidates(videoId, fallbackQuery: fallbackQuery);
+    return list.isNotEmpty ? list.first : null;
+  }
+
+  /// Extract candidate playable audio stream URLs for ExoPlayer (with 20m cache).
+  /// Set [allowCatalogFallback] to false for podcasts/long-form videos so they
+  /// never substitute an unrelated JioSaavn song if YouTube streams fail.
+  Future<List<Uri>> getAudioStreamCandidates(
+    String videoId, {
+    String? fallbackQuery,
+    bool allowCatalogFallback = true,
+  }) async {
+    final cacheKey = '$videoId|${fallbackQuery ?? ''}|${allowCatalogFallback ? 1 : 0}';
     final cached = _streamCache[cacheKey];
     if (cached != null && DateTime.now().difference(cached.cachedAt).inMinutes < 20) {
       return cached.urls;
@@ -1135,7 +1511,11 @@ class MusicService {
     final existing = _inFlightStreams[cacheKey];
     if (existing != null) return existing;
 
-    final future = _fetchAudioStreamCandidates(videoId, fallbackQuery: fallbackQuery).then((urls) {
+    final future = _fetchAudioStreamCandidates(
+      videoId,
+      fallbackQuery: fallbackQuery,
+      allowCatalogFallback: allowCatalogFallback,
+    ).then((urls) {
       if (urls.isNotEmpty) {
         _streamCache[cacheKey] = (urls: urls, cachedAt: DateTime.now());
       }
@@ -1150,7 +1530,11 @@ class MusicService {
     return future;
   }
 
-  Future<List<Uri>> _fetchAudioStreamCandidates(String videoId, {String? fallbackQuery}) async {
+  Future<List<Uri>> _fetchAudioStreamCandidates(
+    String videoId, {
+    String? fallbackQuery,
+    bool allowCatalogFallback = true,
+  }) async {
     final candidates = <Uri>[];
     String targetId = videoId;
     if (videoId.length != 11) {
@@ -1162,11 +1546,15 @@ class MusicService {
       if (ytMatch.isNotEmpty) {
         targetId = ytMatch.first.id;
       } else {
-        return getFallbackStreamCandidates(videoId, fallbackQuery: fallbackQuery);
+        return getFallbackStreamCandidates(
+          videoId,
+          fallbackQuery: fallbackQuery,
+          allowCatalogFallback: allowCatalogFallback,
+        );
       }
     }
 
-    // 1. Primary: Race AndroidVR, iOS, and Android clients with Future.any (returns on FIRST success!)
+    // 1. Primary: Race Android clients with Future.any (returns on FIRST success!)
     Future<List<Uri>> extractWithClients(List<yt.YoutubeApiClient> clients) async {
       final manifest = await _ytExplode.videos.streamsClient
           .getManifest(
@@ -1177,8 +1565,6 @@ class MusicService {
           .timeout(const Duration(seconds: 5));
       final urls = <Uri>[];
       final quality = AppSettingsService().streamingQualityNotifier.value;
-      // Use progressive muxed MP4 first (most reliable on ExoPlayer), picking
-      // bitrate according to the user's Streaming Quality setting.
       if (manifest.muxed.isNotEmpty) {
         final muxedList = manifest.muxed.toList()
           ..sort((a, b) => quality == StreamingQuality.high
@@ -1220,11 +1606,12 @@ class MusicService {
       return urls;
     }
 
-    // 1. Primary: Race all working audio extractors in parallel (returns on FIRST success;
-    //    rejections from blocked/dead hosts never cancel the other in-flight requests!)
     final raceTasks = <Future<List<Uri>?>>[];
 
     if (targetId.length == 11) {
+      raceTasks.add(
+        extractWithClients([yt.YoutubeApiClient.androidSdkless]).then<List<Uri>?>((u) => u.isNotEmpty ? u : null),
+      );
       raceTasks.add(
         extractWithClients([yt.YoutubeApiClient.androidVr]).then<List<Uri>?>((u) => u.isNotEmpty ? u : null),
       );
@@ -1235,35 +1622,14 @@ class MusicService {
         extractWithClients([yt.YoutubeApiClient.android]).then<List<Uri>?>((u) => u.isNotEmpty ? u : null),
       );
 
-      // Working Invidious cluster in parallel
       for (final host in _invidiousHosts) {
-        raceTasks.add(() async {
-          final res = await http
-              .get(Uri.parse('$host/api/v1/videos/$targetId'))
-              .timeout(const Duration(seconds: 6));
-          if (res.statusCode != 200) return null;
-          final data = jsonDecode(res.body);
-          final adaptive = data['adaptiveFormats'] as List? ?? [];
-          final audioList = adaptive
-              .where((f) => (f['type'] as String? ?? '').startsWith('audio/'))
-              .toList();
-          if (audioList.isEmpty) return null;
-          final quality = AppSettingsService().streamingQualityNotifier.value;
-          audioList.sort((a, b) => quality == StreamingQuality.low
-              ? (a['bitrate'] as int? ?? 0).compareTo(b['bitrate'] as int? ?? 0)
-              : (b['bitrate'] as int? ?? 0).compareTo(a['bitrate'] as int? ?? 0));
-          final urls = audioList
-              .map((f) => f['url']?.toString() ?? '')
-              .where((u) => u.isNotEmpty)
-              .map(Uri.parse)
-              .toList();
-          return urls.isNotEmpty ? urls : null;
-        }());
+        raceTasks.add(
+          _extractInvidiousAudioFromHost(host, targetId).then<List<Uri>?>((u) => u.isNotEmpty ? u : null),
+        );
       }
     }
 
-    // JioSaavn direct AAC/MP4 stream resolver in parallel (fast ~0.8-2.5s, respects quality setting)
-    if (fallbackQuery != null && fallbackQuery.trim().isNotEmpty) {
+    if (allowCatalogFallback && fallbackQuery != null && fallbackQuery.trim().isNotEmpty) {
       raceTasks.add(
         _fetchJioSaavnCandidates(fallbackQuery).then<List<Uri>?>((u) => u.isNotEmpty ? u : null),
       );
@@ -1274,18 +1640,25 @@ class MusicService {
       candidates.addAll(fastest);
     }
 
-    // 2. If primary race produced nothing, run fallback sweep (Piped / Invidious / JioSaavn)
     if (candidates.isEmpty) {
       candidates.addAll(
-        await getFallbackStreamCandidates(targetId, fallbackQuery: fallbackQuery),
+        await getFallbackStreamCandidates(
+          targetId,
+          fallbackQuery: fallbackQuery,
+          allowCatalogFallback: allowCatalogFallback,
+        ),
       );
     }
 
     return candidates;
   }
 
-  /// Fallback stream extractor (Piped + Invidious + JioSaavn) used when primary streams fail or 403
-  Future<List<Uri>> getFallbackStreamCandidates(String videoId, {String? fallbackQuery}) async {
+  /// Fallback stream extractor (Invidious local + Piped + optional JioSaavn)
+  Future<List<Uri>> getFallbackStreamCandidates(
+    String videoId, {
+    String? fallbackQuery,
+    bool allowCatalogFallback = true,
+  }) async {
     final candidates = <Uri>[];
     String targetId = videoId;
 
@@ -1299,10 +1672,9 @@ class MusicService {
       } catch (_) {}
     }
 
-    // Run JioSaavn first/in parallel with Piped & Invidious using safe _raceForFirst
     final fallbackTasks = <Future<List<Uri>?>>[];
 
-    if (fallbackQuery != null && fallbackQuery.trim().isNotEmpty) {
+    if (allowCatalogFallback && fallbackQuery != null && fallbackQuery.trim().isNotEmpty) {
       fallbackTasks.add(
         _fetchJioSaavnCandidates(fallbackQuery).then<List<Uri>?>((u) => u.isNotEmpty ? u : null),
       );
@@ -1310,25 +1682,9 @@ class MusicService {
 
     if (targetId.length == 11) {
       for (final host in _invidiousHosts) {
-        fallbackTasks.add(() async {
-          final res = await http
-              .get(Uri.parse('$host/api/v1/videos/$targetId'))
-              .timeout(const Duration(seconds: 6));
-          if (res.statusCode != 200) return null;
-          final data = jsonDecode(res.body);
-          final adaptive = data['adaptiveFormats'] as List? ?? [];
-          final audioList = adaptive
-              .where((f) => (f['type'] as String? ?? '').startsWith('audio/'))
-              .toList();
-          if (audioList.isEmpty) return null;
-          audioList.sort((a, b) => (b['bitrate'] as int? ?? 0).compareTo(a['bitrate'] as int? ?? 0));
-          final urls = audioList
-              .map((f) => f['url']?.toString() ?? '')
-              .where((u) => u.isNotEmpty)
-              .map(Uri.parse)
-              .toList();
-          return urls.isNotEmpty ? urls : null;
-        }());
+        fallbackTasks.add(
+          _extractInvidiousAudioFromHost(host, targetId).then<List<Uri>?>((u) => u.isNotEmpty ? u : null),
+        );
       }
 
       for (final host in _pipedHosts) {
@@ -1357,8 +1713,7 @@ class MusicService {
       }
     }
 
-    // Extra direct JioSaavn retry if first sweep came up empty
-    if (candidates.isEmpty && fallbackQuery != null && fallbackQuery.trim().isNotEmpty) {
+    if (allowCatalogFallback && candidates.isEmpty && fallbackQuery != null && fallbackQuery.trim().isNotEmpty) {
       try {
         final saavnUrls = await _fetchJioSaavnCandidates(fallbackQuery);
         for (final uri in saavnUrls) {

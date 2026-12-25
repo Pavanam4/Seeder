@@ -50,6 +50,10 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "com.seeder.seeder_player/native_video",
+            SeederVideoViewFactory(flutterEngine.dartExecutor.binaryMessenger)
+        )
         val micChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.seeder.seeder_player/mic_finder")
         _micChannel = micChannel
         micChannel.setMethodCallHandler { call, result ->
@@ -414,6 +418,17 @@ class MainActivity : AudioServiceActivity() {
                         XmasNotificationReceiver.scheduleMidnightAlarm(this, date, time)
                         result.success(true)
                     }
+                    "rescheduleBackgroundServices" -> {
+                        SeederBackgroundCheckService.schedule(this)
+                        XmasNotificationReceiver.schedulePeriodicBgAlarm(this)
+                        XmasNotificationReceiver.scheduleSecurityCheckAlarm(this)
+                        Thread {
+                            try {
+                                SeederBackgroundCheckService.runBackgroundCheckSync(this)
+                            } catch (_: Exception) {}
+                        }.start()
+                        result.success(true)
+                    }
                     "updateWidget" -> {
                         val title = call.argument<String>("title") ?: "Seeder Music"
                         val artist = call.argument<String>("artist") ?: "Tap to open player"
@@ -442,6 +457,47 @@ class MainActivity : AudioServiceActivity() {
                             )
                         }
                         result.success(true)
+                    }
+                    "isBatteryOptimizationIgnored" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            try {
+                                val pm = getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+                                result.success(pm.isIgnoringBatteryOptimizations(packageName))
+                            } catch (_: Exception) {
+                                result.success(true)
+                            }
+                        } else {
+                            result.success(true)
+                        }
+                    }
+                    "requestIgnoreBatteryOptimizations" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            try {
+                                val intent = Intent(
+                                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:$packageName")
+                                ).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(intent)
+                                result.success(true)
+                            } catch (_: Exception) {
+                                try {
+                                    val fallback = Intent(
+                                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:$packageName")
+                                    ).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    startActivity(fallback)
+                                    result.success(true)
+                                } catch (e: Exception) {
+                                    result.error("BATTERY_SETTINGS_FAILED", e.message, null)
+                                }
+                            }
+                        } else {
+                            result.success(true)
+                        }
                     }
                     "getAndroidId" -> {
                         try {

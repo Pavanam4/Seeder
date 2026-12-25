@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
-import 'package:webview_flutter/webview_flutter.dart';
+import 'package:flutter/services.dart';
 import '../models/track.dart';
 import '../services/audio_player_handler.dart';
+import '../services/music_service.dart';
 import '../theme/app_theme.dart';
+import 'seeder_native_video_player.dart';
 
-/// Video-first Podcast / Interview player (optimized for Mobile & Car Mode landscape)
+/// Integrated Seeder Podcast & Interview Player using native Media3 ExoPlayer
+/// with custom Seeder controls and zero external YouTube thumbnails or branding.
 class PodcastPlayerSheet extends StatefulWidget {
   final MusicTrack podcast;
   final AudioPlayerHandler audioHandler;
@@ -21,53 +24,57 @@ class PodcastPlayerSheet extends StatefulWidget {
 
 class _PodcastPlayerSheetState extends State<PodcastPlayerSheet>
     with WidgetsBindingObserver {
-  late final WebViewController _controller;
+  final MusicService _musicService = MusicService();
+  final SeederNativeVideoController _videoCtrl = SeederNativeVideoController();
   bool _handedOffToBg = false;
+  bool _isFullscreen = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Pause background music so podcast video audio plays cleanly without overlap
     widget.audioHandler.pause();
+    _loadEpisodeStream();
+  }
 
-    final ytId = widget.podcast.id;
-    const appOrigin = 'https://seeder.play';
-    final html = '''
-<!DOCTYPE html>
-<html>
-<head>
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<meta name="referrer" content="strict-origin-when-cross-origin">
-<style>
-  html, body { margin: 0; padding: 0; background: #000; width: 100%; height: 100%; overflow: hidden; }
-  iframe { width: 100%; height: 100%; border: 0; }
-</style>
-</head>
-<body>
-  <iframe
-    referrerpolicy="strict-origin-when-cross-origin"
-    src="https://www.youtube-nocookie.com/embed/$ytId?autoplay=1&playsinline=1&controls=1&rel=0&modestbranding=1&origin=$appOrigin"
-    allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-    allowfullscreen>
-  </iframe>
-</body>
-</html>
-''';
-
-    _controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(Colors.black)
-      ..setUserAgent(
-        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36',
-      )
-      ..loadHtmlString(html, baseUrl: appOrigin);
+  Future<void> _loadEpisodeStream() async {
+    _videoCtrl.isBuffering = true;
+    _videoCtrl.errorMessage = null;
+    if (mounted) setState(() {});
+    try {
+      final list = await _musicService
+          .getIntegratedVideoCandidates(
+            widget.podcast.id,
+            fallbackQuery: '${widget.podcast.title} ${widget.podcast.artist}',
+          )
+          .timeout(const Duration(seconds: 8), onTimeout: () => const []);
+      if (!mounted || _handedOffToBg) return;
+      final ytId = await _musicService.resolveYoutubeVideoId(
+        widget.podcast.id,
+        fallbackQuery: '${widget.podcast.title} ${widget.podcast.artist}',
+      );
+      if (!mounted || _handedOffToBg) return;
+      await _videoCtrl.loadCandidates(
+        candidates: list
+            .map((e) => SeederVideoCandidate(
+                  videoUrl: e.videoUrl.toString(),
+                  audioUrl: e.audioUrl?.toString(),
+                ))
+            .toList(),
+        fallbackYoutubeId: ytId,
+        muted: false,
+        startMs: 0,
+        autoplay: true,
+      );
+    } catch (_) {
+      if (mounted) {
+        _videoCtrl.setError('Could not load podcast stream.');
+      }
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // When the user leaves/closes the app while watching a podcast, hand off
-    // automatically to native AudioPlayerHandler so the podcast keeps playing in BG.
     if ((state == AppLifecycleState.paused || state == AppLifecycleState.hidden) &&
         !_handedOffToBg) {
       _switchToBackgroundAudio(closeSheet: false);
@@ -79,22 +86,67 @@ class _PodcastPlayerSheetState extends State<PodcastPlayerSheet>
       if (closeSheet && mounted) Navigator.of(context).pop();
       return;
     }
+    final resumePos = Duration(milliseconds: _videoCtrl.positionMs);
     if (mounted) {
       setState(() => _handedOffToBg = true);
     } else {
       _handedOffToBg = true;
     }
-    await _controller.loadRequest(Uri.parse('about:blank')).catchError((_) {});
-    await widget.audioHandler.playTrack(widget.podcast);
+    await _videoCtrl.pause();
+    await _restoreOrientations();
+    final bgTrack = widget.podcast.isPodcast
+        ? widget.podcast
+        : MusicTrack(
+            id: widget.podcast.id,
+            title: widget.podcast.title,
+            artist: widget.podcast.artist,
+            album: 'Podcast',
+            duration: widget.podcast.duration,
+            durationSeconds: widget.podcast.durationSeconds,
+            thumbnailUrl: widget.podcast.thumbnailUrl,
+            youtubeUrl: widget.podcast.youtubeUrl,
+            isEmbeddableCandidate: widget.podcast.isEmbeddableCandidate,
+            source: 'podcast',
+          );
     if (closeSheet && mounted) {
       Navigator.of(context).pop();
     }
+    await widget.audioHandler.playTrack(
+      bgTrack,
+      null,
+      resumePos.inSeconds > 2 ? resumePos : null,
+    );
+  }
+
+  Future<void> _toggleFullscreen() async {
+    final next = !_isFullscreen;
+    setState(() => _isFullscreen = next);
+    if (next) {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      await _restoreOrientations();
+    }
+  }
+
+  Future<void> _restoreOrientations() async {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _controller.loadRequest(Uri.parse('about:blank')).catchError((_) {});
+    _restoreOrientations();
+    _videoCtrl.dispose();
     super.dispose();
   }
 
@@ -122,14 +174,48 @@ class _PodcastPlayerSheetState extends State<PodcastPlayerSheet>
         ),
       );
     }
-    return Container(
-      color: Colors.black,
-      child: WebViewWidget(controller: _controller),
+
+    return SeederNativeVideoPlayer(
+      controller: _videoCtrl,
+      posterUrl: widget.podcast.thumbnailUrl,
+      showBuiltInControls: true,
+      isFullscreen: _isFullscreen,
+      onToggleFullscreen: _toggleFullscreen,
+      onRetry: _loadEpisodeStream,
+      onListenAudio: () => _switchToBackgroundAudio(closeSheet: true),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_isFullscreen) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: SafeArea(
+          left: false,
+          right: false,
+          top: false,
+          bottom: false,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _buildVideoArea(),
+              Positioned(
+                top: 12,
+                left: 12,
+                child: SafeArea(
+                  child: IconButton(
+                    icon: const Icon(Icons.keyboard_arrow_down_rounded, color: Colors.white, size: 30),
+                    onPressed: _toggleFullscreen,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
 
     return Scaffold(

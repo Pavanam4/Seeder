@@ -1,11 +1,9 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/seasonal_theme_service.dart';
-import '../theme/app_theme.dart';
 import '../widgets/christmas_theme_widgets.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -22,14 +20,10 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin {
+class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStateMixin {
   final CloudSyncService _cloudSync = CloudSyncService();
-
-  late final AnimationController _entranceController;
+  final GlobalKey _actionsAnchorKey = GlobalKey();
   late final AnimationController _floatController;
-  late final Animation<double> _fadeAnim;
-  late final Animation<Offset> _slideAnim;
-  final GlobalKey _loginIslandKey = GlobalKey();
 
   bool _isGoogleLoading = false;
   String? _errorText;
@@ -58,27 +52,14 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
   @override
   void initState() {
     super.initState();
-    _entranceController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 700),
-    );
     _floatController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 22),
     )..repeat();
-
-    _fadeAnim = CurvedAnimation(parent: _entranceController, curve: Curves.easeOut);
-    _slideAnim = Tween<Offset>(
-      begin: const Offset(0, 0.06),
-      end: Offset.zero,
-    ).animate(CurvedAnimation(parent: _entranceController, curve: Curves.easeOutCubic));
-
-    _entranceController.forward();
   }
 
   @override
   void dispose() {
-    _entranceController.dispose();
     _floatController.dispose();
     super.dispose();
   }
@@ -102,28 +83,13 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
 
   void _openEmailSheet() {
     Navigator.of(context).push(
-      PageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 280),
-        reverseTransitionDuration: const Duration(milliseconds: 220),
-        pageBuilder: (pageCtx, _, __) => _EmailAuthPage(
+      MaterialPageRoute(
+        builder: (pageCtx) => _EmailAuthPage(
           onSuccess: () {
             if (pageCtx.mounted) Navigator.pop(pageCtx);
             widget.onSuccess?.call();
           },
         ),
-        transitionsBuilder: (_, animation, __, child) {
-          final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
-          return FadeTransition(
-            opacity: curved,
-            child: SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0, 0.05),
-                end: Offset.zero,
-              ).animate(curved),
-              child: child,
-            ),
-          );
-        },
       ),
     );
   }
@@ -131,12 +97,14 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
+    const bg = Color(0xFF09090B);
+    const bone = Color(0xFFF4F1EA);
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A0C),
+      backgroundColor: bg,
       body: Stack(
         children: [
-          // Canva-style animated tilted 3-column music thumbnail collage
+          // Animated tilted 3-column scrolling song & playlist artwork collage
           Positioned.fill(
             child: ClipRect(
               child: AnimatedBuilder(
@@ -164,18 +132,11 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                               width: tileSize,
                               height: tileSize,
                               decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(20),
+                                borderRadius: BorderRadius.circular(18),
                                 border: Border.all(
                                   color: Colors.white.withValues(alpha: 0.12),
                                   width: 1,
                                 ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.45),
-                                    blurRadius: 16,
-                                    offset: const Offset(0, 8),
-                                  ),
-                                ],
                                 gradient: LinearGradient(
                                   begin: Alignment.topLeft,
                                   end: Alignment.bottomRight,
@@ -200,7 +161,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                                   child: Icon(
                                     Icons.music_note_rounded,
                                     color: Colors.white.withValues(alpha: 0.55),
-                                    size: 34,
+                                    size: 32,
                                   ),
                                 ),
                               ),
@@ -232,43 +193,19 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                           ),
                         ),
                       ),
-                      // Ambient violet breathing glow behind headline
-                      Positioned(
-                        bottom: size.height * 0.28,
-                        left: 0,
-                        right: 0,
-                        child: Center(
-                          child: Container(
-                            width: 300,
-                            height: 220,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: RadialGradient(
-                                colors: [
-                                  AppTheme.accent.withValues(
-                                    alpha: 0.22 + math.sin(progress * math.pi * 2) * 0.06,
-                                  ),
-                                  Colors.transparent,
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      // Smooth dark gradient scrim so title & buttons stay razor-sharp
                       Positioned.fill(
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                             gradient: LinearGradient(
                               begin: Alignment.topCenter,
                               end: Alignment.bottomCenter,
-                              stops: const [0.0, 0.28, 0.56, 0.78, 1.0],
+                              stops: const [0.0, 0.26, 0.54, 0.78, 1.0],
                               colors: [
-                                const Color(0xFF0A0A0C).withValues(alpha: 0.52),
-                                const Color(0xFF0A0A0C).withValues(alpha: 0.26),
-                                const Color(0xFF0A0A0C).withValues(alpha: 0.80),
-                                const Color(0xFF0A0A0C).withValues(alpha: 0.96),
-                                const Color(0xFF0A0A0C),
+                                bg.withValues(alpha: 0.54),
+                                bg.withValues(alpha: 0.28),
+                                bg.withValues(alpha: 0.84),
+                                bg.withValues(alpha: 0.97),
+                                bg,
                               ],
                             ),
                           ),
@@ -281,7 +218,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
             ),
           ),
 
-          // Seasonal Christmas Garland & Gentle Snowfall Overlay on Login Screen
+          // Seasonal Christmas Garland & Snowfall when enabled in Admin
           ValueListenableBuilder<bool>(
             valueListenable: SeasonalThemeService().christmasActiveNotifier,
             builder: (_, xmasActive, __) {
@@ -303,7 +240,7 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
                     Positioned.fill(
                       child: ChristmasSnowfallOverlay(
                         key: const ValueKey('xmas_snow_login'),
-                        islandKey: _loginIslandKey,
+                        islandKey: _actionsAnchorKey,
                       ),
                     ),
                   ],
@@ -314,213 +251,179 @@ class _LoginScreenState extends State<LoginScreen> with TickerProviderStateMixin
 
           SafeArea(
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 20),
+              padding: const EdgeInsets.fromLTRB(24, 22, 24, 20),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 400),
-                  child: FadeTransition(
-                    opacity: _fadeAnim,
-                    child: SlideTransition(
-                      position: _slideAnim,
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Clean top masthead
+                      Row(
                         children: [
-                          const Spacer(flex: 3),
-
-                          // Clean Seeder mark (borderless, crisp vector silhouette)
-                          Center(
-                            child: Image.asset(
-                              'assets/branding/seeder_mark.png',
-                              width: 56,
-                              height: 56,
-                              fit: BoxFit.contain,
-                            ),
+                          Image.asset(
+                            'assets/branding/seeder_mark.png',
+                            width: 28,
+                            height: 28,
+                            fit: BoxFit.contain,
                           ),
-                          const SizedBox(height: 18),
-
-                          // Crisp Modern Title (matching Seeder UI typography)
+                          const SizedBox(width: 10),
                           const Text(
-                            'Your own',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 34,
-                              height: 1.1,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
-                              letterSpacing: -0.8,
-                            ),
-                          ),
-                          ShaderMask(
-                            shaderCallback: (bounds) => const LinearGradient(
-                              colors: [Color(0xFFFFFFFF), Color(0xFFFDE68A), Color(0xFFFBBF24)],
-                              begin: Alignment.centerLeft,
-                              end: Alignment.centerRight,
-                            ).createShader(bounds),
-                            child: const Text(
-                              'Music Space',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 36,
-                                height: 1.14,
-                                fontWeight: FontWeight.w900,
-                                color: Colors.white,
-                                letterSpacing: -0.9,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            'Stream  •  Download  •  Sync everywhere',
-                            textAlign: TextAlign.center,
+                            'SEEDER',
                             style: TextStyle(
                               fontSize: 13,
-                              color: Colors.white.withValues(alpha: 0.62),
-                              fontWeight: FontWeight.w500,
-                              letterSpacing: 0.2,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 2.0,
+                              color: bone,
                             ),
                           ),
+                        ],
+                      ),
 
-                          const SizedBox(height: 26),
+                      const Spacer(),
 
-                          // Sleek #14131E Floating Action Island matching Seeder Bottom Switcher
-                          Container(
-                            key: _loginIslandKey,
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF141316).withValues(alpha: 0.88),
-                              borderRadius: BorderRadius.circular(28),
-                              border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.45),
-                                  blurRadius: 24,
-                                  offset: const Offset(0, 12),
+                      // Restraint-led editorial headline
+                      const Text(
+                        'Listen cleanly.',
+                        style: TextStyle(
+                          fontSize: 38,
+                          height: 1.05,
+                          fontWeight: FontWeight.w800,
+                          color: bone,
+                          letterSpacing: -1.3,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Your songs, offline playlists, and podcasts synced across devices.',
+                        style: TextStyle(
+                          fontSize: 15,
+                          height: 1.45,
+                          color: bone.withValues(alpha: 0.56),
+                          fontWeight: FontWeight.w400,
+                        ),
+                      ),
+
+                      const SizedBox(height: 36),
+
+                      // Direct action buttons (no outer wrapper box)
+                      Column(
+                        key: _actionsAnchorKey,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SizedBox(
+                            height: 54,
+                            child: ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                foregroundColor: bg,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
                                 ),
-                              ],
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                // 1. Continue with Google (Crisp White Active Pill)
-                                SizedBox(
-                                  height: 52,
-                                  child: ElevatedButton(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: Colors.white,
-                                      foregroundColor: const Color(0xFF141316),
-                                      shape: const StadiumBorder(),
-                                      elevation: 0,
-                                    ),
-                                    onPressed: _isGoogleLoading ? null : _handleGoogleSignIn,
-                                    child: _isGoogleLoading
-                                        ? const SizedBox(
-                                            width: 20,
-                                            height: 20,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2.2,
-                                              color: Color(0xFF141316),
-                                            ),
-                                          )
-                                        : const Row(
-                                            mainAxisAlignment: MainAxisAlignment.center,
-                                            children: [
-                                              _GoogleLogo(size: 19),
-                                              SizedBox(width: 11),
-                                              Text(
-                                                'Continue with Google',
-                                                style: TextStyle(
-                                                  fontSize: 15,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: Color(0xFF141316),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                // 2. Continue with Email (Dark Glass Pill)
-                                SizedBox(
-                                  height: 52,
-                                  child: ElevatedButton(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: Colors.white.withValues(alpha: 0.07),
-                                      foregroundColor: Colors.white,
-                                      shape: const StadiumBorder(),
-                                      side: BorderSide(color: Colors.white.withValues(alpha: 0.11)),
-                                      elevation: 0,
-                                    ),
-                                    onPressed: _openEmailSheet,
-                                    child: const Row(
+                                elevation: 0,
+                              ),
+                              onPressed: _isGoogleLoading ? null : _handleGoogleSignIn,
+                              child: _isGoogleLoading
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.2,
+                                        color: bg,
+                                      ),
+                                    )
+                                  : const Row(
                                       mainAxisAlignment: MainAxisAlignment.center,
                                       children: [
-                                        Icon(Icons.mail_outline_rounded, size: 19, color: Colors.white),
-                                        SizedBox(width: 10),
+                                        _GoogleLogo(size: 19),
+                                        SizedBox(width: 11),
                                         Text(
-                                          'Continue with Email',
+                                          'Continue with Google',
                                           style: TextStyle(
                                             fontSize: 15,
                                             fontWeight: FontWeight.w700,
-                                            color: Colors.white,
+                                            color: bg,
                                           ),
                                         ),
                                       ],
                                     ),
-                                  ),
-                                ),
-                              ],
                             ),
                           ),
-
-                          if (_errorText != null) ...[
-                            const SizedBox(height: 14),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                              decoration: BoxDecoration(
-                                color: Colors.redAccent.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: Colors.redAccent.withValues(alpha: 0.35)),
-                              ),
-                              child: Text(
-                                _errorText!,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(color: Colors.redAccent, fontSize: 12),
-                              ),
-                            ),
-                          ],
-
-                          const SizedBox(height: 14),
-
-                          // Subtle Skip Login
-                          if (widget.showGuestSkip)
-                            TextButton(
-                              onPressed: () async {
-                                await _cloudSync.continueAsGuest();
-                                widget.onSuccess?.call();
-                              },
-                              child: const Text(
-                                'Skip login for now',
-                                style: TextStyle(
-                                  color: AppTheme.textMuted,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w500,
+                          const SizedBox(height: 12),
+                          SizedBox(
+                            height: 54,
+                            child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: const Color(0xFF131317),
+                                foregroundColor: bone,
+                                side: const BorderSide(color: Color(0xFF27272D)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
                                 ),
                               ),
-                            )
-                          else
-                            TextButton(
-                              onPressed: () => Navigator.of(context).pop(),
-                              child: const Text(
-                                'Cancel',
-                                style: TextStyle(color: AppTheme.textMuted, fontSize: 12.5),
+                              onPressed: _openEmailSheet,
+                              child: const Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.mail_outline_rounded, size: 19, color: bone),
+                                  SizedBox(width: 10),
+                                  Text(
+                                    'Continue with Email',
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: bone,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-
-                          const Spacer(flex: 1),
+                          ),
                         ],
                       ),
-                    ),
+
+                      if (_errorText != null) ...[
+                        const SizedBox(height: 14),
+                        Text(
+                          _errorText!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Color(0xFFF87171), fontSize: 12.5),
+                        ),
+                      ],
+
+                      const SizedBox(height: 14),
+
+                      if (widget.showGuestSkip)
+                        Center(
+                          child: TextButton(
+                            onPressed: () async {
+                              await _cloudSync.continueAsGuest();
+                              widget.onSuccess?.call();
+                            },
+                            child: Text(
+                              'Skip for now',
+                              style: TextStyle(
+                                color: bone.withValues(alpha: 0.48),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        Center(
+                          child: TextButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: Text(
+                              'Cancel',
+                              style: TextStyle(
+                                color: bone.withValues(alpha: 0.48),
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),
@@ -546,6 +449,10 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
   final TextEditingController _passwordController = TextEditingController();
   final TextEditingController _nameController = TextEditingController();
 
+  final FocusNode _nameFocus = FocusNode();
+  final FocusNode _emailFocus = FocusNode();
+  final FocusNode _passwordFocus = FocusNode();
+
   bool _isSignUp = false;
   bool _obscurePassword = true;
   bool _isSubmitting = false;
@@ -557,8 +464,25 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
   String? _infoText;
 
   @override
+  void initState() {
+    super.initState();
+    _emailController.addListener(_refreshUi);
+    _passwordController.addListener(_refreshUi);
+    _emailFocus.addListener(_refreshUi);
+    _passwordFocus.addListener(_refreshUi);
+    _nameFocus.addListener(_refreshUi);
+  }
+
+  void _refreshUi() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
     _resendTimer?.cancel();
+    _nameFocus.dispose();
+    _emailFocus.dispose();
+    _passwordFocus.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     _nameController.dispose();
@@ -589,10 +513,10 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
       _startResendCooldown();
       setState(() {
         _errorText = null;
-        _infoText = 'Verification link sent to your inbox.';
+        _infoText = 'Verification email sent.';
       });
     } else {
-      setState(() => _errorText = 'Could not send email yet. Wait a moment and try again.');
+      setState(() => _errorText = 'Could not send email yet. Please retry in a moment.');
     }
   }
 
@@ -617,6 +541,7 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
   }
 
   Future<void> _submit() async {
+    FocusScope.of(context).unfocus();
     setState(() {
       _isSubmitting = true;
       _errorText = null;
@@ -634,6 +559,7 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
     setState(() => _isSubmitting = false);
 
     if (res.success) {
+      HapticFeedback.mediumImpact();
       if (res.requiresVerification) {
         setState(() {
           _awaitingVerification = true;
@@ -657,153 +583,110 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
     final res = await _cloudSync.sendPasswordReset(_emailController.text);
     if (!mounted) return;
     if (res.success) {
-      setState(() => _infoText = 'Password reset link sent to ${_emailController.text.trim()}.');
+      setState(() => _infoText = 'Reset link sent to ${_emailController.text.trim()}.');
     } else {
       setState(() => _errorText = res.error);
     }
   }
 
+  void _setMode(bool signUp) {
+    if (_isSignUp == signUp) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _isSignUp = signUp;
+      _errorText = null;
+      _infoText = null;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    const bg = Color(0xFF09090B);
+    const bone = Color(0xFFF4F1EA);
+
     if (_awaitingVerification) {
       return Scaffold(
-        backgroundColor: const Color(0xFF0A0A0C),
-        body: Stack(
-          children: [
-            Positioned(
-              top: -120,
-              left: -80,
-              right: -80,
-              height: 300,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: const Alignment(0, -0.3),
-                      radius: 0.95,
-                      colors: [
-                        AppTheme.accent.withValues(alpha: 0.24),
-                        Colors.transparent,
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
+        backgroundColor: bg,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded, color: bone, size: 22),
+            onPressed: () {
+              _cloudSync.clearPendingEmailVerification();
+              setState(() {
+                _awaitingVerification = false;
+                _errorText = null;
+                _infoText = null;
+              });
+            },
+          ),
+        ),
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 14, 24, 28),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Align(
+                    const Align(
                       alignment: Alignment.centerLeft,
-                      child: Material(
-                        color: Colors.white.withValues(alpha: 0.06),
-                        shape: const CircleBorder(),
-                        child: InkWell(
-                          customBorder: const CircleBorder(),
-                          onTap: () {
-                            _cloudSync.clearPendingEmailVerification();
-                            setState(() {
-                              _awaitingVerification = false;
-                              _errorText = null;
-                              _infoText = null;
-                            });
-                          },
-                          child: const SizedBox(
-                            width: 40,
-                            height: 40,
-                            child: Icon(Icons.arrow_back_rounded, color: Colors.white, size: 20),
-                          ),
-                        ),
-                      ),
+                      child: Icon(Icons.mark_email_unread_outlined, color: bone, size: 32),
                     ),
-                    const Spacer(),
-                    Container(
-                      width: 68,
-                      height: 68,
-                      decoration: BoxDecoration(
-                        color: AppTheme.accent.withValues(alpha: 0.16),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: AppTheme.accentLight.withValues(alpha: 0.3),
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.mark_email_unread_outlined,
-                        color: AppTheme.accentLight,
-                        size: 32,
-                      ),
-                    ),
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 18),
                     const Text(
-                      'Verify your email',
+                      'Check your inbox',
                       style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 27,
+                        color: bone,
+                        fontSize: 28,
                         fontWeight: FontWeight.w800,
-                        letterSpacing: -0.8,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'We sent a verification link to',
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.65),
-                        fontSize: 13.5,
+                        letterSpacing: -0.9,
                       ),
                     ),
                     const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF141316),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                      ),
-                      child: Text(
-                        _emailController.text.trim(),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
+                    Text.rich(
+                      TextSpan(
+                        style: TextStyle(
+                          color: bone.withValues(alpha: 0.58),
+                          fontSize: 14.5,
+                          height: 1.5,
                         ),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      'Open your inbox, tap the link, then continue below.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.52),
-                        fontSize: 12.5,
+                        children: [
+                          const TextSpan(text: 'We sent a verification link to '),
+                          TextSpan(
+                            text: _emailController.text.trim(),
+                            style: const TextStyle(color: bone, fontWeight: FontWeight.w600),
+                          ),
+                          const TextSpan(text: '. Open the link, then tap Continue.'),
+                        ],
                       ),
                     ),
                     if (_errorText != null) ...[
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 18),
                       Text(
                         _errorText!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Color(0xFFF87171), fontSize: 12.5, fontWeight: FontWeight.w600),
+                        style: const TextStyle(color: Color(0xFFF87171), fontSize: 13),
                       ),
                     ],
                     if (_infoText != null) ...[
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 18),
                       Text(
                         _infoText!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Color(0xFF4ADE80), fontSize: 12.5, fontWeight: FontWeight.w600),
+                        style: const TextStyle(color: Color(0xFF4ADE80), fontSize: 13),
                       ),
                     ],
                     const Spacer(),
                     SizedBox(
-                      width: double.infinity,
-                      height: 54,
+                      height: 52,
                       child: ElevatedButton(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.white,
-                          foregroundColor: const Color(0xFF0A0A0C),
-                          shape: const StadiumBorder(),
+                          foregroundColor: bg,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
                           elevation: 0,
                         ),
                         onPressed: _checkingVerified ? null : _checkEmailVerified,
@@ -811,34 +694,31 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
                             ? const SizedBox(
                                 width: 20,
                                 height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.2,
-                                  color: Color(0xFF0A0A0C),
-                                ),
+                                child: CircularProgressIndicator(strokeWidth: 2.2, color: bg),
                               )
                             : const Text(
-                                "I've verified — Continue",
+                                'Continue',
                                 style: TextStyle(
-                                  color: Color(0xFF0A0A0C),
+                                  color: bg,
                                   fontSize: 15,
-                                  fontWeight: FontWeight.w800,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    TextButton(
-                      onPressed: _resendCooldown > 0 ? null : _sendVerificationEmail,
-                      child: Text(
-                        _resendCooldown > 0
-                            ? 'Resend email in ${_resendCooldown}s'
-                            : 'Resend verification email',
-                        style: TextStyle(
-                          color: _resendCooldown > 0
-                              ? Colors.white38
-                              : AppTheme.accentLight,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
+                    const SizedBox(height: 10),
+                    Center(
+                      child: TextButton(
+                        onPressed: _resendCooldown > 0 ? null : _sendVerificationEmail,
+                        child: Text(
+                          _resendCooldown > 0
+                              ? 'Resend email in ${_resendCooldown}s'
+                              : 'Resend email',
+                          style: TextStyle(
+                            color: _resendCooldown > 0 ? Colors.white38 : bone.withValues(alpha: 0.72),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ),
@@ -846,240 +726,329 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
                 ),
               ),
             ),
-          ],
+          ),
         ),
       );
     }
 
+    final emailText = _emailController.text.trim();
+    final passwordText = _passwordController.text;
+    final hasValidEmail = emailText.contains('@') && emailText.contains('.');
+    final hasMinPassword = passwordText.length >= 6;
+    final canSubmit = hasValidEmail && hasMinPassword && !_isSubmitting;
+
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A0C),
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white, size: 20),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-      ),
+      backgroundColor: bg,
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 380),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Column(
+          children: [
+            // Clean AppBar-like row with Back + Sign in / Sign up underline toggle
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 22, 4),
+              child: Row(
                 children: [
-                  Text(
-                    _isSignUp ? 'Create account' : 'Log in',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                      letterSpacing: -0.8,
-                    ),
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back_rounded, color: bone, size: 22),
+                    onPressed: () => Navigator.of(context).pop(),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _isSignUp
-                        ? 'Enter your details to get started'
-                        : 'Use your email and password',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.white.withValues(alpha: 0.55),
-                    ),
+                  const Spacer(),
+                  _UnderlineTab(
+                    label: 'Sign in',
+                    active: !_isSignUp,
+                    onTap: () => _setMode(false),
                   ),
-                  const SizedBox(height: 36),
-
-                  if (_isSignUp) ...[
-                    _fieldLabel('Name'),
-                    const SizedBox(height: 7),
-                    TextField(
-                      controller: _nameController,
-                      textInputAction: TextInputAction.next,
-                      style: const TextStyle(color: Colors.white, fontSize: 15),
-                      decoration: _minimalInput('Your name'),
-                    ),
-                    const SizedBox(height: 18),
-                  ],
-
-                  _fieldLabel('Email'),
-                  const SizedBox(height: 7),
-                  TextField(
-                    controller: _emailController,
-                    keyboardType: TextInputType.emailAddress,
-                    textInputAction: TextInputAction.next,
-                    style: const TextStyle(color: Colors.white, fontSize: 15),
-                    decoration: _minimalInput('you@example.com'),
-                  ),
-                  const SizedBox(height: 18),
-
-                  _fieldLabel('Password'),
-                  const SizedBox(height: 7),
-                  TextField(
-                    controller: _passwordController,
-                    obscureText: _obscurePassword,
-                    textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => _submit(),
-                    style: const TextStyle(color: Colors.white, fontSize: 15),
-                    decoration: _minimalInput(
-                      'At least 6 characters',
-                      suffixIcon: IconButton(
-                        icon: Icon(
-                          _obscurePassword
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined,
-                          color: Colors.white54,
-                          size: 20,
-                        ),
-                        onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                      ),
-                    ),
-                  ),
-
-                  if (!_isSignUp)
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: _forgotPassword,
-                        child: Text(
-                          'Forgot password?',
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.6),
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    const SizedBox(height: 26),
-
-                  if (!_isSignUp) const SizedBox(height: 12),
-
-                  SizedBox(
-                    height: 54,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: const Color(0xFF0A0A0C),
-                        shape: const StadiumBorder(),
-                        elevation: 0,
-                      ),
-                      onPressed: _isSubmitting ? null : _submit,
-                      child: _isSubmitting
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2.2,
-                                color: Color(0xFF0A0A0C),
-                              ),
-                            )
-                          : Text(
-                              _isSignUp ? 'Create account' : 'Continue',
-                              style: const TextStyle(
-                                color: Color(0xFF0A0A0C),
-                                fontSize: 15.5,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                    ),
-                  ),
-
-                  if (_errorText != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 16),
-                      child: Text(
-                        _errorText!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.redAccent, fontSize: 12.5),
-                      ),
-                    ),
-                  if (_infoText != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 16),
-                      child: Text(
-                        _infoText!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Color(0xFF4ADE80), fontSize: 12.5),
-                      ),
-                    ),
-
-                  const SizedBox(height: 28),
-                  Center(
-                    child: TextButton(
-                      onPressed: () => setState(() {
-                        _isSignUp = !_isSignUp;
-                        _errorText = null;
-                        _infoText = null;
-                      }),
-                      child: Text.rich(
-                        TextSpan(
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            color: Colors.white.withValues(alpha: 0.55),
-                          ),
-                          children: [
-                            TextSpan(
-                              text: _isSignUp
-                                  ? 'Already have an account? '
-                                  : "Don't have an account? ",
-                            ),
-                            TextSpan(
-                              text: _isSignUp ? 'Log in' : 'Sign up',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                  const SizedBox(width: 20),
+                  _UnderlineTab(
+                    label: 'Sign up',
+                    active: _isSignUp,
+                    onTap: () => _setMode(true),
                   ),
                 ],
               ),
             ),
-          ),
+
+            Expanded(
+              child: SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 400),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          _isSignUp ? 'Create account' : 'Sign in',
+                          style: const TextStyle(
+                            fontSize: 30,
+                            fontWeight: FontWeight.w800,
+                            color: bone,
+                            letterSpacing: -0.9,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          _isSignUp
+                              ? 'Use your email to create a Seeder account.'
+                              : 'Enter your email and password to continue.',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: bone.withValues(alpha: 0.54),
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+
+                        AnimatedSize(
+                          duration: const Duration(milliseconds: 200),
+                          curve: Curves.easeOutCubic,
+                          child: _isSignUp
+                              ? Padding(
+                                  padding: const EdgeInsets.only(bottom: 18),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'Name',
+                                        style: TextStyle(
+                                          color: bone,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      TextField(
+                                        controller: _nameController,
+                                        focusNode: _nameFocus,
+                                        textInputAction: TextInputAction.next,
+                                        onSubmitted: (_) => _emailFocus.requestFocus(),
+                                        style: const TextStyle(color: bone, fontSize: 15),
+                                        decoration: _cleanFieldDecoration(hint: 'Your name'),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                        ),
+
+                        const Text(
+                          'Email',
+                          style: TextStyle(
+                            color: bone,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _emailController,
+                          focusNode: _emailFocus,
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                          onSubmitted: (_) => _passwordFocus.requestFocus(),
+                          style: const TextStyle(color: bone, fontSize: 15),
+                          decoration: _cleanFieldDecoration(
+                            hint: 'you@example.com',
+                            suffixIcon: _emailController.text.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.close_rounded, color: Colors.white54, size: 18),
+                                    onPressed: () {
+                                      _emailController.clear();
+                                      _emailFocus.requestFocus();
+                                    },
+                                  )
+                                : null,
+                          ),
+                        ),
+
+                        const SizedBox(height: 18),
+
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Password',
+                              style: TextStyle(
+                                color: bone,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (!_isSignUp)
+                              GestureDetector(
+                                onTap: _forgotPassword,
+                                child: Text(
+                                  'Forgot password?',
+                                  style: TextStyle(
+                                    color: bone.withValues(alpha: 0.62),
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              )
+                            else
+                              Text(
+                                hasMinPassword ? 'Looks good' : 'Min 6 characters',
+                                style: TextStyle(
+                                  color: hasMinPassword
+                                      ? const Color(0xFF4ADE80)
+                                      : bone.withValues(alpha: 0.45),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _passwordController,
+                          focusNode: _passwordFocus,
+                          obscureText: _obscurePassword,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) {
+                            if (canSubmit) _submit();
+                          },
+                          style: const TextStyle(color: bone, fontSize: 15),
+                          decoration: _cleanFieldDecoration(
+                            hint: '••••••••',
+                            suffixIcon: IconButton(
+                              icon: Icon(
+                                _obscurePassword
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                                color: Colors.white54,
+                                size: 19,
+                              ),
+                              onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                            ),
+                          ),
+                        ),
+
+                        if (_errorText != null) ...[
+                          const SizedBox(height: 16),
+                          Text(
+                            _errorText!,
+                            style: const TextStyle(color: Color(0xFFF87171), fontSize: 13),
+                          ),
+                        ],
+                        if (_infoText != null) ...[
+                          const SizedBox(height: 16),
+                          Text(
+                            _infoText!,
+                            style: const TextStyle(color: Color(0xFF4ADE80), fontSize: 13),
+                          ),
+                        ],
+
+                        const SizedBox(height: 26),
+
+                        SizedBox(
+                          height: 52,
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: canSubmit ? Colors.white : const Color(0xFF232329),
+                              foregroundColor: bg,
+                              disabledBackgroundColor: const Color(0xFF232329),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              elevation: 0,
+                            ),
+                            onPressed: _isSubmitting ? null : _submit,
+                            child: _isSubmitting
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(strokeWidth: 2.2, color: bg),
+                                  )
+                                : Text(
+                                    _isSignUp ? 'Create account' : 'Continue',
+                                    style: TextStyle(
+                                      color: canSubmit ? bg : Colors.white54,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _fieldLabel(String text) {
-    return Text(
-      text,
-      style: const TextStyle(
-        fontSize: 13,
-        fontWeight: FontWeight.w700,
-        color: Colors.white,
+  InputDecoration _cleanFieldDecoration({
+    required String hint,
+    Widget? suffixIcon,
+  }) {
+    return InputDecoration(
+      hintText: hint,
+      hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.24), fontSize: 14.5),
+      filled: true,
+      fillColor: const Color(0xFF131317),
+      suffixIcon: suffixIcon,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 15, vertical: 15),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Color(0xFF27272D)),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Color(0xFF27272D)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Colors.white, width: 1.3),
       ),
     );
   }
+}
 
-  InputDecoration _minimalInput(String hint, {Widget? suffixIcon}) {
-    return InputDecoration(
-      hintText: hint,
-      hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.30), fontSize: 14.5),
-      filled: true,
-      fillColor: const Color(0xFF18181F),
-      suffixIcon: suffixIcon,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide.none,
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Colors.white, width: 1.2),
+class _UnderlineTab extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _UnderlineTab({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const bone = Color(0xFFF4F1EA);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: active ? bone : bone.withValues(alpha: 0.45),
+                fontSize: 14,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+          ),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            height: 2,
+            width: active ? 24 : 0,
+            decoration: BoxDecoration(
+              color: const Color(0xFFFBBF24),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1112,16 +1081,16 @@ class _GoogleLogoPainter extends CustomPainter {
       ..strokeCap = StrokeCap.butt;
 
     paint.color = const Color(0xFFEA4335);
-    canvas.drawArc(rect, -math.pi * 0.78, math.pi * 0.56, false, paint);
+    canvas.drawArc(rect, -3.1415926 * 0.78, 3.1415926 * 0.56, false, paint);
 
     paint.color = const Color(0xFFFBBC05);
-    canvas.drawArc(rect, math.pi * 0.72, math.pi * 0.50, false, paint);
+    canvas.drawArc(rect, 3.1415926 * 0.72, 3.1415926 * 0.50, false, paint);
 
     paint.color = const Color(0xFF34A853);
-    canvas.drawArc(rect, math.pi * 0.18, math.pi * 0.54, false, paint);
+    canvas.drawArc(rect, 3.1415926 * 0.18, 3.1415926 * 0.54, false, paint);
 
     paint.color = const Color(0xFF4285F4);
-    canvas.drawArc(rect, -0.05, math.pi * 0.25, false, paint);
+    canvas.drawArc(rect, -0.05, 3.1415926 * 0.25, false, paint);
 
     final barPaint = Paint()
       ..color = const Color(0xFF4285F4)

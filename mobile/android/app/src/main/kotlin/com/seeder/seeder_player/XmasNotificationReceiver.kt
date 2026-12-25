@@ -41,7 +41,18 @@ class XmasNotificationReceiver : BroadcastReceiver() {
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val triggerAtMs = System.currentTimeMillis() + BG_CHECK_INTERVAL_MS
+            // When user grants unrestricted Background Activity, check updates & normal alerts every 2 mins
+            val intervalMs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
+                if (pm.isIgnoringBatteryOptimizations(appCtx.packageName)) {
+                    2L * 60L * 1000L
+                } else {
+                    BG_CHECK_INTERVAL_MS
+                }
+            } else {
+                BG_CHECK_INTERVAL_MS
+            }
+            val triggerAtMs = System.currentTimeMillis() + intervalMs
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     alarmManager.setAndAllowWhileIdle(
