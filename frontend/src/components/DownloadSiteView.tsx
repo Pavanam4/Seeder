@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Smartphone,
 } from 'lucide-react';
+import { trackApkDownloadClick } from '../services/analytics';
 import './download-site.css';
 
 interface VersionInfo {
@@ -198,7 +199,12 @@ export function DownloadSiteView() {
                 </p>
 
                 <div className="ds-cta-row ds-rise ds-d3">
-                  <a href={info.apkUrl} className="ds-btn ds-btn-white" rel="noopener noreferrer">
+                  <a
+                    href={info.apkUrl}
+                    className="ds-btn ds-btn-white"
+                    rel="noopener noreferrer"
+                    onClick={() => trackApkDownloadClick('download-site-hero')}
+                  >
                     <Download size={19} strokeWidth={2.3} />
                     <span>Download for Android</span>
                   </a>
@@ -473,7 +479,12 @@ export function DownloadSiteView() {
             <div className="ds-final-card ds-reveal">
               <h2 className="ds-final-title">Ready to press play?</h2>
               <div className="ds-cta-row" style={{ justifyContent: 'center', marginTop: 28 }}>
-                <a href={info.apkUrl} className="ds-btn ds-btn-white" rel="noopener noreferrer">
+                <a
+                  href={info.apkUrl}
+                  className="ds-btn ds-btn-white"
+                  rel="noopener noreferrer"
+                  onClick={() => trackApkDownloadClick('download-site-footer')}
+                >
                   <Download size={19} strokeWidth={2.3} />
                   <span>Download for Android</span>
                 </a>

@@ -510,6 +510,36 @@ class MainActivity : AudioServiceActivity() {
                             result.success("")
                         }
                     }
+                    "getDeviceTelemetry" -> {
+                        try {
+                            val androidId = android.provider.Settings.Secure.getString(
+                                contentResolver,
+                                android.provider.Settings.Secure.ANDROID_ID
+                            ) ?: ""
+                            val pInfo = packageManager.getPackageInfo(packageName, 0)
+                            val verCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                pInfo.longVersionCode.toInt()
+                            } else {
+                                @Suppress("DEPRECATION")
+                                pInfo.versionCode
+                            }
+                            result.success(
+                                mapOf(
+                                    "androidId" to androidId,
+                                    "manufacturer" to (Build.MANUFACTURER ?: ""),
+                                    "brand" to (Build.BRAND ?: ""),
+                                    "model" to (Build.MODEL ?: ""),
+                                    "device" to (Build.DEVICE ?: ""),
+                                    "androidVersion" to (Build.VERSION.RELEASE ?: ""),
+                                    "sdkInt" to Build.VERSION.SDK_INT,
+                                    "appVersion" to (pInfo.versionName ?: ""),
+                                    "buildNumber" to verCode
+                                )
+                            )
+                        } catch (_: Exception) {
+                            result.success(emptyMap<String, Any>())
+                        }
+                    }
                     "pickPlaylistCoverImage" -> {
                         if (_pendingCoverResult != null) {
                             result.error("BUSY", "Image picker already open", null)

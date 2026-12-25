@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, Smartphone, Monitor, ChevronDown, ArrowDownToLine } from 'lucide-react';
+import { trackApkDownloadClick } from '../services/analytics';
 
 interface ReleaseMeta {
   version: string;
@@ -89,7 +90,10 @@ export const DownloadMenu: React.FC<DownloadMenuProps> = ({ compact = false }) =
           rel="noopener noreferrer"
           className="dl-option-row is-android"
           role="menuitem"
-          onClick={() => setOpen(false)}
+          onClick={() => {
+            trackApkDownloadClick('web-menu');
+            setOpen(false);
+          }}
         >
           <div className="dl-option-icon is-android">
             <Smartphone size={18} />

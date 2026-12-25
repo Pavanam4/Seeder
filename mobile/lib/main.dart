@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:audio_service/audio_service.dart';
 import 'theme/app_theme.dart';
 import 'services/app_settings_service.dart';
+import 'services/app_telemetry_service.dart';
 import 'services/audio_player_handler.dart';
 import 'services/christmas_gift_service.dart';
 import 'services/cloud_sync_service.dart';
@@ -101,6 +102,7 @@ class _SeederBootRootState extends State<SeederBootRoot> {
     );
 
     SmartNotificationService().init();
+    unawaited(AppTelemetryService().initAndReportOpen(audioHandler: handler));
     await delayFuture;
 
     if (mounted) {
@@ -171,25 +173,34 @@ class _SeederMobileAppState extends State<SeederMobileApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _isAppInForeground = true;
+      AppTelemetryService().setAppOnline(true);
       _checkPendingLoginChallenge();
       SeasonalThemeService().refreshFromRemote();
       SmartNotificationService().consumePendingNotificationTrack();
       SmartNotificationService().syncProfile();
     } else if (state == AppLifecycleState.paused) {
       _isAppInForeground = false;
+      AppTelemetryService().setAppOnline(false);
       SmartNotificationService().evaluateAndNotifyIfDue(
         isPlaying: widget.audioHandler.player.playing,
       );
     } else if (state == AppLifecycleState.inactive || state == AppLifecycleState.detached) {
       _isAppInForeground = false;
+      if (state == AppLifecycleState.detached) {
+        AppTelemetryService().setAppOnline(false);
+      }
     }
   }
 
   void _startChallengePolling() {
     _challengeTimer?.cancel();
     _challengeTimer = Timer.periodic(
-      const Duration(seconds: 3),
-      (_) => _checkPendingLoginChallenge(),
+      const Duration(seconds: 20),
+      (_) {
+        if (_isAppInForeground) {
+          _checkPendingLoginChallenge();
+        }
+      },
     );
     _checkPendingLoginChallenge();
   }

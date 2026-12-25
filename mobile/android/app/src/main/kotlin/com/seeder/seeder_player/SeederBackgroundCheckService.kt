@@ -620,10 +620,68 @@ private class SeederBackgroundCheckServiceRunner(private val context: Context) {
         }
     }
 
+    private fun pingInstalledHeartbeat(prefs: SharedPreferences, installedBuild: Int) {
+        val nowMs = System.currentTimeMillis()
+        val lastPing = prefs.getLong("last_bg_install_ping_ms", 0L)
+        if (nowMs - lastPing < 4L * 60L * 60L * 1000L) return
+
+        var conn: HttpURLConnection? = null
+        try {
+            val androidId = android.provider.Settings.Secure.getString(
+                context.contentResolver,
+                android.provider.Settings.Secure.ANDROID_ID
+            )?.trim() ?: ""
+            if (androidId.isEmpty()) return
+
+            val deviceId = "hw_$androidId".replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            val pInfo = packageManager.getPackageInfo(packageName, 0)
+            val appVer = pInfo.versionName ?: ""
+            val manufacturer = Build.MANUFACTURER ?: ""
+            val model = Build.MODEL ?: ""
+            val displayModel = listOf(manufacturer, model).filter { it.isNotBlank() }.joinToString(" ").trim()
+            val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val nowIso = sdf.format(Date(nowMs))
+
+            val payload = JSONObject()
+                .put("deviceId", deviceId)
+                .put("platform", "android")
+                .put("installState", "installed")
+                .put("deviceLabel", displayModel.ifEmpty { "Android Phone" })
+                .put("manufacturer", manufacturer)
+                .put("model", model)
+                .put("androidVersion", Build.VERSION.RELEASE ?: "")
+                .put("appVersion", appVer)
+                .put("buildNumber", installedBuild)
+                .put("lastBackgroundAliveAt", nowIso)
+
+            val rtdbUrl = "https://playmusic-1bcca-default-rtdb.asia-southeast1.firebasedatabase.app/seeder_analytics/app_devices/$deviceId.json"
+            conn = (URL(rtdbUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6000
+                readTimeout = 6000
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("X-HTTP-Method-Override", "PATCH")
+                setRequestProperty("Content-Type", "application/json")
+            }
+            OutputStreamWriter(conn.outputStream).use {
+                it.write(payload.toString())
+            }
+            if (conn.responseCode in 200..299) {
+                prefs.edit().putLong("last_bg_install_ping_ms", nowMs).apply()
+            }
+        } catch (_: Exception) {
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
     fun checkForUpdateAndAlerts() {
         checkPendingSecurityChallenges()
         val prefs = getSharedPreferences(SeederBackgroundCheckService.PREFS_NAME, Context.MODE_PRIVATE)
         val installedBuild = getInstalledBuildNumber()
+        pingInstalledHeartbeat(prefs, installedBuild)
 
         // 1. Check for App Updates (both Firestore & version.json, picking highest build)
         var remoteVersion = ""

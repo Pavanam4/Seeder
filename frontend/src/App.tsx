@@ -93,6 +93,12 @@ import {
   getCachedAutoMixes,
   filterMusicTracks,
 } from './services/autoMixes';
+import {
+  trackWebsiteOpen,
+  sendWebPresenceHeartbeat,
+  setAnalyticsUser,
+  type WebPageViewType,
+} from './services/analytics';
 import { cleanseTrack, cleanseTrackList } from './utils/artwork';
 
 function DesktopWebApp() {
@@ -1071,8 +1077,10 @@ function DesktopWebApp() {
     })();
 
     const revokeTimer = setInterval(() => {
-      checkRevoked();
-    }, 5000);
+      if (document.visibilityState === 'visible') {
+        checkRevoked();
+      }
+    }, 30000);
     const heartbeatTimer = setInterval(() => {
       register();
     }, 120000);
@@ -1088,6 +1096,11 @@ function DesktopWebApp() {
       window.removeEventListener('focus', onFocus);
     };
   }, [currentUser?.id, currentUser?.email]);
+
+  // Sync signed-in account info into live web visitor analytics
+  useEffect(() => {
+    setAnalyticsUser(currentUser);
+  }, [currentUser?.id, currentUser?.displayName, currentUser?.email]);
 
   const handleLogout = () => {
     // 0. Ensure all active playlists and liked songs are saved to account & cloud before logging out
@@ -2214,13 +2227,53 @@ export function App() {
   const qrSessionParam = searchParams.get('session') ||
     (window.location.pathname.startsWith('/auth/qr') ? searchParams.get('session') : null);
 
+  // Check if opened as Firebase Email Verification action link
+  const emailMode = searchParams.get('mode');
+  const oobCode = searchParams.get('oobCode');
+
+  const isDownloadPath =
+    window.location.pathname === '/download' || window.location.pathname.startsWith('/download/');
+
+  const activePageView: WebPageViewType = qrSessionParam
+    ? 'qr-auth'
+    : emailMode === 'verifyEmail' && oobCode
+      ? 'email-verify'
+      : isMobileView
+        ? 'mobile-download'
+        : isDownloadPath
+          ? 'download-site'
+          : 'web-player';
+
+  useEffect(() => {
+    trackWebsiteOpen(activePageView);
+
+    const onVisibilityChange = () => {
+      sendWebPresenceHeartbeat(document.visibilityState === 'visible', document.visibilityState !== 'visible');
+    };
+    const onPageHide = () => {
+      sendWebPresenceHeartbeat(false, true);
+    };
+    const hb = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        sendWebPresenceHeartbeat(true);
+      }
+    }, 30000);
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
+    return () => {
+      window.clearInterval(hb);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+    };
+  }, [activePageView]);
+
   if (qrSessionParam) {
     return <MobileQrApprovalView sessionId={qrSessionParam} />;
   }
 
-  // Check if opened as Firebase Email Verification action link
-  const emailMode = searchParams.get('mode');
-  const oobCode = searchParams.get('oobCode');
   if (emailMode === 'verifyEmail' && oobCode) {
     return <EmailActionView mode={emailMode} oobCode={oobCode} />;
   }
@@ -2231,7 +2284,7 @@ export function App() {
   }
 
   // Check if opened as the Seeder Bauhaus download website (/download) on desktop
-  if (window.location.pathname === '/download' || window.location.pathname.startsWith('/download/')) {
+  if (isDownloadPath) {
     return <DownloadSiteView />;
   }
 

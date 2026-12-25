@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { ThemePalette, AudioQuality, AudioNormalizationMode, UserProfile } from '../types';
 import { loadLikedTracks, loadPlaylists } from '../services/storage';
+import { trackApkDownloadClick } from '../services/analytics';
 
 interface SettingsViewProps {
   theme: ThemePalette;
@@ -211,6 +212,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             target="_blank"
             rel="noopener noreferrer"
             className="seeder-quick-chip is-accent"
+            onClick={() => trackApkDownloadClick('web-settings')}
           >
             <Download size={15} />
             <span>Android App</span>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUpRight, Check, Copy } from 'lucide-react';
+import { trackApkDownloadClick } from '../services/analytics';
 import './mobile-download.css';
 
 interface ReleaseMeta {
@@ -185,6 +186,7 @@ export const MobileDownloadSite: React.FC = () => {
   };
 
   const triggerDownloadFeedback = () => {
+    trackApkDownloadClick('mobile-download');
     setPressedDownload(true);
     window.setTimeout(() => setPressedDownload(false), 1800);
   };

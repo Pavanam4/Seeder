@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Download, Smartphone, Monitor } from 'lucide-react';
+import { trackApkDownloadClick } from '../services/analytics';
 
 interface Meta {
   version: string;
@@ -56,6 +57,7 @@ export const LandscapeAppPrompt: React.FC = () => {
             target="_blank"
             rel="noopener noreferrer"
             className="landscape-app-download-btn"
+            onClick={() => trackApkDownloadClick('landscape-prompt')}
           >
             <Download size={16} />
             <span>Download APK</span>
