@@ -1,7 +1,7 @@
 {
-  "version": "1.7.2",
-  "buildNumber": 14,
-  "sizeMB": "80.8 MB",
+  "version": "1.7.3",
+  "buildNumber": 15,
+  "sizeMB": "80.9 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Integrated YouTube-free podcast & video player, fixed podcast background audio playback, redesigned Continue with Email flow, animated login song collage, and reliable background notification delivery."
+  "notes": "Real-time live device & playback telemetry, background install health check, and reduced battery/network polling."
 }

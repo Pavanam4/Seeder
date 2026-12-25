@@ -47,8 +47,8 @@ class AppUpdateInfo {
 }
 
 class UpdateService {
-  static const String currentVersion = '1.7.2';
-  static const int currentBuildNumber = 14;
+  static const String currentVersion = '1.7.3';
+  static const int currentBuildNumber = 15;
   static const String _manifestUrl = 'https://seeder-07.vercel.app/version.json';
   static const String _firestoreBase =
       'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents';
