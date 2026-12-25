@@ -163,3 +163,36 @@ export async function createLoginChallengeInSupabase(row: {
     return false;
   }
 }
+
+export async function getLoginChallengeFromSupabase(challengeId: string): Promise<any | null> {
+  try {
+    const res = await fetch(
+      `${REST_BASE}/seeder_login_challenges?id=eq.${encodeURIComponent(challengeId)}&select=*&limit=1`,
+      { headers: sbHeaders(), cache: 'no-store' }
+    );
+    if (!res.ok) return null;
+    const rows = await res.json();
+    return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateLoginChallengeStatusInSupabase(
+  challengeId: string,
+  status: 'approved' | 'denied' | 'expired'
+): Promise<boolean> {
+  try {
+    const res = await fetch(
+      `${REST_BASE}/seeder_login_challenges?id=eq.${encodeURIComponent(challengeId)}`,
+      {
+        method: 'PATCH',
+        headers: sbHeaders({ Prefer: 'return=minimal' }),
+        body: JSON.stringify({ status }),
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}

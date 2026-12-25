@@ -21,6 +21,8 @@ import {
   getSessionFromSupabase,
   fetchActiveMobileSessionsFromSupabase,
   createLoginChallengeInSupabase,
+  getLoginChallengeFromSupabase,
+  updateLoginChallengeStatusInSupabase,
 } from './supabase';
 
 const PLAYLISTS_STORAGE_KEY = 'music_fetcher_playlists';
@@ -1094,14 +1096,10 @@ export async function createMobileLoginChallenge(user: UserProfile): Promise<{
 
 export async function checkMobileLoginChallenge(challengeId: string): Promise<'pending' | 'approved' | 'denied' | 'expired'> {
   try {
-    const res = await fetch(`${LOGIN_CHALLENGES_BASE}/${encodeURIComponent(challengeId)}`, {
-      cache: 'no-store',
-    });
-    if (!res.ok) return 'pending';
-    const doc = await res.json().catch(() => null);
-    const fields = doc?.fields;
-    const status = readFsString(fields, 'status') || 'pending';
-    const expiresStr = readFsString(fields, 'expiresAt');
+    const row = await getLoginChallengeFromSupabase(challengeId);
+    if (!row) return 'pending';
+    const status = String(row.status || 'pending');
+    const expiresStr = String(row.expires_at || '');
     if (status === 'pending' && expiresStr && Date.parse(expiresStr) < Date.now()) {
       return 'expired';
     }
@@ -1119,15 +1117,11 @@ export async function verifyMobileLoginChallengeCode(
   enteredCode: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    const res = await fetch(`${LOGIN_CHALLENGES_BASE}/${encodeURIComponent(challengeId)}`, {
-      cache: 'no-store',
-    });
-    if (!res.ok) return { success: false, error: 'Challenge expired. Please try again.' };
-    const doc = await res.json().catch(() => null);
-    const fields = doc?.fields;
-    const status = readFsString(fields, 'status');
-    const actualCode = readFsString(fields, 'code');
-    const expiresStr = readFsString(fields, 'expiresAt');
+    const row = await getLoginChallengeFromSupabase(challengeId);
+    if (!row) return { success: false, error: 'Challenge expired. Please try again.' };
+    const status = String(row.status || '');
+    const actualCode = String(row.code || '');
+    const expiresStr = String(row.expires_at || '');
 
     if (status === 'denied') {
       return { success: false, error: 'Sign-in was denied from your phone.' };
@@ -1136,19 +1130,7 @@ export async function verifyMobileLoginChallengeCode(
       return { success: false, error: 'Code expired. Tap Resend code.' };
     }
     if (status === 'approved' || enteredCode.trim() === actualCode) {
-      await fetch(
-        `${LOGIN_CHALLENGES_BASE}/${encodeURIComponent(challengeId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=respondedAt`,
-        {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            fields: {
-              status: fsString('approved'),
-              respondedAt: fsString(new Date().toISOString()),
-            },
-          }),
-        }
-      ).catch(() => {});
+      updateLoginChallengeStatusInSupabase(challengeId, 'approved').catch(() => {});
       return { success: true };
     }
     return { success: false, error: 'Incorrect code. Check your Seeder mobile app.' };
