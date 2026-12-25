@@ -52,15 +52,15 @@ class JamMember {
 /// Manages 5-device synchronized playback with ~0.0s perceptible delay.
 /// Uses a dual transport:
 /// 1) Direct LAN WebSocket + NTP min-RTT clock offset calibration (~2-15ms sync)
-/// 2) Automatic Firestore `seeder_jams/<code>` fallback for cross-network playback
+/// 2) Automatic Firebase RTDB `seeder_jams/<code>` fallback for cross-network playback
 class GroupJamService {
   static final GroupJamService _instance = GroupJamService._internal();
   factory GroupJamService() => _instance;
   GroupJamService._internal();
 
   static const int maxDevices = 5;
-  static const String _fsBase =
-      'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents';
+  static const String _rtdbBase =
+      'https://playmusic-1bcca-default-rtdb.asia-southeast1.firebasedatabase.app/seeder_jams';
   static const String _offsetPrefKey = 'seeder_jam_manual_offset_ms';
 
   final http.Client _httpClient = http.Client();
@@ -1248,21 +1248,21 @@ class GroupJamService {
     final livePos = _audioHandler?.player.position.inMilliseconds ?? _hostPositionMs;
     final isPlaying = _audioHandler?.player.playing ?? _hostIsPlaying;
 
-    final fields = <String, dynamic>{
-      'code': _fsVal(code),
-      'hostId': _fsVal(_deviceId),
-      'hostName': _fsVal(_deviceName),
-      if (_lanIp != null) 'lanIp': _fsVal(_lanIp!),
-      if (_lanIps.isNotEmpty) 'lanIps': _fsVal(_lanIps),
-      if (_lanPort != null) 'lanPort': _fsVal(_lanPort!),
-      'syncEnabled': _fsVal(syncEnabledNotifier.value),
-      'hostVolume': _fsVal(hostVolumeNotifier.value),
-      'seq': _fsVal(_seq),
-      'maxDevices': _fsVal(maxDevices),
-      'updatedAtMs': _fsVal(now),
-      'members': _fsVal(membersNotifier.value.map((m) => m.toJson()).toList()),
+    final payload = <String, dynamic>{
+      'code': code,
+      'hostId': _deviceId,
+      'hostName': _deviceName,
+      if (_lanIp != null) 'lanIp': _lanIp!,
+      if (_lanIps.isNotEmpty) 'lanIps': _lanIps,
+      if (_lanPort != null) 'lanPort': _lanPort!,
+      'syncEnabled': syncEnabledNotifier.value,
+      'hostVolume': hostVolumeNotifier.value,
+      'seq': _seq,
+      'maxDevices': maxDevices,
+      'updatedAtMs': now,
+      'members': membersNotifier.value.map((m) => m.toJson()).toList(),
       if (track != null)
-        'playback': _fsVal({
+        'playback': {
           'seq': _seq,
           'track': track.toJson(),
           if (_hostStreamUrl != null && _hostStreamUrl!.startsWith('http'))
@@ -1271,15 +1271,15 @@ class GroupJamService {
           'isPlaying': isPlaying,
           'startAtHostMs': _hostStartAtMs > 0 ? _hostStartAtMs : now,
           'sentAtHostMs': now,
-        }),
+        },
     };
 
     try {
       final res = await _httpClient
-          .patch(
-            Uri.parse('$_fsBase/seeder_jams/$code'),
+          .put(
+            Uri.parse('$_rtdbBase/$code.json'),
             headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({'fields': fields}),
+            body: jsonEncode(payload),
           )
           .timeout(const Duration(seconds: 6));
       return res.statusCode >= 200 && res.statusCode < 300;
@@ -1320,18 +1320,15 @@ class GroupJamService {
     try {
       final t0 = DateTime.now().millisecondsSinceEpoch;
       final res = await _httpClient
-          .get(Uri.parse('$_fsBase/seeder_jams/$code'))
+          .get(Uri.parse('$_rtdbBase/$code.json'))
           .timeout(const Duration(seconds: 5));
       final t1 = DateTime.now().millisecondsSinceEpoch;
       if (res.statusCode != 200) return null;
-      final doc = jsonDecode(res.body) as Map<String, dynamic>;
-      final fields = doc['fields'] as Map<String, dynamic>? ?? {};
-      final decoded = <String, dynamic>{};
-      fields.forEach((k, v) {
-        decoded[k] = _fromFsVal(v);
-      });
+      final raw = jsonDecode(res.body);
+      if (raw is! Map<String, dynamic>) return null;
+      final decoded = raw;
 
-      // Calibrate clock offset against Firestore timestamp on cloud fallback
+      // Calibrate clock offset against host timestamp on cloud fallback
       if (!isLanConnectedNotifier.value) {
         final updatedMs = (decoded['updatedAtMs'] as num?)?.toInt() ?? 0;
         final rtt = t1 - t0;
@@ -1370,12 +1367,10 @@ class GroupJamService {
     try {
       await _httpClient
           .patch(
-            Uri.parse('$_fsBase/seeder_jams/$code?updateMask.fieldPaths=members'),
+            Uri.parse('$_rtdbBase/$code.json'),
             headers: const {'Content-Type': 'application/json'},
             body: jsonEncode({
-              'fields': {
-                'members': _fsVal(list.map((m) => m.toJson()).toList()),
-              }
+              'members': list.map((m) => m.toJson()).toList(),
             }),
           )
           .timeout(const Duration(seconds: 5));
@@ -1475,7 +1470,7 @@ class GroupJamService {
       } catch (_) {}
       _wsServer = null;
       if (prevCode != null) {
-        _httpClient.delete(Uri.parse('$_fsBase/seeder_jams/$prevCode')).catchError((_) => http.Response('', 500));
+        _httpClient.delete(Uri.parse('$_rtdbBase/$prevCode.json')).catchError((_) => http.Response('', 500));
       }
     } else if (prevRole == JamRole.guest) {
       try {
@@ -1518,50 +1513,5 @@ class GroupJamService {
       return 'seeder_jam:$code:$_lanIp:$_lanPort';
     }
     return 'seeder_jam:$code';
-  }
-
-  static Map<String, dynamic> _fsVal(dynamic value) {
-    if (value == null) return {'nullValue': null};
-    if (value is bool) return {'booleanValue': value};
-    if (value is int) return {'integerValue': value.toString()};
-    if (value is double) return {'doubleValue': value};
-    if (value is String) return {'stringValue': value};
-    if (value is List) {
-      return {
-        'arrayValue': {'values': value.map(_fsVal).toList()}
-      };
-    }
-    if (value is Map) {
-      final mapped = <String, dynamic>{};
-      value.forEach((k, v) {
-        if (v != null) mapped[k.toString()] = _fsVal(v);
-      });
-      return {
-        'mapValue': {'fields': mapped}
-      };
-    }
-    return {'stringValue': value.toString()};
-  }
-
-  static dynamic _fromFsVal(dynamic raw) {
-    if (raw is! Map<String, dynamic>) return null;
-    if (raw.containsKey('nullValue')) return null;
-    if (raw.containsKey('booleanValue')) return raw['booleanValue'];
-    if (raw.containsKey('integerValue')) return int.tryParse(raw['integerValue'].toString()) ?? 0;
-    if (raw.containsKey('doubleValue')) return (raw['doubleValue'] as num).toDouble();
-    if (raw.containsKey('stringValue')) return raw['stringValue'];
-    if (raw.containsKey('arrayValue')) {
-      final values = (raw['arrayValue'] as Map<String, dynamic>?)?['values'] as List<dynamic>? ?? [];
-      return values.map(_fromFsVal).toList();
-    }
-    if (raw.containsKey('mapValue')) {
-      final fields = (raw['mapValue'] as Map<String, dynamic>?)?['fields'] as Map<String, dynamic>? ?? {};
-      final out = <String, dynamic>{};
-      fields.forEach((k, v) {
-        out[k] = _fromFsVal(v);
-      });
-      return out;
-    }
-    return null;
   }
 }

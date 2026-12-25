@@ -1,7 +1,7 @@
 {
-  "version": "1.7.4",
-  "buildNumber": 16,
+  "version": "1.7.5",
+  "buildNumber": 17,
   "sizeMB": "80.9 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Faster, reliable cloud sync, sessions & device security powered by Supabase with legacy backup support."
+  "notes": "Fixed Ramp multi-device sync codes by migrating room sync to Firebase Realtime Database (no Firestore quota limits)."
 }
