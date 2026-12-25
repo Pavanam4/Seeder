@@ -1,7 +1,7 @@
 {
-  "version": "1.7.6",
-  "buildNumber": 18,
+  "version": "1.7.7",
+  "buildNumber": 19,
   "sizeMB": "80.9 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Fixed QR login approval via Firebase Realtime Database and fixed email verification code sign-in."
+  "notes": "Fixed live seasonal theme toggle (Admin -> Mobile) via Firebase Realtime Database."
 }

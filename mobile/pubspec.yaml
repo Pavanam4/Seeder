@@ -1,7 +1,7 @@
 name: seeder_player
 description: "Seeder.play — Native Spotify-inspired Android Music Player with Background Playback"
 publish_to: 'none'
-version: 1.7.6+18
+version: 1.7.7+19
 
 environment:
   sdk: '>=3.0.0 <4.0.0'

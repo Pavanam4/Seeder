@@ -7,14 +7,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../theme/app_theme.dart';
 
 /// Controls temporary seasonal themes (e.g. Christmas snowfall + flying Santa)
-/// and admin-managed notification flags via Firestore `seeder_config/theme`.
+/// and admin-managed notification flags via Firebase RTDB `seeder_config/theme`.
 class SeasonalThemeService {
   static final SeasonalThemeService _instance = SeasonalThemeService._internal();
   factory SeasonalThemeService() => _instance;
   SeasonalThemeService._internal();
 
-  static const String _fsThemeUrl =
-      'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents/seeder_config/theme';
+  static const String _rtdbThemeUrl =
+      'https://playmusic-1bcca-default-rtdb.asia-southeast1.firebasedatabase.app/seeder_config/theme.json';
   static const String _cacheXmasKey = 'seeder_xmas_enabled_cache_v1';
   static const String _cacheSmartNotifKey = 'seeder_smart_admin_cache_v1';
 
@@ -78,28 +78,27 @@ class SeasonalThemeService {
   Future<void> refreshFromRemote() async {
     try {
       final res = await http
-          .get(Uri.parse(_fsThemeUrl))
+          .get(Uri.parse(_rtdbThemeUrl))
           .timeout(const Duration(seconds: 5));
       if (res.statusCode == 200) {
-        final doc = jsonDecode(res.body) as Map<String, dynamic>;
-        final fields = doc['fields'] as Map<String, dynamic>? ?? {};
+        final decoded = jsonDecode(res.body);
+        if (decoded is! Map<String, dynamic>) {
+          _applyChristmasState(_isDefaultHolidayWindow());
+          return;
+        }
 
-        final hasXmas = fields['christmasEnabled'] is Map &&
-            (fields['christmasEnabled'] as Map).containsKey('booleanValue');
-        final xmasEnabled = hasXmas
-            ? fields['christmasEnabled']['booleanValue'] == true
+        final xmasEnabled = decoded.containsKey('christmasEnabled')
+            ? decoded['christmasEnabled'] == true
             : _isDefaultHolidayWindow();
 
-        final hasSmart = fields['smartNotifsEnabled'] is Map &&
-            (fields['smartNotifsEnabled'] as Map).containsKey('booleanValue');
-        final smartEnabled = hasSmart
-            ? fields['smartNotifsEnabled']['booleanValue'] == true
+        final smartEnabled = decoded.containsKey('smartNotifsEnabled')
+            ? decoded['smartNotifsEnabled'] == true
             : true;
 
-        final remoteTitle = fields['xmasTitle']?['stringValue'] as String?;
-        final remoteBody = fields['xmasBody']?['stringValue'] as String?;
-        final remoteDate = (fields['xmasScheduleDate']?['stringValue'] as String?)?.trim();
-        final remoteTime = (fields['xmasScheduleTime']?['stringValue'] as String?)?.trim();
+        final remoteTitle = decoded['xmasTitle'] as String?;
+        final remoteBody = decoded['xmasBody'] as String?;
+        final remoteDate = (decoded['xmasScheduleDate'] as String?)?.trim();
+        final remoteTime = (decoded['xmasScheduleTime'] as String?)?.trim();
         if (remoteTitle != null && remoteTitle.trim().isNotEmpty) {
           xmasTitle = remoteTitle.trim();
         }
