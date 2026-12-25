@@ -14,6 +14,7 @@ import 'device_session_service.dart';
 import 'download_service.dart';
 import 'logout_lock_service.dart';
 import 'storage_service.dart';
+import 'supabase_service.dart';
 
 class CloudUserProfile {
   final String id;
@@ -792,47 +793,87 @@ class CloudSyncService {
     lastSyncErrorNotifier.value = null;
 
     try {
-      final headers = await _firestoreHeaders();
-      var res = await http
-          .get(_userDocUri(userId), headers: headers)
-          .timeout(const Duration(seconds: 8));
+      Map<String, dynamic>? decoded;
+      var migratedFromFirestore = false;
 
-      // If cached token expired (401/403), retry without stale Authorization header
-      if ((res.statusCode == 401 || res.statusCode == 403) && headers.containsKey('Authorization')) {
-        res = await http
-            .get(_userDocUri(userId), headers: const {'Content-Type': 'application/json'})
-            .timeout(const Duration(seconds: 8));
-      }
-
-      // Fallback: check FirebaseAuth uid doc if canonical google:<email> doc wasn't found
-      if (res.statusCode == 404) {
+      // 1. Supabase-first read
+      var supaRow = await SupabaseService.fetchUser(userId);
+      if (supaRow == null) {
         final fbUid = FirebaseAuth.instance.currentUser?.uid;
         if (fbUid != null && fbUid.isNotEmpty && fbUid != userId) {
-          final uidRes = await http
-              .get(_userDocUri(fbUid), headers: headers)
-              .timeout(const Duration(seconds: 8));
-          if (uidRes.statusCode == 200) {
-            res = uidRes;
-          }
+          supaRow = await SupabaseService.fetchUser(fbUid);
         }
       }
 
-      if (res.statusCode == 404) {
-        isSyncingNotifier.value = false;
-        return false;
-      }
-      if (res.statusCode != 200) {
-        lastSyncErrorNotifier.value = 'Cloud sync returned ${res.statusCode}';
-        isSyncingNotifier.value = false;
-        return false;
+      if (supaRow != null) {
+        decoded = <String, dynamic>{
+          if (supaRow['profile'] is Map<String, dynamic>) 'profile': supaRow['profile'],
+          if (supaRow['playlists'] is List) 'playlists': supaRow['playlists'],
+          if (supaRow['liked_tracks'] is List) 'likedTracks': supaRow['liked_tracks'],
+          if (supaRow['recent_tracks'] is List) 'recentTracks': supaRow['recent_tracks'],
+          if (supaRow['music_language'] is String) 'musicLanguage': supaRow['music_language'],
+          if (supaRow['playback_session'] is Map<String, dynamic>)
+            'playbackSession': supaRow['playback_session'],
+        };
+      } else {
+        // 2. One-time legacy Firestore fallback for pre-migration users
+        final headers = await _firestoreHeaders();
+        var res = await http
+            .get(_userDocUri(userId), headers: headers)
+            .timeout(const Duration(seconds: 8));
+
+        // If cached token expired (401/403), retry without stale Authorization header
+        if ((res.statusCode == 401 || res.statusCode == 403) && headers.containsKey('Authorization')) {
+          res = await http
+              .get(_userDocUri(userId), headers: const {'Content-Type': 'application/json'})
+              .timeout(const Duration(seconds: 8));
+        }
+
+        // Fallback: check FirebaseAuth uid doc if canonical google:<email> doc wasn't found
+        if (res.statusCode == 404) {
+          final fbUid = FirebaseAuth.instance.currentUser?.uid;
+          if (fbUid != null && fbUid.isNotEmpty && fbUid != userId) {
+            final uidRes = await http
+                .get(_userDocUri(fbUid), headers: headers)
+                .timeout(const Duration(seconds: 8));
+            if (uidRes.statusCode == 200) {
+              res = uidRes;
+            }
+          }
+        }
+
+        if (res.statusCode == 404) {
+          isSyncingNotifier.value = false;
+          return false;
+        }
+        if (res.statusCode != 200) {
+          lastSyncErrorNotifier.value = 'Cloud sync returned ${res.statusCode}';
+          isSyncingNotifier.value = false;
+          return false;
+        }
+
+        final doc = jsonDecode(res.body) as Map<String, dynamic>;
+        final fields = doc['fields'] as Map<String, dynamic>? ?? {};
+        decoded = <String, dynamic>{};
+        fields.forEach((k, v) {
+          decoded![k] = _fromFirestoreValue(v);
+        });
+        migratedFromFirestore = true;
       }
 
-      final doc = jsonDecode(res.body) as Map<String, dynamic>;
-      final fields = doc['fields'] as Map<String, dynamic>? ?? {};
-      final decoded = <String, dynamic>{};
-      fields.forEach((k, v) {
-        decoded[k] = _fromFirestoreValue(v);
-      });
+      if (migratedFromFirestore) {
+        unawaited(
+          SupabaseService.upsertUser(userId, <String, dynamic>{
+            if (decoded['profile'] is Map<String, dynamic>) 'profile': decoded['profile'],
+            if (decoded['playlists'] is List) 'playlists': decoded['playlists'],
+            if (decoded['likedTracks'] is List) 'liked_tracks': decoded['likedTracks'],
+            if (decoded['recentTracks'] is List) 'recent_tracks': decoded['recentTracks'],
+            if (decoded['musicLanguage'] is String) 'music_language': decoded['musicLanguage'],
+            if (decoded['playbackSession'] is Map<String, dynamic>)
+              'playback_session': decoded['playbackSession'],
+          }),
+        );
+      }
 
       final storage = StorageService();
 
@@ -983,102 +1024,45 @@ class CloudSyncService {
     final userId = profile?.id ?? userNotifier.value?.id;
     if (userId == null || userId.isEmpty) return false;
 
-    final fields = <String, dynamic>{};
-    final updateMask = <String>[];
+    final supaPayload = <String, dynamic>{};
 
     if (profile != null) {
-      fields['profile'] = _toFirestoreValue(profile.toJson());
-      updateMask.add('profile');
+      supaPayload['profile'] = profile.toJson();
     }
     if (playlists != null) {
-      fields['playlists'] = _toFirestoreValue(playlists.map((p) => p.toJson()).toList());
-      updateMask.add('playlists');
+      supaPayload['playlists'] = playlists.map((p) => p.toJson()).toList();
     }
     if (likedTracks != null) {
-      fields['likedTracks'] = _toFirestoreValue(likedTracks.map((t) => t.toJson()).toList());
-      updateMask.add('likedTracks');
+      supaPayload['liked_tracks'] = likedTracks.map((t) => t.toJson()).toList();
     }
     if (recentTracks != null) {
-      fields['recentTracks'] = _toFirestoreValue(recentTracks.take(50).map((t) => t.toJson()).toList());
-      updateMask.add('recentTracks');
+      supaPayload['recent_tracks'] = recentTracks.take(50).map((t) => t.toJson()).toList();
     }
     if (musicLanguage != null) {
-      fields['musicLanguage'] = _toFirestoreValue(musicLanguage);
-      updateMask.add('musicLanguage');
+      supaPayload['music_language'] = musicLanguage;
     }
     if (playbackSession != null) {
-      fields['playbackSession'] = _toFirestoreValue(playbackSession);
-      updateMask.add('playbackSession');
-    }
-    if (christmasGift != null) {
-      fields['christmasGift'] = _toFirestoreValue(christmasGift);
-      updateMask.add('christmasGift');
+      supaPayload['playback_session'] = playbackSession;
     }
 
-    if (fields.isEmpty) return false;
-
-    fields['updatedAt'] = {'timestampValue': DateTime.now().toUtc().toIso8601String()};
-    updateMask.add('updatedAt');
+    if (supaPayload.isEmpty) {
+      if (christmasGift != null) return true;
+      return false;
+    }
 
     try {
-      final headers = await _firestoreHeaders();
-      var res = await http
-          .patch(
-            _userDocUri(userId, updateFields: updateMask),
-            headers: headers,
-            body: jsonEncode({'fields': fields}),
-          )
-          .timeout(const Duration(seconds: 8));
-
-      // Retry without stale Authorization header on 401/403 (matching pullFromCloud behavior)
-      if ((res.statusCode == 401 || res.statusCode == 403) && headers.containsKey('Authorization')) {
-        res = await http
-            .patch(
-              _userDocUri(userId, updateFields: updateMask),
-              headers: const {'Content-Type': 'application/json'},
-              body: jsonEncode({'fields': fields}),
-            )
-            .timeout(const Duration(seconds: 8));
-      }
-
-      if (res.statusCode >= 200 && res.statusCode < 300) {
+      final ok = await SupabaseService.upsertUser(userId, supaPayload);
+      if (ok) {
         lastSyncedAtNotifier.value = DateTime.now();
         lastSyncErrorNotifier.value = null;
         return true;
       }
-      lastSyncErrorNotifier.value = 'Sync error (${res.statusCode})';
+      lastSyncErrorNotifier.value = 'Cloud sync failed';
       return false;
     } catch (_) {
       lastSyncErrorNotifier.value = 'Network error during sync';
       return false;
     }
-  }
-
-  static Map<String, dynamic> _toFirestoreValue(dynamic value) {
-    if (value == null) return {'nullValue': null};
-    if (value is bool) return {'booleanValue': value};
-    if (value is int) return {'integerValue': value.toString()};
-    if (value is double) return {'doubleValue': value};
-    if (value is String) return {'stringValue': value};
-    if (value is List) {
-      return {
-        'arrayValue': {
-          'values': value.map(_toFirestoreValue).toList(),
-        }
-      };
-    }
-    if (value is Map) {
-      final mapped = <String, dynamic>{};
-      value.forEach((k, v) {
-        if (v != null) {
-          mapped[k.toString()] = _toFirestoreValue(v);
-        }
-      });
-      return {
-        'mapValue': {'fields': mapped}
-      };
-    }
-    return {'stringValue': value.toString()};
   }
 
   static dynamic _fromFirestoreValue(dynamic raw) {

@@ -16,6 +16,12 @@ import {
   syncPlaybackSessionToFirestore,
   signOutFirebase,
 } from './firebase';
+import {
+  upsertSessionToSupabase,
+  getSessionFromSupabase,
+  fetchActiveMobileSessionsFromSupabase,
+  createLoginChallengeInSupabase,
+} from './supabase';
 
 const PLAYLISTS_STORAGE_KEY = 'music_fetcher_playlists';
 const LIKED_TRACKS_STORAGE_KEY = 'music_fetcher_liked_tracks';
@@ -873,20 +879,15 @@ export async function registerCurrentWebSession(user: UserProfile): Promise<void
     const now = new Date().toISOString();
     const isDesktop = /Windows|Macintosh|Linux/i.test(navigator?.userAgent || '') && !/Android|iPhone|iPad/i.test(navigator?.userAgent || '');
 
-    await fetch(`${SESSIONS_FIRESTORE_BASE}/${encodeURIComponent(docId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fields: {
-          userId: fsString(userId),
-          deviceId: fsString(deviceId),
-          deviceName: fsString(getWebDeviceName()),
-          platform: fsString(isDesktop ? 'desktop' : 'web'),
-          status: fsString('active'),
-          lastActive: fsString(now),
-          createdAt: fsString(now),
-        },
-      }),
+    await upsertSessionToSupabase({
+      id: docId,
+      user_id: userId,
+      device_id: deviceId,
+      device_name: getWebDeviceName(),
+      platform: isDesktop ? 'desktop' : 'web',
+      status: 'active',
+      last_active: now,
+      created_at: now,
     });
   } catch {
     // ignore network errors silently
@@ -900,13 +901,11 @@ export async function isCurrentWebSessionRevoked(user: UserProfile): Promise<boo
   try {
     const deviceId = getOrCreateWebDeviceId();
     const docId = getSessionDocId(user, deviceId);
-    const res = await fetch(`${SESSIONS_FIRESTORE_BASE}/${encodeURIComponent(docId)}`, {
-      cache: 'no-store',
-    });
-    if (!res.ok) return false;
-    const doc = await res.json().catch(() => null);
-    const status = readFsString(doc?.fields, 'status');
-    return status === 'revoked';
+    const supaSession = await getSessionFromSupabase(docId);
+    if (supaSession) {
+      return supaSession.status === 'revoked';
+    }
+    return false;
   } catch {
     return false;
   }
@@ -918,20 +917,21 @@ export async function isCurrentWebSessionRevoked(user: UserProfile): Promise<boo
 export async function revokeCurrentWebSession(user: UserProfile): Promise<void> {
   try {
     const deviceId = getOrCreateWebDeviceId();
+    const userId = getSessionUserKey(user);
     const docId = getSessionDocId(user, deviceId);
-    await fetch(
-      `${SESSIONS_FIRESTORE_BASE}/${encodeURIComponent(docId)}?updateMask.fieldPaths=status&updateMask.fieldPaths=revokedAt`,
-      {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fields: {
-            status: fsString('revoked'),
-            revokedAt: fsString(new Date().toISOString()),
-          },
-        }),
-      }
-    );
+    const now = new Date().toISOString();
+    const isDesktop = /Windows|Macintosh|Linux/i.test(navigator?.userAgent || '') && !/Android|iPhone|iPad/i.test(navigator?.userAgent || '');
+
+    await upsertSessionToSupabase({
+      id: docId,
+      user_id: userId,
+      device_id: deviceId,
+      device_name: getWebDeviceName(),
+      platform: isDesktop ? 'desktop' : 'web',
+      status: 'revoked',
+      last_active: now,
+      revoked_at: now,
+    });
     try {
       localStorage.removeItem(WEB_DEVICE_ID_KEY);
     } catch {
@@ -943,12 +943,16 @@ export async function revokeCurrentWebSession(user: UserProfile): Promise<void> 
 }
 
 /**
- * Checks if this account has an active Android/iOS mobile app session in Firestore.
- * Used to decide whether to require a mobile security code on Google web sign-in.
+ * Checks if this account has an active Android/iOS mobile app session.
+ * Checks Supabase first, with one-time Firestore fallback for legacy sessions.
  */
 export async function hasActiveMobileSession(user: UserProfile): Promise<boolean> {
   try {
     const userId = getSessionUserKey(user);
+    const supaSessions = await fetchActiveMobileSessionsFromSupabase(userId);
+    if (supaSessions.length > 0) return true;
+
+    // Legacy Firestore fallback if no mobile session in Supabase yet
     const res = await fetch(FIRESTORE_RUN_QUERY, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -980,11 +984,23 @@ export async function hasActiveMobileSession(user: UserProfile): Promise<boolean
 }
 
 /**
- * Collects FCM push tokens from active Android/iOS mobile app sessions in Firestore.
+ * Collects FCM push tokens from active Android/iOS mobile app sessions.
+ * Checks Supabase first, falling back to legacy Firestore if empty.
  */
 async function getActiveMobileFcmTokens(user: UserProfile): Promise<string[]> {
   try {
     const userId = getSessionUserKey(user);
+    const supaSessions = await fetchActiveMobileSessionsFromSupabase(userId);
+    const supaTokens = new Set<string>();
+    for (const s of supaSessions) {
+      const token = (s.fcm_token || '').trim();
+      if (token) supaTokens.add(token);
+    }
+    if (supaTokens.size > 0) {
+      return Array.from(supaTokens);
+    }
+
+    // Legacy Firestore fallback
     const res = await fetch(FIRESTORE_RUN_QUERY, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1021,7 +1037,7 @@ async function getActiveMobileFcmTokens(user: UserProfile): Promise<string[]> {
 }
 
 /**
- * Creates a 6-digit mobile security code challenge in Firestore and triggers a
+ * Creates a 6-digit mobile security code challenge in Supabase and triggers a
  * high-priority Android push notification when registered mobile tokens exist.
  */
 export async function createMobileLoginChallenge(user: UserProfile): Promise<{
@@ -1042,22 +1058,16 @@ export async function createMobileLoginChallenge(user: UserProfile): Promise<{
   const deviceName = getWebDeviceName();
 
   try {
-    const res = await fetch(`${LOGIN_CHALLENGES_BASE}/${encodeURIComponent(challengeId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fields: {
-          userId: fsString(getSessionUserKey(user)),
-          email: fsString(user.email || ''),
-          code: fsString(code),
-          deviceName: fsString(deviceName),
-          status: fsString('pending'),
-          createdAt: fsString(now.toISOString()),
-          expiresAt: fsString(expires.toISOString()),
-        },
-      }),
+    const ok = await createLoginChallengeInSupabase({
+      id: challengeId,
+      user_id: getSessionUserKey(user),
+      code,
+      device_name: deviceName,
+      status: 'pending',
+      created_at: now.toISOString(),
+      expires_at: expires.toISOString(),
     });
-    if (res.ok) {
+    if (ok) {
       // Trigger instant FCM push to registered phones if configured on server (never blocks sign-in flow)
       getActiveMobileFcmTokens(user)
         .then((fcmTokens) => {

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'cloud_sync_service.dart';
+import 'supabase_service.dart';
 
 class DeviceSession {
   final String docId;
@@ -118,7 +119,6 @@ class DeviceSessionService {
       final userId = _userKey(user);
       final docId = _safeDocId(userId, deviceId);
       final now = DateTime.now().toUtc().toIso8601String();
-      final url = Uri.parse('$_firestoreBase/$_sessionsCollection/$docId');
 
       String fcmToken = '';
       if (!kIsWeb && Platform.isAndroid) {
@@ -130,26 +130,17 @@ class DeviceSessionService {
         } catch (_) {}
       }
 
-      final fields = <String, dynamic>{
-        'userId': {'stringValue': userId},
-        'deviceId': {'stringValue': deviceId},
-        'deviceName': {'stringValue': _localDeviceName()},
-        'platform': {'stringValue': 'android'},
-        'status': {'stringValue': 'active'},
-        'lastActive': {'stringValue': now},
-        'createdAt': {'stringValue': now},
-      };
-      if (fcmToken.isNotEmpty) {
-        fields['fcmToken'] = {'stringValue': fcmToken};
-      }
-
-      await http
-          .patch(
-            url,
-            headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({'fields': fields}),
-          )
-          .timeout(const Duration(seconds: 8));
+      await SupabaseService.upsertSession({
+        'id': docId,
+        'user_id': userId,
+        'device_id': deviceId,
+        'device_name': _localDeviceName(),
+        'platform': 'android',
+        'status': 'active',
+        'last_active': now,
+        'created_at': now,
+        if (fcmToken.isNotEmpty) 'fcm_token': fcmToken,
+      });
     } catch (_) {}
   }
 
@@ -164,29 +155,19 @@ class DeviceSessionService {
       final deviceId = 'web_$qrSessionId';
       final docId = _safeDocId(userId, deviceId);
       final now = DateTime.now().toUtc().toIso8601String();
-      final url = Uri.parse('$_firestoreBase/$_sessionsCollection/$docId');
 
-      await http
-          .patch(
-            url,
-            headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'fields': {
-                'userId': {'stringValue': userId},
-                'deviceId': {'stringValue': deviceId},
-                'deviceName': {
-                  'stringValue': hostLabel.isNotEmpty
-                      ? 'Seeder Web ($hostLabel)'
-                      : 'Seeder Web',
-                },
-                'platform': {'stringValue': 'web'},
-                'status': {'stringValue': 'active'},
-                'lastActive': {'stringValue': now},
-                'createdAt': {'stringValue': now},
-              },
-            }),
-          )
-          .timeout(const Duration(seconds: 8));
+      await SupabaseService.upsertSession({
+        'id': docId,
+        'user_id': userId,
+        'device_id': deviceId,
+        'device_name': hostLabel.isNotEmpty
+            ? 'Seeder Web ($hostLabel)'
+            : 'Seeder Web',
+        'platform': 'web',
+        'status': 'active',
+        'last_active': now,
+        'created_at': now,
+      });
     } catch (_) {}
   }
 
@@ -194,6 +175,49 @@ class DeviceSessionService {
   Future<List<DeviceSession>> fetchActiveSessions(CloudUserProfile user) async {
     final currentDeviceId = await getOrCreateDeviceId();
     final userId = _userKey(user);
+    final sessions = <DeviceSession>[];
+
+    // 1. Supabase-first read
+    final supaRows = await SupabaseService.fetchUserSessions(userId);
+    for (final row in supaRows) {
+      final status = (row['status'] as String?) ?? 'active';
+      if (status != 'active') continue;
+      final docId = (row['id'] as String?) ?? '';
+      final deviceId = (row['device_id'] as String?) ?? '';
+      final deviceName = (row['device_name'] as String?) ?? 'Unknown Device';
+      final platform = (row['platform'] as String?) ?? 'web';
+      final lastActive =
+          DateTime.tryParse((row['last_active'] as String?) ?? '')?.toLocal() ??
+              DateTime.now();
+      final createdAt =
+          DateTime.tryParse((row['created_at'] as String?) ?? '')?.toLocal() ??
+              lastActive;
+      sessions.add(
+        DeviceSession(
+          docId: docId,
+          userId: userId,
+          deviceId: deviceId,
+          deviceName: deviceName,
+          platform: platform,
+          status: status,
+          lastActive: lastActive,
+          createdAt: createdAt,
+          isCurrentDevice: deviceId == currentDeviceId,
+        ),
+      );
+    }
+
+    if (sessions.isNotEmpty) {
+      sessions.sort((a, b) {
+        if (a.isCurrentDevice != b.isCurrentDevice) {
+          return a.isCurrentDevice ? -1 : 1;
+        }
+        return b.lastActive.compareTo(a.lastActive);
+      });
+      return sessions;
+    }
+
+    // 2. Legacy Firestore fallback
     final url = Uri.parse('$_firestoreBase:runQuery');
 
     final response = await http
@@ -222,7 +246,6 @@ class DeviceSessionService {
     }
 
     final List<dynamic> rows = jsonDecode(response.body) as List<dynamic>;
-    final sessions = <DeviceSession>[];
 
     for (final row in rows) {
       final doc = (row as Map<String, dynamic>)['document'] as Map<String, dynamic>?;
@@ -286,6 +309,9 @@ class DeviceSessionService {
   /// Marks a remote session as revoked so the untrusted device gets signed out.
   Future<bool> terminateSession(String docId) async {
     try {
+      final ok = await SupabaseService.revokeSession(docId);
+      if (ok) return true;
+
       const mask = 'updateMask.fieldPaths=status&updateMask.fieldPaths=revokedAt';
       final url = Uri.parse('$_firestoreBase/$_sessionsCollection/$docId?$mask');
       final res = await http
@@ -311,7 +337,7 @@ class DeviceSessionService {
   String _safeBindingDocId(String deviceId) =>
       deviceId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
 
-  /// Saves a device-level binding in Firestore so clearing app data on Android
+  /// Saves a device-level binding in Supabase so clearing app data on Android
   /// restores the signed-in account and logout security key automatically.
   Future<void> savePersistentDeviceBinding(
     CloudUserProfile user, {
@@ -321,33 +347,18 @@ class DeviceSessionService {
       final deviceId = await getOrCreateDeviceId();
       if (!deviceId.startsWith('hw_')) return;
       final docId = _safeBindingDocId(deviceId);
-      final now = DateTime.now().toUtc().toIso8601String();
-      final fields = <String, dynamic>{
-        'active': {'booleanValue': true},
-        'deviceId': {'stringValue': deviceId},
-        'userId': {'stringValue': user.id},
-        'displayName': {'stringValue': user.displayName},
-        'provider': {'stringValue': user.provider},
-        'updatedAt': {'stringValue': now},
-      };
-      if (user.email != null && user.email!.isNotEmpty) {
-        fields['email'] = {'stringValue': user.email!};
-      }
-      if (user.photoUrl != null && user.photoUrl!.isNotEmpty) {
-        fields['photoUrl'] = {'stringValue': user.photoUrl!};
-      }
-      if (logoutKeyHash != null && logoutKeyHash.isNotEmpty) {
-        fields['logoutKeyHash'] = {'stringValue': logoutKeyHash};
-      }
-
-      final url = Uri.parse('$_firestoreBase/$_bindingsCollection/$docId');
-      await http
-          .patch(
-            url,
-            headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({'fields': fields}),
-          )
-          .timeout(const Duration(seconds: 6));
+      await SupabaseService.upsertDeviceBinding({
+        'device_id': docId,
+        'active': true,
+        'user_id': user.id,
+        'display_name': user.displayName,
+        'provider': user.provider,
+        if (user.email != null && user.email!.isNotEmpty) 'email': user.email!,
+        if (user.photoUrl != null && user.photoUrl!.isNotEmpty)
+          'photo_url': user.photoUrl!,
+        if (logoutKeyHash != null && logoutKeyHash.isNotEmpty)
+          'logout_key_hash': logoutKeyHash,
+      });
     } catch (_) {}
   }
 
@@ -359,6 +370,26 @@ class DeviceSessionService {
       final deviceId = await getOrCreateDeviceId();
       if (!deviceId.startsWith('hw_')) return null;
       final docId = _safeBindingDocId(deviceId);
+
+      // 1. Supabase-first read
+      final supa = await SupabaseService.fetchDeviceBinding(docId);
+      if (supa != null) {
+        final active = supa['active'] == true;
+        final userId = supa['user_id'] as String?;
+        if (!active || userId == null || userId.isEmpty) return null;
+        return (
+          profile: CloudUserProfile(
+            id: userId,
+            displayName: (supa['display_name'] as String?) ?? 'Listener',
+            email: supa['email'] as String?,
+            provider: (supa['provider'] as String?) ?? 'google',
+            photoUrl: supa['photo_url'] as String?,
+          ),
+          logoutKeyHash: supa['logout_key_hash'] as String?,
+        );
+      }
+
+      // 2. One-time legacy Firestore fallback + auto-migrate to Supabase
       final url = Uri.parse('$_firestoreBase/$_bindingsCollection/$docId');
       final res = await http.get(url).timeout(const Duration(seconds: 6));
       if (res.statusCode != 200) return null;
@@ -377,6 +408,19 @@ class DeviceSessionService {
       final photoUrl = fields['photoUrl']?['stringValue'] as String?;
       final logoutKeyHash = fields['logoutKeyHash']?['stringValue'] as String?;
 
+      // Migrate legacy binding into Supabase
+      SupabaseService.upsertDeviceBinding({
+        'device_id': docId,
+        'active': true,
+        'user_id': userId,
+        'display_name': displayName,
+        'provider': provider,
+        if (email != null && email.isNotEmpty) 'email': email,
+        if (photoUrl != null && photoUrl.isNotEmpty) 'photo_url': photoUrl,
+        if (logoutKeyHash != null && logoutKeyHash.isNotEmpty)
+          'logout_key_hash': logoutKeyHash,
+      });
+
       return (
         profile: CloudUserProfile(
           id: userId,
@@ -393,7 +437,7 @@ class DeviceSessionService {
   }
 
   /// Returns true if this hardware device currently has an active anti-wipe
-  /// Firestore binding.
+  /// device binding.
   Future<bool> hasPersistentDeviceBinding() async {
     final restored = await restorePersistentDeviceBinding();
     return restored != null;
@@ -406,22 +450,7 @@ class DeviceSessionService {
       final deviceId = await getOrCreateDeviceId();
       if (!deviceId.startsWith('hw_')) return;
       final docId = _safeBindingDocId(deviceId);
-      const mask = 'updateMask.fieldPaths=active&updateMask.fieldPaths=updatedAt';
-      final url = Uri.parse('$_firestoreBase/$_bindingsCollection/$docId?$mask');
-      await http
-          .patch(
-            url,
-            headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'fields': {
-                'active': {'booleanValue': false},
-                'updatedAt': {
-                  'stringValue': DateTime.now().toUtc().toIso8601String(),
-                },
-              },
-            }),
-          )
-          .timeout(const Duration(seconds: 6));
+      await SupabaseService.deactivateDeviceBinding(docId);
     } catch (_) {}
   }
 }

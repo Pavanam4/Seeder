@@ -26,6 +26,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { Playlist, MusicTrack, PlaybackSession, UserProfile } from '../types';
+import { fetchUserFromSupabase, upsertUserToSupabase } from './supabase';
 
 export type { ConfirmationResult };
 
@@ -241,27 +242,10 @@ export async function signInWithGithubFirebase(): Promise<{
     const cred = await signInWithPopup(auth, provider);
     const profile = formatFirebaseUser(cred.user);
 
-    // Initialize document in Firestore non-blocking in background
-    if (db) {
-      const userDocRef = doc(db, 'users', profile.id);
-      withTimeout(
-        getDoc(userDocRef).then(async (snap) => {
-          if (!snap.exists()) {
-            await setDoc(userDocRef, {
-              profile: sanitizeForFirestore(profile),
-              playlists: [],
-              likedTracks: [],
-              createdAt: serverTimestamp(),
-              lastLoginAt: serverTimestamp(),
-            });
-          } else {
-            await setDoc(userDocRef, { lastLoginAt: serverTimestamp(), profile: sanitizeForFirestore(profile) }, { merge: true });
-          }
-        }),
-        2500,
-        null
-      ).catch((err) => console.warn('[Firestore] Non-blocking profile init:', err));
-    }
+    // Initialize/update profile in Supabase non-blocking in background
+    upsertUserToSupabase(profile.id, { profile }).catch((err) =>
+      console.warn('[Supabase] Non-blocking profile init:', err)
+    );
 
     return { success: true, user: profile };
   } catch (err: any) {
@@ -302,27 +286,10 @@ export async function signInWithGoogleFirebase(useRedirectIfMobile = false): Pro
     const cred = await signInWithPopup(auth, provider);
     const profile = formatFirebaseUser(cred.user);
 
-    // Initialize document in Firestore non-blocking in background
-    if (db) {
-      const userDocRef = doc(db, 'users', profile.id);
-      withTimeout(
-        getDoc(userDocRef).then(async (snap) => {
-          if (!snap.exists()) {
-            await setDoc(userDocRef, {
-              profile: sanitizeForFirestore(profile),
-              playlists: [],
-              likedTracks: [],
-              createdAt: serverTimestamp(),
-              lastLoginAt: serverTimestamp(),
-            });
-          } else {
-            await setDoc(userDocRef, { lastLoginAt: serverTimestamp(), profile: sanitizeForFirestore(profile) }, { merge: true });
-          }
-        }),
-        2500,
-        null
-      ).catch((err) => console.warn('[Firestore] Non-blocking profile init:', err));
-    }
+    // Initialize/update profile in Supabase non-blocking in background
+    upsertUserToSupabase(profile.id, { profile }).catch((err) =>
+      console.warn('[Supabase] Non-blocking profile init:', err)
+    );
 
     return { success: true, user: profile };
   } catch (err: any) {
@@ -366,26 +333,9 @@ export async function checkGoogleRedirectResult(): Promise<{
       return { success: false };
     }
     const profile = formatFirebaseUser(cred.user);
-    if (db) {
-      const userDocRef = doc(db, 'users', profile.id);
-      withTimeout(
-        getDoc(userDocRef).then(async (snap) => {
-          if (!snap.exists()) {
-            await setDoc(userDocRef, {
-              profile: sanitizeForFirestore(profile),
-              playlists: [],
-              likedTracks: [],
-              createdAt: serverTimestamp(),
-              lastLoginAt: serverTimestamp(),
-            });
-          } else {
-            await setDoc(userDocRef, { lastLoginAt: serverTimestamp(), profile: sanitizeForFirestore(profile) }, { merge: true });
-          }
-        }),
-        2500,
-        null
-      ).catch((err) => console.warn('[Firestore] Non-blocking redirect profile init:', err));
-    }
+    upsertUserToSupabase(profile.id, { profile }).catch((err) =>
+      console.warn('[Supabase] Non-blocking redirect profile init:', err)
+    );
     return { success: true, user: profile };
   } catch (err: any) {
     console.error('[Firebase Auth] Redirect Result Error:', err);
@@ -411,27 +361,10 @@ export async function signInWithTwitterFirebase(): Promise<{
     const cred = await signInWithPopup(auth, provider);
     const profile = formatFirebaseUser(cred.user);
 
-    // Initialize document in Firestore non-blocking in background
-    if (db) {
-      const userDocRef = doc(db, 'users', profile.id);
-      withTimeout(
-        getDoc(userDocRef).then(async (snap) => {
-          if (!snap.exists()) {
-            await setDoc(userDocRef, {
-              profile: sanitizeForFirestore(profile),
-              playlists: [],
-              likedTracks: [],
-              createdAt: serverTimestamp(),
-              lastLoginAt: serverTimestamp(),
-            });
-          } else {
-            await setDoc(userDocRef, { lastLoginAt: serverTimestamp(), profile: sanitizeForFirestore(profile) }, { merge: true });
-          }
-        }),
-        2500,
-        null
-      ).catch((err) => console.warn('[Firestore] Non-blocking profile init:', err));
-    }
+    // Initialize/update profile in Supabase non-blocking in background
+    upsertUserToSupabase(profile.id, { profile }).catch((err) =>
+      console.warn('[Supabase] Non-blocking profile init:', err)
+    );
 
     return { success: true, user: profile };
   } catch (err: any) {
@@ -535,21 +468,7 @@ export async function verifyPhoneOtpFirebase(
     const cred = await confirmationResult.confirm(otpCode);
     const profile = formatFirebaseUser(cred.user);
 
-    if (db) {
-      const userDocRef = doc(db, 'users', profile.id);
-      const snap = await getDoc(userDocRef);
-      if (!snap.exists()) {
-        await setDoc(userDocRef, {
-          profile,
-          playlists: [],
-          likedTracks: [],
-          createdAt: serverTimestamp(),
-          lastLoginAt: serverTimestamp(),
-        });
-      } else {
-        await setDoc(userDocRef, { lastLoginAt: serverTimestamp(), profile }, { merge: true });
-      }
-    }
+    upsertUserToSupabase(profile.id, { profile }).catch(() => {});
 
     return { success: true, user: profile };
   } catch (err: any) {
@@ -625,48 +544,36 @@ export async function syncUserDataToFirestore(
   }
 ): Promise<boolean> {
   const { db } = getFirebaseServices();
-  if (!db || !uid) return false;
+  if (!uid) return false;
 
   try {
-    const userDocRef = doc(db, 'users', uid);
-    const payload: Record<string, any> = {
-      updatedAt: serverTimestamp(),
-    };
-
-    if (data.playlists !== undefined) payload.playlists = sanitizeForFirestore(data.playlists);
-    if (data.likedTracks !== undefined) payload.likedTracks = sanitizeForFirestore(data.likedTracks);
-    if (data.recentTracks !== undefined) payload.recentTracks = sanitizeForFirestore(data.recentTracks.slice(0, 50));
-    if (data.pinnedPlaylistIds !== undefined) payload.pinnedPlaylistIds = sanitizeForFirestore(data.pinnedPlaylistIds);
+    const payload: Parameters<typeof upsertUserToSupabase>[1] = {};
+    if (data.playlists !== undefined) payload.playlists = data.playlists;
+    if (data.likedTracks !== undefined) payload.likedTracks = data.likedTracks;
+    if (data.recentTracks !== undefined) payload.recentTracks = data.recentTracks.slice(0, 50);
+    if (data.pinnedPlaylistIds !== undefined) payload.pinnedPlaylistIds = data.pinnedPlaylistIds;
     if (data.musicLanguage !== undefined) payload.musicLanguage = data.musicLanguage;
     if (data.theme !== undefined) payload.theme = data.theme;
     if (data.playbackSession !== undefined) {
       payload.playbackSession = data.playbackSession
-        ? sanitizeForFirestore({
+        ? {
             ...data.playbackSession,
             deviceId: getDeviceId(),
             deviceName: getDeviceName(),
             savedAt: Date.now(),
-          })
+          }
         : null;
     }
 
-    await withTimeout(setDoc(userDocRef, payload, { merge: true }), 8000, undefined);
-    return true;
+    return await upsertUserToSupabase(uid, payload);
   } catch (err: any) {
-    if (err?.code === 'permission-denied' || String(err?.message || '').includes('PERMISSION_DENIED')) {
-      console.error(
-        '🔥 [Firebase Firestore Alert] Cloud Firestore is not enabled or permission was denied in your Firebase project! ' +
-        'Please open https://console.firebase.google.com/ -> Project playmusic-1bcca -> Firestore Database -> Create Database in Test Mode.'
-      );
-    } else {
-      console.warn('[Firestore Sync] Failed to sync user data:', err);
-    }
+    console.warn('[Supabase Sync] Failed to sync user data:', err);
     return false;
   }
 }
 
 /**
- * Backward-compatible helper to push library to Cloud Firestore
+ * Backward-compatible helper to push library to Cloud
  */
 export async function syncLibraryToFirestore(
   uid: string,
@@ -677,58 +584,66 @@ export async function syncLibraryToFirestore(
 }
 
 /**
- * Push Continuous Playback Session to Cloud Firestore
+ * Push Continuous Playback Session to Supabase
  * Allows another device (phone, laptop, second browser) to pick up playback seamlessly
  */
 export async function syncPlaybackSessionToFirestore(
   uid: string,
   session: PlaybackSession
 ): Promise<boolean> {
-  const { db } = getFirebaseServices();
-  if (!db || !uid || !session?.track?.id) return false;
+  if (!uid || !session?.track?.id) return false;
 
   try {
-    const userDocRef = doc(db, 'users', uid);
-    const enrichedSession = {
+    const enrichedSession: PlaybackSession = {
       ...session,
       deviceId: getDeviceId(),
       deviceName: getDeviceName(),
       savedAt: Date.now(),
     };
 
-    await withTimeout(
-      setDoc(
-        userDocRef,
-        {
-          playbackSession: sanitizeForFirestore(enrichedSession),
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      ),
-      5000,
-      undefined
-    );
-    return true;
+    return await upsertUserToSupabase(uid, { playbackSession: enrichedSession });
   } catch (err) {
-    console.warn('[Firestore Sync] Failed to sync playback session:', err);
+    console.warn('[Supabase Sync] Failed to sync playback session:', err);
     return false;
   }
 }
 
 /**
- * Fetch one-time complete user data from Firestore
+ * Fetch user data from Supabase first; if missing, check legacy Firestore once and migrate to Supabase.
  */
 export async function fetchUserDataFromFirestore(uid: string): Promise<CloudUserData | null> {
+  if (!uid) return null;
+
+  try {
+    const supa = await fetchUserFromSupabase(uid);
+    if (supa) {
+      return {
+        profile: supa.profile,
+        playlists: Array.isArray(supa.playlists) ? supa.playlists : [],
+        likedTracks: Array.isArray(supa.likedTracks) ? supa.likedTracks : [],
+        recentTracks: Array.isArray(supa.recentTracks) ? supa.recentTracks : [],
+        pinnedPlaylistIds: Array.isArray(supa.pinnedPlaylistIds) ? supa.pinnedPlaylistIds : [],
+        musicLanguage: typeof supa.musicLanguage === 'string' ? supa.musicLanguage : 'all',
+        theme: typeof supa.theme === 'string' ? supa.theme : 'noir',
+        playbackSession: supa.playbackSession || null,
+        updatedAt: supa.updatedAt,
+      };
+    }
+  } catch (err) {
+    console.warn('[Supabase Sync] Failed to fetch user data:', err);
+  }
+
+  // Legacy one-time fallback to Firebase Firestore for pre-migration users
   const { db } = getFirebaseServices();
-  if (!db || !uid) return null;
+  if (!db) return null;
 
   try {
     const userDocRef = doc(db, 'users', uid);
-    const snap = await withTimeout(getDoc(userDocRef), 8000, null);
+    const snap = await withTimeout(getDoc(userDocRef), 4000, null);
     if (!snap || !snap.exists()) return null;
 
     const data = snap.data();
-    return {
+    const migrated: CloudUserData = {
       profile: data.profile,
       playlists: Array.isArray(data.playlists) ? data.playlists : [],
       likedTracks: Array.isArray(data.likedTracks) ? data.likedTracks : [],
@@ -739,55 +654,48 @@ export async function fetchUserDataFromFirestore(uid: string): Promise<CloudUser
       playbackSession: data.playbackSession || null,
       updatedAt: data.updatedAt,
     };
+
+    // Copy legacy user data into Supabase so future reads never hit Firestore
+    upsertUserToSupabase(uid, {
+      profile: migrated.profile,
+      playlists: migrated.playlists,
+      likedTracks: migrated.likedTracks,
+      recentTracks: migrated.recentTracks,
+      pinnedPlaylistIds: migrated.pinnedPlaylistIds,
+      musicLanguage: migrated.musicLanguage,
+      theme: migrated.theme,
+      playbackSession: migrated.playbackSession,
+    }).catch(() => {});
+
+    return migrated;
   } catch (err: any) {
-    if (err?.code === 'permission-denied' || String(err?.message || '').includes('PERMISSION_DENIED')) {
-      console.error(
-        '🔥 [Firebase Firestore Alert] Cloud Firestore is not enabled or permission was denied in your Firebase project! ' +
-        'Please open https://console.firebase.google.com/ -> Project playmusic-1bcca -> Firestore Database -> Create Database in Test Mode.'
-      );
-    } else {
-      console.warn('[Firestore Sync] Failed to fetch user data:', err);
-    }
+    console.warn('[Firestore Legacy Fallback] Failed to fetch user data:', err);
     return null;
   }
 }
 
 /**
- * Listen in real-time to Firestore updates for this user.
- * Whenever Device A updates likes, playlists, history, or playback, Device B receives it immediately!
+ * Hydrate user cloud data from Supabase (with one-time Firestore legacy fallback)
+ * without opening a Firestore onSnapshot listener.
  */
 export function subscribeToUserCloudData(
   uid: string,
   onData: (data: CloudUserData) => void
 ): Unsubscribe | null {
-  const { db } = getFirebaseServices();
-  if (!db || !uid) return null;
+  if (!uid) return null;
 
-  try {
-    const userDocRef = doc(db, 'users', uid);
-    return onSnapshot(
-      userDocRef,
-      (snapshot) => {
-        if (!snapshot.exists()) return;
-        const data = snapshot.data();
-        onData({
-          profile: data.profile,
-          playlists: Array.isArray(data.playlists) ? data.playlists : [],
-          likedTracks: Array.isArray(data.likedTracks) ? data.likedTracks : [],
-          recentTracks: Array.isArray(data.recentTracks) ? data.recentTracks : [],
-          pinnedPlaylistIds: Array.isArray(data.pinnedPlaylistIds) ? data.pinnedPlaylistIds : [],
-          musicLanguage: typeof data.musicLanguage === 'string' ? data.musicLanguage : 'all',
-          theme: typeof data.theme === 'string' ? data.theme : 'noir',
-          playbackSession: data.playbackSession || null,
-          updatedAt: data.updatedAt,
-        });
-      },
-      (err) => {
-        console.warn('[Firestore Sync] Realtime subscription error:', err);
+  let cancelled = false;
+  fetchUserDataFromFirestore(uid)
+    .then((data) => {
+      if (!cancelled && data) {
+        onData(data);
       }
-    );
-  } catch (err) {
-    console.warn('[Firestore Sync] Could not create snapshot listener:', err);
-    return null;
-  }
+    })
+    .catch((err) => {
+      console.warn('[Cloud Sync] Initial hydration error:', err);
+    });
+
+  return () => {
+    cancelled = true;
+  };
 }

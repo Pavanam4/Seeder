@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'cloud_sync_service.dart';
+import 'supabase_service.dart';
 
 class LoginChallenge {
   final String docId;
@@ -88,6 +89,10 @@ class LoginChallengeService {
 
   Future<bool> isChallengeStillPending(String docId) async {
     try {
+      final supa = await SupabaseService.fetchLoginChallenge(docId);
+      if (supa != null) {
+        return (supa['status'] as String?) == 'pending';
+      }
       final url = Uri.parse('$_firestoreBase/$_collection/$docId');
       final res = await http.get(url).timeout(const Duration(seconds: 6));
       if (res.statusCode < 200 || res.statusCode >= 300) return false;
@@ -103,6 +108,29 @@ class LoginChallengeService {
   Future<LoginChallenge?> fetchPendingChallenge(CloudUserProfile user) async {
     try {
       final userId = _userKey(user);
+
+      // 1. Supabase-first lookup
+      final supaRows = await SupabaseService.fetchPendingLoginChallenges(userId);
+      for (final row in supaRows) {
+        final docId = (row['id'] as String?) ?? '';
+        if (docId.isEmpty || _handledIds.contains(docId)) continue;
+        final status = (row['status'] as String?) ?? '';
+        if (status != 'pending') continue;
+        final expiresStr = (row['expires_at'] as String?) ?? '';
+        final expiresAt = DateTime.tryParse(expiresStr)?.toLocal() ??
+            DateTime.now().add(const Duration(minutes: 5));
+        if (DateTime.now().isAfter(expiresAt)) continue;
+        return LoginChallenge(
+          docId: docId,
+          userId: userId,
+          code: (row['code'] as String?) ?? '',
+          deviceName: (row['device_name'] as String?) ?? 'Web Browser',
+          status: status,
+          expiresAt: expiresAt,
+        );
+      }
+
+      // 2. Legacy Firestore fallback
       final url = Uri.parse('$_firestoreBase:runQuery');
       final response = await http
           .post(
@@ -182,6 +210,10 @@ class LoginChallengeService {
   Future<bool> respondToChallenge(String docId, {required bool approve}) async {
     try {
       await dismissNativePushNotification(docId, markHandledFlag: true);
+      final status = approve ? 'approved' : 'denied';
+      final ok = await SupabaseService.updateLoginChallengeStatus(docId, status);
+      if (ok) return true;
+
       const mask = 'updateMask.fieldPaths=status&updateMask.fieldPaths=respondedAt';
       final url = Uri.parse('$_firestoreBase/$_collection/$docId?$mask');
       final res = await http
@@ -190,7 +222,7 @@ class LoginChallengeService {
             headers: const {'Content-Type': 'application/json'},
             body: jsonEncode({
               'fields': {
-                'status': {'stringValue': approve ? 'approved' : 'denied'},
+                'status': {'stringValue': status},
                 'respondedAt': {
                   'stringValue': DateTime.now().toUtc().toIso8601String(),
                 },
