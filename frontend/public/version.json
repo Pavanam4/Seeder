@@ -1,7 +1,7 @@
 {
-  "version": "1.7.5",
-  "buildNumber": 17,
+  "version": "1.7.6",
+  "buildNumber": 18,
   "sizeMB": "80.9 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Fixed Ramp multi-device sync codes by migrating room sync to Firebase Realtime Database (no Firestore quota limits)."
+  "notes": "Fixed QR login approval via Firebase Realtime Database and fixed email verification code sign-in."
 }

@@ -18,8 +18,8 @@ class QrScannerScreen extends StatefulWidget {
 class _QrScannerScreenState extends State<QrScannerScreen>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const String _defaultOrigin = 'https://seeder-07.vercel.app';
-  static const String _qrFirestoreBase =
-      'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents/seeder_qr_sessions';
+  static const String _qrRtdbBase =
+      'https://playmusic-1bcca-default-rtdb.asia-southeast1.firebasedatabase.app/seeder_qr_sessions';
 
   late MobileScannerController _scannerController;
   late final AnimationController _scanLineController;
@@ -222,14 +222,8 @@ class _QrScannerScreenState extends State<QrScannerScreen>
   ) async {
     setState(() => _isApproving = true);
     try {
-      const mask = 'updateMask.fieldPaths=status'
-          '&updateMask.fieldPaths=userId'
-          '&updateMask.fieldPaths=email'
-          '&updateMask.fieldPaths=name'
-          '&updateMask.fieldPaths=photoUrl'
-          '&updateMask.fieldPaths=approvedAt';
       final url = Uri.parse(
-        '$_qrFirestoreBase/${Uri.encodeComponent(session.sessionId)}?$mask',
+        '$_qrRtdbBase/${Uri.encodeComponent(session.sessionId)}.json',
       );
       final userId = (user.email != null && user.email!.isNotEmpty)
           ? 'google:${user.email}'
@@ -240,16 +234,12 @@ class _QrScannerScreenState extends State<QrScannerScreen>
             url,
             headers: const {'Content-Type': 'application/json'},
             body: jsonEncode({
-              'fields': {
-                'status': {'stringValue': 'approved'},
-                'userId': {'stringValue': userId},
-                'email': {'stringValue': user.email ?? ''},
-                'name': {'stringValue': user.displayName},
-                'photoUrl': {'stringValue': user.photoUrl ?? ''},
-                'approvedAt': {
-                  'stringValue': DateTime.now().toUtc().toIso8601String(),
-                },
-              },
+              'status': 'approved',
+              'userId': userId,
+              'email': user.email ?? '',
+              'name': user.displayName,
+              'photoUrl': user.photoUrl ?? '',
+              'approvedAt': DateTime.now().toUtc().toIso8601String(),
             }),
           )
           .timeout(const Duration(seconds: 10));

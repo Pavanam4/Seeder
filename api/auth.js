@@ -360,6 +360,103 @@ module.exports = async (req, res) => {
     }
   }
 
+  if (action === 'email-send-otp' && req.method === 'POST') {
+    const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
+      return res.status(400).json({ success: false, error: 'Valid email address is required' });
+    }
+
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const safeKey = Buffer.from(cleanEmail).toString('base64url');
+    const rtdbUrl = `https://playmusic-1bcca-default-rtdb.asia-southeast1.firebasedatabase.app/seeder_email_otps/${safeKey}.json`;
+
+    try {
+      await fetch(rtdbUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: otp,
+          email: cleanEmail,
+          expiresAt: Date.now() + 10 * 60 * 1000,
+        }),
+      });
+    } catch {}
+
+    let sentRealEmail = false;
+    if (process.env.RESEND_API_KEY) {
+      try {
+        const mailRes = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: process.env.RESEND_FROM_EMAIL || 'Seeder <onboarding@resend.dev>',
+            to: [cleanEmail],
+            subject: `${otp} is your Seeder verification code`,
+            html: `<p>Your Seeder verification code is <strong>${otp}</strong>. It expires in 10 minutes.</p>`,
+          }),
+        });
+        if (mailRes.ok) sentRealEmail = true;
+      } catch {}
+    }
+
+    return res.status(200).json({
+      success: true,
+      sentRealEmail,
+      ...(sentRealEmail
+        ? { message: `Verification code sent to ${cleanEmail}` }
+        : {
+            otp,
+            message: `Verification code generated for ${cleanEmail}`,
+          }),
+    });
+  }
+
+  if (action === 'email-verify-otp' && req.method === 'POST') {
+    const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
+    const enteredCode = String(req.body?.code || '').trim();
+    if (!cleanEmail || !enteredCode) {
+      return res.status(400).json({ success: false, error: 'Email and code are required' });
+    }
+
+    const safeKey = Buffer.from(cleanEmail).toString('base64url');
+    const rtdbUrl = `https://playmusic-1bcca-default-rtdb.asia-southeast1.firebasedatabase.app/seeder_email_otps/${safeKey}.json`;
+
+    try {
+      const r = await fetch(rtdbUrl);
+      const record = r.ok ? await r.json() : null;
+      if (!record || !record.code) {
+        return res.status(400).json({ success: false, error: 'Code expired. Tap Resend code.' });
+      }
+      if (Date.now() > Number(record.expiresAt || 0)) {
+        await fetch(rtdbUrl, { method: 'DELETE' }).catch(() => {});
+        return res.status(400).json({ success: false, error: 'Verification code expired.' });
+      }
+      if (enteredCode !== String(record.code)) {
+        return res.status(400).json({ success: false, error: 'Incorrect code. Please try again.' });
+      }
+      await fetch(rtdbUrl, { method: 'DELETE' }).catch(() => {});
+    } catch {
+      return res.status(500).json({ success: false, error: 'Could not verify code.' });
+    }
+
+    const username = cleanEmail.split('@')[0] || 'Listener';
+    const displayName = username.charAt(0).toUpperCase() + username.slice(1);
+    return res.status(200).json({
+      success: true,
+      user: {
+        id: `google:${cleanEmail}`,
+        displayName,
+        email: cleanEmail,
+        photoUrl: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(cleanEmail)}&backgroundColor=0c82ee,0056f7&fontWeight=bold`,
+        provider: 'google',
+        createdAt: new Date().toISOString(),
+      },
+    });
+  }
+
   res.status(404).json({ error: 'Endpoint not found' });
 };
 

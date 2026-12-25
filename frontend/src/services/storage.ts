@@ -669,7 +669,7 @@ export async function sendEmailOtpApi(email: string): Promise<{
 }> {
   const cleanEmail = email.trim().toLowerCase();
   try {
-    const res = await fetch(`${API_BASE_URL}/api/auth/email/send-otp`, {
+    const res = await fetch(`${API_BASE_URL}/api/auth?action=email-send-otp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: cleanEmail }),
@@ -716,7 +716,7 @@ export async function verifyEmailOtpApi(
 }> {
   const cleanEmail = email.trim().toLowerCase();
   try {
-    const res = await fetch(`${API_BASE_URL}/api/auth/email/verify-otp`, {
+    const res = await fetch(`${API_BASE_URL}/api/auth?action=email-verify-otp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: cleanEmail, code: code.trim() }),
@@ -781,8 +781,8 @@ export async function verifyEmailOtpApi(
   }
 }
 
-const QR_FIRESTORE_BASE =
-  'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents/seeder_qr_sessions';
+const QR_RTDB_BASE =
+  'https://playmusic-1bcca-default-rtdb.asia-southeast1.firebasedatabase.app/seeder_qr_sessions';
 
 const SESSIONS_FIRESTORE_BASE =
   'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents/seeder_sessions';
@@ -1178,16 +1178,14 @@ export async function createQrLoginSessionApi(): Promise<{
   const expires = new Date(now.getTime() + 5 * 60 * 1000);
 
   try {
-    const res = await fetch(`${QR_FIRESTORE_BASE}/${encodeURIComponent(sessionId)}`, {
-      method: 'PATCH',
+    const res = await fetch(`${QR_RTDB_BASE}/${encodeURIComponent(sessionId)}.json`, {
+      method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        fields: {
-          status: fsString('pending'),
-          origin: fsString(origin),
-          createdAt: fsString(now.toISOString()),
-          expiresAt: fsString(expires.toISOString()),
-        },
+        status: 'pending',
+        origin,
+        createdAt: now.toISOString(),
+        expiresAt: expires.toISOString(),
       }),
     });
     if (res.ok) {
@@ -1200,7 +1198,7 @@ export async function createQrLoginSessionApi(): Promise<{
 }
 
 /**
- * Poll QR code login status from Firestore REST API
+ * Poll QR code login status from Firebase RTDB
  */
 export async function checkQrLoginSessionApi(sessionId: string): Promise<{
   success: boolean;
@@ -1211,25 +1209,27 @@ export async function checkQrLoginSessionApi(sessionId: string): Promise<{
   error?: string;
 }> {
   try {
-    const res = await fetch(`${QR_FIRESTORE_BASE}/${encodeURIComponent(sessionId)}`, {
+    const res = await fetch(`${QR_RTDB_BASE}/${encodeURIComponent(sessionId)}.json`, {
       cache: 'no-store',
     });
     if (!res.ok) {
       return { success: false, status: 'pending' };
     }
-    const doc = await res.json().catch(() => null);
-    const fields = doc?.fields as Record<string, any> | undefined;
-    const status = readFsString(fields, 'status') || 'pending';
-    const expiresAtStr = readFsString(fields, 'expiresAt');
+    const data = await res.json().catch(() => null);
+    if (!data || typeof data !== 'object') {
+      return { success: false, status: 'pending' };
+    }
+    const status = String(data.status || 'pending');
+    const expiresAtStr = String(data.expiresAt || '');
     if (status === 'pending' && expiresAtStr && Date.parse(expiresAtStr) < Date.now()) {
       return { success: true, status: 'expired' };
     }
 
     if (status === 'approved') {
-      const email = readFsString(fields, 'email');
-      const name = readFsString(fields, 'name') || (email ? email.split('@')[0] : 'Seeder Listener');
-      const photoUrl = readFsString(fields, 'photoUrl') || undefined;
-      const userId = readFsString(fields, 'userId') || (email ? `google:${email}` : `qr:${sessionId}`);
+      const email = String(data.email || '');
+      const name = String(data.name || '') || (email ? email.split('@')[0] : 'Seeder Listener');
+      const photoUrl = String(data.photoUrl || '') || undefined;
+      const userId = String(data.userId || '') || (email ? `google:${email}` : `qr:${sessionId}`);
       const user: UserProfile = {
         id: userId,
         displayName: name,
@@ -1259,7 +1259,7 @@ export async function checkQrLoginSessionApi(sessionId: string): Promise<{
 }
 
 /**
- * Approve QR code login in Firestore REST API (works from mobile web approval screen too)
+ * Approve QR code login in Firebase RTDB (works from mobile web approval screen too)
  */
 export async function approveQrLoginSessionApi(
   sessionId: string,
@@ -1283,28 +1283,16 @@ export async function approveQrLoginSessionApi(
   };
 
   try {
-    const mask = [
-      'status',
-      'userId',
-      'email',
-      'name',
-      'photoUrl',
-      'approvedAt',
-    ]
-      .map((f) => `updateMask.fieldPaths=${f}`)
-      .join('&');
-    const res = await fetch(`${QR_FIRESTORE_BASE}/${encodeURIComponent(sessionId)}?${mask}`, {
+    const res = await fetch(`${QR_RTDB_BASE}/${encodeURIComponent(sessionId)}.json`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        fields: {
-          status: fsString('approved'),
-          userId: fsString(user.id),
-          email: fsString(email),
-          name: fsString(name),
-          photoUrl: fsString(user.photoUrl || ''),
-          approvedAt: fsString(new Date().toISOString()),
-        },
+        status: 'approved',
+        userId: user.id,
+        email,
+        name,
+        photoUrl: user.photoUrl || '',
+        approvedAt: new Date().toISOString(),
       }),
     });
     if (res.ok) {
