@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const providersHandler = require('../api/providers.js');
 const healthHandler = require('../api/health.js');
+const { buildOtpEmailTemplate } = require('../api/email-templates.js');
 
 function getLocalNetworkIp(): string {
   try {
@@ -70,7 +71,11 @@ function getEnvConfig(): Record<string, string> {
   return env;
 }
 
-async function sendRealOtpEmail(toEmail: string, otpCode: string): Promise<{ sent: boolean; reason?: string }> {
+async function sendRealOtpEmail(
+  toEmail: string,
+  otpCode: string,
+  purpose: 'signin' | 'reset' = 'signin'
+): Promise<{ sent: boolean; reason?: string }> {
   const env = getEnvConfig();
   const gmailUser = env.GMAIL_USER || env.SMTP_USER || env.EMAIL_USER;
   const gmailPass = env.GMAIL_APP_PASSWORD || env.SMTP_PASS || env.EMAIL_PASS;
@@ -109,34 +114,19 @@ async function sendRealOtpEmail(toEmail: string, otpCode: string): Promise<{ sen
         };
 
     const transporter = nodemailer.createTransport(transportConfig);
-
-    const htmlContent = `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #000000; color: #ffffff; padding: 40px 20px; min-height: 100vh;">
-        <div style="max-width: 480px; margin: 0 auto; background-color: #0c0d14; border: 1px solid rgba(255,255,255,0.12); border-radius: 18px; padding: 36px 30px;">
-          <div style="margin-bottom: 24px;">
-            <span style="font-size: 20px; font-weight: 800; letter-spacing: 0.14em; color: #ffffff;">SEEDER</span>
-          </div>
-          <h1 style="font-size: 22px; font-weight: 700; color: #ffffff; margin: 0 0 10px;">Your Sign-In Verification Code</h1>
-          <p style="font-size: 14px; color: #94a3b8; line-height: 1.5; margin: 0 0 24px;">Enter the 6-digit code below to approve your sign-in session.</p>
-          
-          <div style="background-color: #121420; border: 1.5px solid rgba(255,255,255,0.2); border-radius: 14px; padding: 22px 24px; text-align: center; margin: 26px 0;">
-            <span style="font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 38px; font-weight: 800; letter-spacing: 10px; color: #ffffff; display: block;">${otpCode}</span>
-          </div>
-
-          <p style="font-size: 13px; color: #64748b; line-height: 1.5; margin: 0 0 20px;">This code expires in <strong>10 minutes</strong>. If you did not request this login, you can safely ignore this email.</p>
-          <div style="border-top: 1px solid rgba(255,255,255,0.08); padding-top: 18px; font-size: 12px; color: #475569;">
-            Seeder Music Play • End-to-end encrypted session
-          </div>
-        </div>
-      </div>
-    `;
+    const template = buildOtpEmailTemplate({
+      otp: otpCode,
+      toEmail,
+      purpose,
+      expiresMinutes: 10,
+    });
 
     await transporter.sendMail({
       from: `"Seeder Auth" <${gmailUser}>`,
       to: toEmail,
-      subject: `${otpCode} is your Seeder verification code`,
-      text: `Your Seeder verification code is: ${otpCode}. It expires in 10 minutes.`,
-      html: htmlContent,
+      subject: template.subject,
+      text: template.text,
+      html: template.html,
     });
 
     console.log(`\n======================================================`);
@@ -506,10 +496,15 @@ export function authSyncPlugin(): Plugin {
           return;
         }
 
-        // 2b. Send OTP to Gmail / Email
-        if (url.startsWith('/api/auth/email/send-otp') && req.method === 'POST') {
+        // 2b. Send OTP to Gmail / Email (supports both /api/auth/email/send-otp and /api/auth?action=email-send-otp)
+        if (
+          (url.startsWith('/api/auth/email/send-otp') ||
+            url.includes('/api/auth?action=email-send-otp')) &&
+          req.method === 'POST'
+        ) {
           const body = await parseJsonBody(req);
           const rawEmail = String(body.email || '').trim().toLowerCase();
+          const purpose = String(body.purpose || 'signin').trim().toLowerCase() === 'reset' ? 'reset' : 'signin';
 
           if (!rawEmail || !rawEmail.includes('@') || !rawEmail.includes('.')) {
             sendJson(res, 400, {
@@ -537,7 +532,7 @@ export function authSyncPlugin(): Plugin {
           console.log(`[GMAIL VERIFICATION GATEWAY] Valid for 10 minutes`);
           console.log(`======================================================\n`);
 
-          const emailResult = await sendRealOtpEmail(rawEmail, otp);
+          const emailResult = await sendRealOtpEmail(rawEmail, otp, purpose);
 
           sendJson(res, 200, {
             success: true,
@@ -553,8 +548,12 @@ export function authSyncPlugin(): Plugin {
           return;
         }
 
-        // 2c. Verify OTP from Gmail / Email
-        if (url.startsWith('/api/auth/email/verify-otp') && req.method === 'POST') {
+        // 2c. Verify OTP from Gmail / Email (supports both /api/auth/email/verify-otp and /api/auth?action=email-verify-otp)
+        if (
+          (url.startsWith('/api/auth/email/verify-otp') ||
+            url.includes('/api/auth?action=email-verify-otp')) &&
+          req.method === 'POST'
+        ) {
           const body = await parseJsonBody(req);
           const rawEmail = String(body.email || '').trim().toLowerCase();
           const code = String(body.code || '').trim();

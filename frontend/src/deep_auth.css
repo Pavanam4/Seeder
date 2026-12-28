@@ -418,27 +418,143 @@
   animation: spin 0.7s linear infinite;
 }
 
-/* Code Verification Step */
+/* Code Verification & Email Sent Step */
 .deep-auth-code-stack {
   display: flex;
   flex-direction: column;
 }
 
+.deep-auth-code-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
 .deep-auth-back-link {
-  align-self: flex-start;
   background: none;
   border: none;
-  color: #38bdf8;
-  font-size: 0.82rem;
+  color: #a1a1aa;
+  font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
-  padding: 0 0 12px 0;
+  padding: 0;
   transition: color 0.15s;
 }
 
 .deep-auth-back-link:hover {
-  color: #7dd3fc;
-  text-decoration: underline;
+  color: #ffffff;
+}
+
+.deep-auth-sent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  color: #fbbf24;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.deep-auth-sent-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fbbf24;
+}
+
+.deep-auth-sent-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.deep-auth-sent-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  background: #0c0c10;
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  color: #fbbf24;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.deep-auth-sent-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.deep-auth-recipient-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+
+.deep-auth-recipient-email {
+  color: #f4f1ea;
+  font-size: 0.84rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deep-auth-sent-toast {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(74, 222, 128, 0.1);
+  border: 1px solid rgba(74, 222, 128, 0.26);
+  border-radius: 10px;
+  padding: 7px 11px;
+  color: #4ade80;
+  font-size: 0.78rem;
+  font-weight: 600;
+  margin: 10px 0 4px;
+}
+
+.deep-auth-tips-box {
+  background: #0c0c10;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 6px 0 8px;
+}
+
+.deep-auth-tip-line {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.8rem;
+  color: #cbd5e1;
+  line-height: 1.35;
+}
+
+.deep-auth-tip-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(251, 191, 36, 0.14);
+  color: #fbbf24;
+  font-size: 0.7rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .deep-auth-code-header {
@@ -446,24 +562,24 @@
 }
 
 .deep-auth-code-title {
-  font-size: 1.25rem;
+  font-size: 1.2rem;
   font-weight: 700;
   color: #ffffff;
-  margin: 0 0 4px;
+  margin: 0;
 }
 
 .deep-auth-code-subtitle {
-  font-size: 0.84rem;
-  color: #71717a;
-  margin: 0;
-  line-height: 1.4;
+  font-size: 0.82rem;
+  color: #8b8b96;
+  margin: 0 0 6px;
+  line-height: 1.45;
 }
 
 .deep-auth-otp-row {
   display: flex;
   justify-content: center;
   gap: 8px;
-  margin: 6px 0 14px;
+  margin: 10px 0 14px;
 }
 
 .deep-auth-otp-box {

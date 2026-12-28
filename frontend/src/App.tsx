@@ -2227,17 +2227,23 @@ export function App() {
   const qrSessionParam = searchParams.get('session') ||
     (window.location.pathname.startsWith('/auth/qr') ? searchParams.get('session') : null);
 
-  // Check if opened as Firebase Email Verification action link
+  // Check if opened as Firebase Email Verification or Password Reset action link (or preview / copy helper)
   const emailMode = searchParams.get('mode');
   const oobCode = searchParams.get('oobCode');
+  const isResetPreview = emailMode === 'resetPassword' && searchParams.get('preview') === '1';
+  const copyOtpParam = searchParams.get('copyOtp');
+  const isEmailAction =
+    Boolean(copyOtpParam) ||
+    isResetPreview ||
+    ((emailMode === 'verifyEmail' || emailMode === 'resetPassword') && Boolean(oobCode));
 
   const isDownloadPath =
     window.location.pathname === '/download' || window.location.pathname.startsWith('/download/');
 
   const activePageView: WebPageViewType = qrSessionParam
     ? 'qr-auth'
-    : emailMode === 'verifyEmail' && oobCode
-      ? 'email-verify'
+    : isEmailAction
+      ? (emailMode === 'resetPassword' ? 'email-reset' : 'email-verify')
       : isMobileView
         ? 'mobile-download'
         : isDownloadPath
@@ -2274,8 +2280,15 @@ export function App() {
     return <MobileQrApprovalView sessionId={qrSessionParam} />;
   }
 
-  if (emailMode === 'verifyEmail' && oobCode) {
-    return <EmailActionView mode={emailMode} oobCode={oobCode} />;
+  if (isEmailAction) {
+    return (
+      <EmailActionView
+        mode={emailMode || 'verifyEmail'}
+        oobCode={oobCode || ''}
+        preview={isResetPreview}
+        copyOtp={copyOtpParam || undefined}
+      />
+    );
   }
 
   // On mobile viewports or mobile devices, always show the dedicated Android APK download site (no web player)

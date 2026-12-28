@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { CheckCircle2, Mail, Loader2, ArrowRight, Smartphone, Globe, ChevronDown } from 'lucide-react';
+import { CheckCircle2, Mail, Loader2, ArrowRight, Smartphone, Globe, ChevronDown, RotateCcw, Copy, Check } from 'lucide-react';
 import { approveQrLoginSessionApi, sendEmailOtpApi, verifyEmailOtpApi, saveCurrentUser } from '../services/storage';
 import { signInWithGoogleFirebase, checkGoogleRedirectResult } from '../services/firebase';
 
@@ -18,6 +18,9 @@ export const MobileQrApprovalView: React.FC<MobileQrApprovalViewProps> = ({ sess
   const [isVerifyingCode, setIsVerifyingCode] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [wasResent, setWasResent] = useState(false);
+  const [copiedOtp, setCopiedOtp] = useState(false);
 
   // Open Seeder Mobile Dropdown State
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -97,7 +100,15 @@ export const MobileQrApprovalView: React.FC<MobileQrApprovalViewProps> = ({ sess
     }
   };
 
-  const handleSendCode = async (emailToSend?: string) => {
+  useEffect(() => {
+    if (step !== 'otp' || resendCooldown <= 0) return;
+    const t = setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [step, resendCooldown]);
+
+  const handleSendCode = async (emailToSend?: string, isResend = false) => {
     const targetEmail = (emailToSend || emailInput).trim().toLowerCase();
     if (!targetEmail || !targetEmail.includes('@') || !targetEmail.includes('.')) {
       setErrorMessage('Enter a valid email address.');
@@ -112,12 +123,19 @@ export const MobileQrApprovalView: React.FC<MobileQrApprovalViewProps> = ({ sess
       const res = await sendEmailOtpApi(targetEmail);
       setIsSendingCode(false);
       if (res.success) {
+        setEmailInput(targetEmail);
+        setResendCooldown(30);
+        setWasResent(isResend);
         if (res.sentRealEmail) {
-          setSentNotice(`Verification code sent directly to your Gmail: ${targetEmail}`);
+          setSentNotice(
+            isResend
+              ? `Fresh verification code sent to ${targetEmail}`
+              : `Check Inbox or Spam — code expires in 10 minutes.`
+          );
           setAutoFilledOtp(null);
           setOtpCode('');
         } else if (res.otp) {
-          setSentNotice(res.message || 'Check terminal or auto-fill below:');
+          setSentNotice(res.message || 'Use the code below or check terminal:');
           setAutoFilledOtp(res.otp);
           setOtpCode(res.otp);
         }
@@ -323,20 +341,16 @@ export const MobileQrApprovalView: React.FC<MobileQrApprovalViewProps> = ({ sess
         </div>
       )}
 
-      {/* ─── OTP ─── */}
+      {/* ─── OTP (MINIMAL EMAIL SENT) ─── */}
       {step === 'otp' && (
         <div className="mqr-card mqr-card--centered">
-          <div className="mqr-otp-icon">
-            <Mail size={28} strokeWidth={1.5} />
-          </div>
-
-          <h1 className="mqr-title">Enter verification code</h1>
+          <h1 className="mqr-title">Check your inbox</h1>
           <p className="mqr-subtitle">
-            Sent to <strong>{emailInput}</strong>
+            Code sent to <strong>{emailInput}</strong>
           </p>
 
           {sentNotice && (
-            <div className="mqr-notice">{sentNotice}</div>
+            <div className={`mqr-notice ${wasResent ? 'mqr-notice--resent' : ''}`}>{sentNotice}</div>
           )}
 
           {errorMessage && (
@@ -346,13 +360,17 @@ export const MobileQrApprovalView: React.FC<MobileQrApprovalViewProps> = ({ sess
           {autoFilledOtp && (
             <button
               type="button"
-              className="mqr-autofill-pill"
+              className="mqr-btn mqr-btn--primary"
               onClick={() => {
+                navigator.clipboard?.writeText(autoFilledOtp).catch(() => {});
+                setCopiedOtp(true);
+                setTimeout(() => setCopiedOtp(false), 1800);
                 setOtpCode(autoFilledOtp);
                 handleVerifyOtp(autoFilledOtp);
               }}
             >
-              Tap to auto-fill: <strong>{autoFilledOtp}</strong>
+              {copiedOtp ? <Check size={17} /> : <Copy size={16} />}
+              {copiedOtp ? 'Copied' : `Copy code · ${autoFilledOtp}`}
             </button>
           )}
 
@@ -377,29 +395,34 @@ export const MobileQrApprovalView: React.FC<MobileQrApprovalViewProps> = ({ sess
             type="button"
             className="mqr-btn mqr-btn--primary"
             onClick={() => handleVerifyOtp()}
-            disabled={isVerifyingCode || otpCode.length < 4}
+            disabled={isVerifyingCode || otpCode.length < 6}
           >
             {isVerifyingCode ? (
               <><Loader2 size={18} className="animate-spin" /> Verifying...</>
             ) : (
-              'Verify & Sign In'
+              'Continue'
             )}
           </button>
 
           <div className="mqr-otp-footer">
-            <button
-              type="button"
-              className="mqr-link"
-              onClick={() => handleSendCode(emailInput)}
-              disabled={isSendingCode}
-            >
-              {isSendingCode ? 'Sending...' : 'Resend code'}
-            </button>
+            {resendCooldown > 0 ? (
+              <span className="mqr-resend-timer">Resend in 0:{resendCooldown.toString().padStart(2, '0')}</span>
+            ) : (
+              <button
+                type="button"
+                className="mqr-link"
+                onClick={() => handleSendCode(emailInput, true)}
+                disabled={isSendingCode}
+              >
+                <RotateCcw size={12} style={{ display: 'inline', marginRight: 5 }} />
+                {isSendingCode ? 'Sending...' : 'Resend code'}
+              </button>
+            )}
             <span className="mqr-dot">·</span>
             <button
               type="button"
               className="mqr-link"
-              onClick={() => { setStep('request'); setOtpCode(''); setErrorMessage(null); }}
+              onClick={() => { setStep('request'); setOtpCode(''); setErrorMessage(null); setWasResent(false); setCopiedOtp(false); }}
             >
               Change email
             </button>

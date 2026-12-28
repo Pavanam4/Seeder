@@ -699,3 +699,70 @@ export function subscribeToUserCloudData(
     cancelled = true;
   };
 }
+
+/**
+ * Send Firebase Password Reset email via Identity Toolkit REST API
+ */
+export async function sendPasswordResetEmailFirebase(rawEmail: string): Promise<{
+  success: boolean;
+  error?: string;
+}> {
+  const email = rawEmail.trim().toLowerCase();
+  if (!email || !email.includes('@') || !email.includes('.')) {
+    return { success: false, error: 'Please enter a valid email address.' };
+  }
+
+  const cfg = getFirebaseConfig();
+  const apiKey = cfg?.apiKey;
+  if (!apiKey) {
+    return { success: false, error: 'Authentication service is not configured.' };
+  }
+
+  const postReset = async (includeContinueUrl: boolean) => {
+    const body: Record<string, string> = {
+      requestType: 'PASSWORD_RESET',
+      email,
+    };
+    if (includeContinueUrl && typeof window !== 'undefined' && window.location?.origin) {
+      body.continueUrl = window.location.origin;
+    }
+    return fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }
+    );
+  };
+
+  try {
+    let res = await postReset(true);
+    let data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = String(data?.error?.message || '');
+      if (msg.includes('UNAUTHORIZED_DOMAIN') || msg.includes('INVALID_CONTINUE_URI')) {
+        res = await postReset(false);
+        data = await res.json().catch(() => ({}));
+      }
+    }
+
+    if (res.ok) {
+      return { success: true };
+    }
+
+    const err = String(data?.error?.message || '');
+    if (err.includes('EMAIL_NOT_FOUND')) {
+      return { success: false, error: 'No account found with this email address.' };
+    }
+    if (err.includes('INVALID_EMAIL')) {
+      return { success: false, error: 'Please enter a valid email address.' };
+    }
+    if (err.includes('RESET_PASSWORD_EXCEED_LIMIT') || err.includes('TOO_MANY_ATTEMPTS')) {
+      return { success: false, error: 'Too many reset requests. Please wait a few minutes and try again.' };
+    }
+    return { success: false, error: 'Could not send password reset email. Please try again.' };
+  } catch {
+    return { success: false, error: 'Network error. Please check your connection and try again.' };
+  }
+}

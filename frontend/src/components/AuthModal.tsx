@@ -7,7 +7,8 @@ import {
   RotateCcw,
   Mail,
   ExternalLink,
-  ShieldCheck,
+  Copy,
+  Check,
 } from 'lucide-react';
 import type { UserProfile, Playlist, MusicTrack } from '../types';
 import { LoginSuccessConnectedReveal } from './LoginSuccessConnectedReveal';
@@ -28,6 +29,7 @@ import {
   signInWithGoogleFirebase,
   fetchUserDataFromFirestore,
   syncLibraryToFirestore,
+  sendPasswordResetEmailFirebase,
 } from '../services/firebase';
 
 interface AuthModalProps {
@@ -49,12 +51,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 }) => {
   const hasFirebase = isFirebaseConfigured();
 
-  // Mode: 'email' (entry) or 'code' (6-digit verification)
-  const [step, setStep] = useState<'email' | 'code'>('email');
+  // Mode: 'email' (entry), 'code' (6-digit verification), 'reset-request', or 'reset-sent'
+  const [step, setStep] = useState<'email' | 'code' | 'reset-request' | 'reset-sent'>('email');
 
   // Email state
   const [email, setEmail] = useState('');
   const [activeEmail, setActiveEmail] = useState('');
+  const [resetEmail, setResetEmail] = useState('');
+  const [isSendingReset, setIsSendingReset] = useState(false);
+  const [resentNotice, setResentNotice] = useState<string | null>(null);
+  const [copiedOtp, setCopiedOtp] = useState(false);
 
   // 6-digit verification code states
   const [codeDigits, setCodeDigits] = useState<string[]>(['', '', '', '', '', '']);
@@ -148,6 +154,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setIsVerifyingCode(false);
       setStep('email');
       setMobileChallenge(null);
+      setResentNotice(null);
+      setIsSendingReset(false);
     }
   }, [isOpen]);
 
@@ -210,10 +218,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     };
   }, [isOpen, qrSessionId]);
 
-  // Code Countdown timer
+  // Code & Reset Countdown timer
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | null = null;
-    if (step === 'code' && resendCountdown > 0) {
+    if ((step === 'code' || step === 'reset-sent') && resendCountdown > 0) {
       timer = setInterval(() => {
         setResendCountdown((prev) => {
           if (prev <= 1) {
@@ -288,6 +296,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         if (res.otp) {
           setReceivedOtp(res.otp);
         }
+        setResentNotice(step === 'code' ? `Fresh code sent to ${rawEmail}` : null);
         setStep('code');
         setResendCountdown(30);
         setCanResend(false);
@@ -298,6 +307,38 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     } catch (err: any) {
       setIsEmailSending(false);
       setAuthError(err.message || 'Error communicating with server.');
+    }
+  };
+
+  // Send Password Reset Email (for Seeder email/password accounts)
+  const handleSendPasswordReset = async (emailToReset?: string, isResend = false) => {
+    const rawEmail = (emailToReset || resetEmail || email).trim().toLowerCase();
+    if (!rawEmail || !rawEmail.includes('@') || !rawEmail.includes('.')) {
+      setAuthError('Please enter a valid email address.');
+      return;
+    }
+
+    setAuthError(null);
+    setResentNotice(null);
+    setIsSendingReset(true);
+
+    try {
+      const res = await sendPasswordResetEmailFirebase(rawEmail);
+      setIsSendingReset(false);
+      if (res.success) {
+        setResetEmail(rawEmail);
+        setResendCountdown(30);
+        setCanResend(false);
+        setStep('reset-sent');
+        if (isResend) {
+          setResentNotice(`Fresh reset link sent to ${rawEmail}`);
+        }
+      } else {
+        setAuthError(res.error || 'Could not send password reset email.');
+      }
+    } catch (err: any) {
+      setIsSendingReset(false);
+      setAuthError(err?.message || 'Error sending password reset email.');
     }
   };
 
@@ -546,7 +587,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <h1 className="deep-auth-title">Sign in to Seeder</h1>
           <p className="deep-auth-subtitle">
             {step === 'code'
-              ? `Enter the 6-digit verification code sent to ${activeEmail}`
+              ? `Check your ${mobileChallenge ? 'Seeder mobile app' : 'inbox'} for the 6-digit code`
+              : step === 'reset-request'
+              ? 'Send a password reset link to your Seeder account email'
+              : step === 'reset-sent'
+              ? 'Your password reset email is on its way'
               : 'Scan the QR code with your mobile or sign in with Google'}
           </p>
         </div>
@@ -710,44 +755,67 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </button>
                 </form>
               </div>
-            ) : (
-              /* STEP 2: 6-DIGIT CODE VERIFICATION */
+            ) : step === 'code' ? (
+              /* STEP 2: MINIMAL 6-DIGIT CODE VERIFICATION */
               <div className="deep-auth-code-stack">
                 <button
                   type="button"
                   className="deep-auth-back-link"
+                  style={{ marginBottom: '12px', alignSelf: 'flex-start' }}
                   onClick={() => {
                     setPendingMobile2FA(false);
                     setStep('email');
                     setMobileChallenge(null);
                     setAuthError(null);
+                    setResentNotice(null);
+                    setCopiedOtp(false);
                   }}
                 >
-                  ← {mobileChallenge ? 'Cancel sign-in' : 'Use another email'}
+                  ← {mobileChallenge ? 'Cancel sign-in' : 'Change email'}
                 </button>
 
-                <div className="deep-auth-code-header">
+                <div className="deep-auth-code-header" style={{ marginBottom: '12px' }}>
                   <h2 className="deep-auth-code-title">
-                    {mobileChallenge ? 'Check your phone' : 'Check your email'}
+                    {mobileChallenge ? 'Check your phone' : 'Check your inbox'}
                   </h2>
-                  <p className="deep-auth-code-subtitle">
+                  <p className="deep-auth-code-subtitle" style={{ marginTop: '4px' }}>
                     {mobileChallenge ? (
                       <>
-                        We sent a 6-digit security code to your Seeder mobile app for{' '}
-                        <strong className="text-white">{activeEmail}</strong>. Enter it below or tap Approve on your phone.
+                        Enter the code from Seeder mobile for <strong className="text-white">{activeEmail}</strong>.
                       </>
                     ) : (
                       <>
-                        We sent a 6-digit code to <strong className="text-white">{activeEmail}</strong>
-                        {receivedOtp && (
-                          <span className="deep-auth-code-hint">
-                            {' '}(Test Code: <strong className="text-emerald-400 font-mono">{receivedOtp}</strong>)
-                          </span>
-                        )}
+                        Sent to <strong className="text-white">{activeEmail}</strong>
                       </>
                     )}
                   </p>
                 </div>
+
+                {receivedOtp && (
+                  <button
+                    type="button"
+                    className="deep-auth-primary-btn"
+                    style={{ marginBottom: '12px' }}
+                    onClick={() => {
+                      navigator.clipboard?.writeText(receivedOtp).catch(() => {});
+                      setCopiedOtp(true);
+                      setTimeout(() => setCopiedOtp(false), 1800);
+                      setCodeDigits(receivedOtp.slice(0, 6).split(''));
+                      handleVerifyCode(receivedOtp);
+                    }}
+                  >
+                    <span className="deep-auth-btn-label">
+                      {copiedOtp ? <Check size={16} /> : <Copy size={15} />}
+                      {copiedOtp ? 'Copied & Filling…' : `Copy code · ${receivedOtp}`}
+                    </span>
+                  </button>
+                )}
+
+                {resentNotice && (
+                  <p style={{ color: '#4ade80', fontSize: '0.78rem', margin: '0 0 8px' }}>
+                    {resentNotice}
+                  </p>
+                )}
 
                 {/* 6 Digit Input Boxes */}
                 <div className="deep-auth-otp-row" onPaste={handleDigitPaste}>
@@ -773,7 +841,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <div className="deep-auth-resend-row">
                   {!canResend ? (
                     <span className="deep-auth-resend-timer">
-                      Resend code in 0:{resendCountdown.toString().padStart(2, '0')}
+                      Resend in 0:{resendCountdown.toString().padStart(2, '0')}
                     </span>
                   ) : (
                     <button
@@ -783,7 +851,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       disabled={isEmailSending}
                     >
                       <RotateCcw size={12} />
-                      <span>Resend code</span>
+                      <span>{isEmailSending ? 'Sending...' : 'Resend code'}</span>
                     </button>
                   )}
                 </div>
@@ -802,22 +870,161 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </span>
                   ) : (
                     <span className="deep-auth-btn-label">
-                      Verify &amp; Continue <ArrowRight size={15} />
+                      Continue <ArrowRight size={15} />
                     </span>
                   )}
                 </button>
               </div>
+            ) : step === 'reset-request' ? (
+              /* STEP 3A: MINIMAL PASSWORD RESET REQUEST */
+              <div className="deep-auth-code-stack">
+                <button
+                  type="button"
+                  className="deep-auth-back-link"
+                  style={{ marginBottom: '12px', alignSelf: 'flex-start' }}
+                  onClick={() => {
+                    setStep('email');
+                    setAuthError(null);
+                    setResentNotice(null);
+                  }}
+                >
+                  ← Back
+                </button>
+
+                <div className="deep-auth-code-header" style={{ marginBottom: '16px' }}>
+                  <h2 className="deep-auth-code-title">Change password</h2>
+                  <p className="deep-auth-code-subtitle" style={{ marginTop: '4px' }}>
+                    We&apos;ll send a reset link to your email.
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSendPasswordReset();
+                  }}
+                  className="deep-auth-email-form"
+                >
+                  <div className="deep-auth-input-container">
+                    <Mail size={16} className="deep-auth-input-icon" />
+                    <input
+                      type="email"
+                      className="deep-auth-text-input"
+                      placeholder="you@example.com"
+                      value={resetEmail}
+                      onChange={(e) => {
+                        setResetEmail(e.target.value);
+                        if (authError) setAuthError(null);
+                      }}
+                      autoFocus
+                    />
+                    {resetEmail.length > 0 && (
+                      <button
+                        type="button"
+                        className="deep-auth-clear-btn"
+                        onClick={() => setResetEmail('')}
+                        aria-label="Clear email"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="deep-auth-primary-btn"
+                    disabled={isSendingReset || !resetEmail.includes('@')}
+                  >
+                    {isSendingReset ? (
+                      <span className="deep-auth-btn-loading">
+                        <span className="deep-auth-spinner" />
+                        Sending...
+                      </span>
+                    ) : (
+                      <span className="deep-auth-btn-label">
+                        Send reset link <ArrowRight size={15} />
+                      </span>
+                    )}
+                  </button>
+                </form>
+              </div>
+            ) : (
+              /* STEP 3B: MINIMAL RESET EMAIL SENT */
+              <div className="deep-auth-code-stack">
+                <button
+                  type="button"
+                  className="deep-auth-back-link"
+                  style={{ marginBottom: '12px', alignSelf: 'flex-start' }}
+                  onClick={() => {
+                    setStep('reset-request');
+                    setAuthError(null);
+                    setResentNotice(null);
+                  }}
+                >
+                  ← Change email
+                </button>
+
+                <div className="deep-auth-code-header" style={{ marginBottom: '18px' }}>
+                  <h2 className="deep-auth-code-title">Check your inbox</h2>
+                  <p className="deep-auth-code-subtitle" style={{ marginTop: '6px' }}>
+                    Reset link sent to <strong className="text-white">{resetEmail}</strong>. Open the link to save a new password.
+                  </p>
+                </div>
+
+                {resentNotice && (
+                  <p style={{ color: '#4ade80', fontSize: '0.78rem', margin: '0 0 10px' }}>
+                    {resentNotice}
+                  </p>
+                )}
+
+                <div className="deep-auth-resend-row" style={{ justifyContent: 'flex-start', marginBottom: '18px' }}>
+                  {!canResend ? (
+                    <span className="deep-auth-resend-timer">
+                      Resend in 0:{resendCountdown.toString().padStart(2, '0')}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="deep-auth-resend-btn"
+                      onClick={() => handleSendPasswordReset(resetEmail, true)}
+                      disabled={isSendingReset}
+                    >
+                      <RotateCcw size={12} />
+                      <span>{isSendingReset ? 'Sending...' : 'Resend link'}</span>
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className="deep-auth-primary-btn"
+                  onClick={() => {
+                    setStep('email');
+                    setAuthError(null);
+                    setResentNotice(null);
+                  }}
+                >
+                  <span className="deep-auth-btn-label">
+                    Back to Sign in <ArrowRight size={15} />
+                  </span>
+                </button>
+              </div>
             )}
 
-            {/* Bottom Support Footer */}
+            {/* Bottom Support / Password Reset Footer */}
             <div className="deep-auth-footer-row">
               <span className="deep-auth-footer-text">Trouble signing in?</span>
               <button
                 type="button"
                 className="deep-auth-footer-link"
-                onClick={handleGoogleSignIn}
+                onClick={() => {
+                  setResetEmail(email.trim());
+                  setAuthError(null);
+                  setResentNotice(null);
+                  setStep('reset-request');
+                }}
               >
-                Contact support
+                Reset password
               </button>
             </div>
           </div>

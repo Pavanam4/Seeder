@@ -11,7 +11,8 @@ export type WebPageViewType =
   | 'mobile-download'
   | 'download-site'
   | 'qr-auth'
-  | 'email-verify';
+  | 'email-verify'
+  | 'email-reset';
 
 let _pageLoadTracked = false;
 let _currentPageView: WebPageViewType = 'web-player';

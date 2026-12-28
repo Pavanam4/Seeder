@@ -443,21 +443,32 @@ class _EmailAuthPage extends StatefulWidget {
   State<_EmailAuthPage> createState() => _EmailAuthPageState();
 }
 
+enum _EmailFlowStep {
+  credentials,
+  verifyEmailSent,
+  forgotPassword,
+  resetEmailSent,
+}
+
 class _EmailAuthPageState extends State<_EmailAuthPage> {
   final CloudSyncService _cloudSync = CloudSyncService();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _resetEmailController = TextEditingController();
 
   final FocusNode _nameFocus = FocusNode();
   final FocusNode _emailFocus = FocusNode();
   final FocusNode _passwordFocus = FocusNode();
+  final FocusNode _resetEmailFocus = FocusNode();
 
+  _EmailFlowStep _step = _EmailFlowStep.credentials;
   bool _isSignUp = false;
   bool _obscurePassword = true;
   bool _isSubmitting = false;
-  bool _awaitingVerification = false;
   bool _checkingVerified = false;
+  bool _sendingReset = false;
+  bool _resendingEmail = false;
   int _resendCooldown = 0;
   Timer? _resendTimer;
   String? _errorText;
@@ -468,9 +479,11 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
     super.initState();
     _emailController.addListener(_refreshUi);
     _passwordController.addListener(_refreshUi);
+    _resetEmailController.addListener(_refreshUi);
     _emailFocus.addListener(_refreshUi);
     _passwordFocus.addListener(_refreshUi);
     _nameFocus.addListener(_refreshUi);
+    _resetEmailFocus.addListener(_refreshUi);
   }
 
   void _refreshUi() {
@@ -483,9 +496,11 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
     _nameFocus.dispose();
     _emailFocus.dispose();
     _passwordFocus.dispose();
+    _resetEmailFocus.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     _nameController.dispose();
+    _resetEmailController.dispose();
     super.dispose();
   }
 
@@ -506,17 +521,21 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
     });
   }
 
-  Future<void> _sendVerificationEmail() async {
+  Future<void> _sendVerificationEmail({bool isResend = false}) async {
+    if (isResend) setState(() => _resendingEmail = true);
     final ok = await _cloudSync.sendPendingEmailVerification();
     if (!mounted) return;
+    setState(() => _resendingEmail = false);
     if (ok) {
       _startResendCooldown();
       setState(() {
         _errorText = null;
-        _infoText = 'Verification email sent.';
+        _infoText = isResend
+            ? 'Sent a fresh verification link to ${_emailController.text.trim()}.'
+            : null;
       });
     } else {
-      setState(() => _errorText = 'Could not send email yet. Please retry in a moment.');
+      setState(() => _errorText = 'Could not send verification email yet. Please retry in a moment.');
     }
   }
 
@@ -535,7 +554,7 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
     } else {
       setState(() {
         _checkingVerified = false;
-        _errorText = 'Not verified yet. Open the link we sent to your inbox.';
+        _errorText = 'Not confirmed yet. Open the link in your inbox and return here.';
       });
     }
   }
@@ -562,7 +581,7 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
       HapticFeedback.mediumImpact();
       if (res.requiresVerification) {
         setState(() {
-          _awaitingVerification = true;
+          _step = _EmailFlowStep.verifyEmailSent;
           _errorText = null;
           _infoText = null;
         });
@@ -575,18 +594,83 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
     }
   }
 
-  Future<void> _forgotPassword() async {
+  void _openForgotPasswordFlow() {
+    HapticFeedback.selectionClick();
+    FocusScope.of(context).unfocus();
+    _resetEmailController.text = _emailController.text.trim();
     setState(() {
+      _step = _EmailFlowStep.forgotPassword;
       _errorText = null;
       _infoText = null;
     });
-    final res = await _cloudSync.sendPasswordReset(_emailController.text);
+    if (_resetEmailController.text.isEmpty) {
+      Future.delayed(const Duration(milliseconds: 140), () {
+        if (mounted) _resetEmailFocus.requestFocus();
+      });
+    }
+  }
+
+  Future<void> _sendPasswordReset({bool isResend = false}) async {
+    FocusScope.of(context).unfocus();
+    final targetEmail = _resetEmailController.text.trim().toLowerCase();
+    setState(() {
+      if (isResend) {
+        _resendingEmail = true;
+      } else {
+        _sendingReset = true;
+      }
+      _errorText = null;
+      _infoText = null;
+    });
+
+    final res = await _cloudSync.sendPasswordReset(targetEmail);
     if (!mounted) return;
+    setState(() {
+      _sendingReset = false;
+      _resendingEmail = false;
+    });
+
     if (res.success) {
-      setState(() => _infoText = 'Reset link sent to ${_emailController.text.trim()}.');
+      HapticFeedback.lightImpact();
+      _emailController.text = targetEmail;
+      _startResendCooldown();
+      setState(() {
+        _step = _EmailFlowStep.resetEmailSent;
+        _errorText = null;
+        _infoText = isResend ? 'Sent another reset link to $targetEmail.' : null;
+      });
     } else {
       setState(() => _errorText = res.error);
     }
+  }
+
+  Future<void> _openInboxApp() async {
+    HapticFeedback.selectionClick();
+    final opened = await _cloudSync.openEmailApp();
+    if (!mounted) return;
+    if (!opened) {
+      setState(() {
+        _infoText = 'Open your email app (Gmail / Outlook) and look for a message from Seeder.';
+      });
+    }
+  }
+
+  void _returnToSignInAfterReset() {
+    HapticFeedback.selectionClick();
+    final resetEmail = _resetEmailController.text.trim();
+    if (resetEmail.isNotEmpty) {
+      _emailController.text = resetEmail;
+    }
+    _passwordController.clear();
+    setState(() {
+      _isSignUp = false;
+      _step = _EmailFlowStep.credentials;
+      _errorText = null;
+      _infoText = 'Enter your new password once updated.';
+    });
+    Future.delayed(const Duration(milliseconds: 140), () {
+      if (mounted) _passwordFocus.requestFocus();
+    });
   }
 
   void _setMode(bool signUp) {
@@ -599,136 +683,420 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
     });
   }
 
+  Widget _buildStatusBanner({required String message, required bool isError}) {
+    final tint = isError ? const Color(0xFFF87171) : const Color(0xFF4ADE80);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: tint.withValues(alpha: 0.28)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isError ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded,
+            color: tint,
+            size: 18,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                color: tint,
+                fontSize: 13,
+                height: 1.4,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildForgotPasswordView(BuildContext context) {
+    const bg = Color(0xFF09090B);
+    const bone = Color(0xFFF4F1EA);
+    final emailText = _resetEmailController.text.trim();
+    final hasValidEmail = emailText.contains('@') && emailText.contains('.');
+    final canSend = hasValidEmail && !_sendingReset;
+
+    return Scaffold(
+      backgroundColor: bg,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 22, 4),
+              child: Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back_rounded, color: bone, size: 22),
+                    onPressed: () {
+                      setState(() {
+                        _step = _EmailFlowStep.credentials;
+                        _errorText = null;
+                        _infoText = null;
+                      });
+                    },
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 400),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF131317),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: const Color(0xFFFBBF24).withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: const Icon(
+                              Icons.lock_reset_rounded,
+                              color: Color(0xFFFBBF24),
+                              size: 24,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        const Text(
+                          'Reset password',
+                          style: TextStyle(
+                            fontSize: 30,
+                            fontWeight: FontWeight.w800,
+                            color: bone,
+                            letterSpacing: -0.9,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Enter the email linked to your account. We will send you a link to set a new password.',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            height: 1.48,
+                            color: bone.withValues(alpha: 0.56),
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+                        const Text(
+                          'Email address',
+                          style: TextStyle(
+                            color: bone,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _resetEmailController,
+                          focusNode: _resetEmailFocus,
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) {
+                            if (canSend) _sendPasswordReset();
+                          },
+                          style: const TextStyle(color: bone, fontSize: 15),
+                          decoration: _cleanFieldDecoration(
+                            hint: 'you@example.com',
+                            suffixIcon: _resetEmailController.text.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.close_rounded, color: Colors.white54, size: 18),
+                                    onPressed: () {
+                                      _resetEmailController.clear();
+                                      _resetEmailFocus.requestFocus();
+                                    },
+                                  )
+                                : null,
+                          ),
+                        ),
+                        if (_errorText != null) ...[
+                          const SizedBox(height: 16),
+                          _buildStatusBanner(message: _errorText!, isError: true),
+                        ],
+                        const SizedBox(height: 24),
+                        SizedBox(
+                          height: 52,
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: canSend ? Colors.white : const Color(0xFF232329),
+                              foregroundColor: bg,
+                              disabledBackgroundColor: const Color(0xFF232329),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              elevation: 0,
+                            ),
+                            onPressed: canSend ? () => _sendPasswordReset() : null,
+                            child: _sendingReset
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(strokeWidth: 2.2, color: bg),
+                                  )
+                                : Text(
+                                    'Send reset link',
+                                    style: TextStyle(
+                                      color: canSend ? bg : Colors.white54,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmailSentView(BuildContext context, {required bool isPasswordReset}) {
+    const bg = Color(0xFF09090B);
+    const bone = Color(0xFFF4F1EA);
+
+    final targetEmail = isPasswordReset
+        ? _resetEmailController.text.trim()
+        : _emailController.text.trim();
+
+    return Scaffold(
+      backgroundColor: bg,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 20, 4),
+              child: Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back_rounded, color: bone, size: 22),
+                    onPressed: () {
+                      if (!isPasswordReset) {
+                        _cloudSync.clearPendingEmailVerification();
+                      }
+                      setState(() {
+                        _step = isPasswordReset
+                            ? _EmailFlowStep.forgotPassword
+                            : _EmailFlowStep.credentials;
+                        _errorText = null;
+                        _infoText = null;
+                      });
+                    },
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 400),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          isPasswordReset ? 'Check your inbox' : 'Verify your email',
+                          style: const TextStyle(
+                            color: bone,
+                            fontSize: 30,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.9,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text.rich(
+                          TextSpan(
+                            style: TextStyle(
+                              color: bone.withValues(alpha: 0.56),
+                              fontSize: 14.5,
+                              height: 1.5,
+                            ),
+                            children: [
+                              TextSpan(
+                                text: isPasswordReset
+                                    ? 'Reset link sent to '
+                                    : 'Verification link sent to ',
+                              ),
+                              TextSpan(
+                                text: targetEmail,
+                                style: const TextStyle(color: bone, fontWeight: FontWeight.w700),
+                              ),
+                              TextSpan(
+                                text: isPasswordReset
+                                    ? '. Open it to set a new password.'
+                                    : '. Tap the link, then return here.',
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: GestureDetector(
+                            onTap: () {
+                              if (!isPasswordReset) {
+                                _cloudSync.clearPendingEmailVerification();
+                              }
+                              setState(() {
+                                _step = isPasswordReset
+                                    ? _EmailFlowStep.forgotPassword
+                                    : _EmailFlowStep.credentials;
+                                _errorText = null;
+                                _infoText = null;
+                              });
+                            },
+                            child: Text(
+                              'Wrong email? Change',
+                              style: TextStyle(
+                                color: bone.withValues(alpha: 0.65),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+
+                        if (_errorText != null) ...[
+                          const SizedBox(height: 18),
+                          _buildStatusBanner(message: _errorText!, isError: true),
+                        ],
+                        if (_infoText != null) ...[
+                          const SizedBox(height: 18),
+                          _buildStatusBanner(message: _infoText!, isError: false),
+                        ],
+
+                        const Spacer(),
+
+                        SizedBox(
+                          height: 52,
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.white,
+                              foregroundColor: bg,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              elevation: 0,
+                            ),
+                            onPressed: isPasswordReset
+                                ? _openInboxApp
+                                : (_checkingVerified ? null : _checkEmailVerified),
+                            child: !isPasswordReset && _checkingVerified
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(strokeWidth: 2.2, color: bg),
+                                  )
+                                : Text(
+                                    isPasswordReset ? 'Open email app' : 'Continue',
+                                    style: const TextStyle(
+                                      color: bg,
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+
+                        SizedBox(
+                          height: 48,
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: const Color(0xFF131317),
+                              foregroundColor: bone,
+                              side: const BorderSide(color: Color(0xFF27272D)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            onPressed: isPasswordReset ? _returnToSignInAfterReset : _openInboxApp,
+                            child: Text(
+                              isPasswordReset ? 'Back to Sign in' : 'Open email app',
+                              style: const TextStyle(
+                                color: bone,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+
+                        Center(
+                          child: TextButton(
+                            onPressed: (_resendCooldown > 0 || _resendingEmail)
+                                ? null
+                                : () => isPasswordReset
+                                    ? _sendPasswordReset(isResend: true)
+                                    : _sendVerificationEmail(isResend: true),
+                            child: _resendingEmail
+                                ? const SizedBox(
+                                    width: 15,
+                                    height: 15,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: bone),
+                                  )
+                                : Text(
+                                    _resendCooldown > 0
+                                        ? 'Resend in ${_resendCooldown}s'
+                                        : 'Resend email',
+                                    style: TextStyle(
+                                      color: _resendCooldown > 0
+                                          ? Colors.white38
+                                          : bone.withValues(alpha: 0.72),
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     const bg = Color(0xFF09090B);
     const bone = Color(0xFFF4F1EA);
 
-    if (_awaitingVerification) {
-      return Scaffold(
-        backgroundColor: bg,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_rounded, color: bone, size: 22),
-            onPressed: () {
-              _cloudSync.clearPendingEmailVerification();
-              setState(() {
-                _awaitingVerification = false;
-                _errorText = null;
-                _infoText = null;
-              });
-            },
-          ),
-        ),
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 14, 24, 28),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 400),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Align(
-                      alignment: Alignment.centerLeft,
-                      child: Icon(Icons.mark_email_unread_outlined, color: bone, size: 32),
-                    ),
-                    const SizedBox(height: 18),
-                    const Text(
-                      'Check your inbox',
-                      style: TextStyle(
-                        color: bone,
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.9,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Text.rich(
-                      TextSpan(
-                        style: TextStyle(
-                          color: bone.withValues(alpha: 0.58),
-                          fontSize: 14.5,
-                          height: 1.5,
-                        ),
-                        children: [
-                          const TextSpan(text: 'We sent a verification link to '),
-                          TextSpan(
-                            text: _emailController.text.trim(),
-                            style: const TextStyle(color: bone, fontWeight: FontWeight.w600),
-                          ),
-                          const TextSpan(text: '. Open the link, then tap Continue.'),
-                        ],
-                      ),
-                    ),
-                    if (_errorText != null) ...[
-                      const SizedBox(height: 18),
-                      Text(
-                        _errorText!,
-                        style: const TextStyle(color: Color(0xFFF87171), fontSize: 13),
-                      ),
-                    ],
-                    if (_infoText != null) ...[
-                      const SizedBox(height: 18),
-                      Text(
-                        _infoText!,
-                        style: const TextStyle(color: Color(0xFF4ADE80), fontSize: 13),
-                      ),
-                    ],
-                    const Spacer(),
-                    SizedBox(
-                      height: 52,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: bg,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          elevation: 0,
-                        ),
-                        onPressed: _checkingVerified ? null : _checkEmailVerified,
-                        child: _checkingVerified
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(strokeWidth: 2.2, color: bg),
-                              )
-                            : const Text(
-                                'Continue',
-                                style: TextStyle(
-                                  color: bg,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Center(
-                      child: TextButton(
-                        onPressed: _resendCooldown > 0 ? null : _sendVerificationEmail,
-                        child: Text(
-                          _resendCooldown > 0
-                              ? 'Resend email in ${_resendCooldown}s'
-                              : 'Resend email',
-                          style: TextStyle(
-                            color: _resendCooldown > 0 ? Colors.white38 : bone.withValues(alpha: 0.72),
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
+    if (_step == _EmailFlowStep.forgotPassword) {
+      return _buildForgotPasswordView(context);
+    }
+    if (_step == _EmailFlowStep.resetEmailSent) {
+      return _buildEmailSentView(context, isPasswordReset: true);
+    }
+    if (_step == _EmailFlowStep.verifyEmailSent) {
+      return _buildEmailSentView(context, isPasswordReset: false);
     }
 
     final emailText = _emailController.text.trim();
@@ -875,13 +1243,13 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
                             ),
                             if (!_isSignUp)
                               GestureDetector(
-                                onTap: _forgotPassword,
+                                onTap: _openForgotPasswordFlow,
                                 child: Text(
                                   'Forgot password?',
                                   style: TextStyle(
-                                    color: bone.withValues(alpha: 0.62),
+                                    color: const Color(0xFFFBBF24).withValues(alpha: 0.9),
                                     fontSize: 12.5,
-                                    fontWeight: FontWeight.w500,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               )
@@ -925,17 +1293,11 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
 
                         if (_errorText != null) ...[
                           const SizedBox(height: 16),
-                          Text(
-                            _errorText!,
-                            style: const TextStyle(color: Color(0xFFF87171), fontSize: 13),
-                          ),
+                          _buildStatusBanner(message: _errorText!, isError: true),
                         ],
                         if (_infoText != null) ...[
                           const SizedBox(height: 16),
-                          Text(
-                            _infoText!,
-                            style: const TextStyle(color: Color(0xFF4ADE80), fontSize: 13),
-                          ),
+                          _buildStatusBanner(message: _infoText!, isError: false),
                         ],
 
                         const SizedBox(height: 26),
@@ -1003,6 +1365,322 @@ class _EmailAuthPageState extends State<_EmailAuthPage> {
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
         borderSide: const BorderSide(color: Colors.white, width: 1.3),
+      ),
+    );
+  }
+}
+
+class ChangePasswordScreen extends StatefulWidget {
+  const ChangePasswordScreen({super.key});
+
+  @override
+  State<ChangePasswordScreen> createState() => _ChangePasswordScreenState();
+}
+
+class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
+  final CloudSyncService _cloudSync = CloudSyncService();
+  final TextEditingController _currentController = TextEditingController();
+  final TextEditingController _newController = TextEditingController();
+  final TextEditingController _confirmController = TextEditingController();
+
+  bool _obscureCurrent = true;
+  bool _obscureNew = true;
+  bool _obscureConfirm = true;
+  bool _isSaving = false;
+  bool _done = false;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentController.addListener(_refresh);
+    _newController.addListener(_refresh);
+    _confirmController.addListener(_refresh);
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _currentController.dispose();
+    _newController.dispose();
+    _confirmController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _isSaving = true;
+      _errorText = null;
+    });
+
+    final res = await _cloudSync.changeEmailPassword(
+      currentPassword: _currentController.text,
+      newPassword: _newController.text,
+    );
+
+    if (!mounted) return;
+    setState(() => _isSaving = false);
+
+    if (res.success) {
+      HapticFeedback.mediumImpact();
+      setState(() => _done = true);
+    } else {
+      setState(() => _errorText = res.error);
+    }
+  }
+
+  InputDecoration _minimalDecoration(String hint, bool obscure, VoidCallback toggle) {
+    return InputDecoration(
+      hintText: hint,
+      hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.24), fontSize: 14.5),
+      filled: true,
+      fillColor: const Color(0xFF131317),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 15, vertical: 15),
+      suffixIcon: IconButton(
+        icon: Icon(
+          obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+          color: Colors.white54,
+          size: 19,
+        ),
+        onPressed: toggle,
+      ),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Color(0xFF27272D)),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Color(0xFF27272D)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(12),
+        borderSide: const BorderSide(color: Colors.white, width: 1.3),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const bg = Color(0xFF09090B);
+    const bone = Color(0xFFF4F1EA);
+
+    final email = _cloudSync.userNotifier.value?.email ?? '';
+    final hasMin = _newController.text.length >= 6;
+    final matches = _newController.text.isNotEmpty && _newController.text == _confirmController.text;
+    final canSave = _currentController.text.isNotEmpty && hasMin && matches && !_isSaving;
+
+    return Scaffold(
+      backgroundColor: bg,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 20, 4),
+              child: Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.arrow_back_rounded, color: bone, size: 22),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 400),
+                    child: _done
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Align(
+                                alignment: Alignment.centerLeft,
+                                child: Icon(Icons.check_circle_outline_rounded, color: Color(0xFF4ADE80), size: 34),
+                              ),
+                              const SizedBox(height: 18),
+                              const Text(
+                                'Password updated',
+                                style: TextStyle(
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w800,
+                                  color: bone,
+                                  letterSpacing: -0.9,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                'Your password has been saved cleanly.',
+                                style: TextStyle(color: bone.withValues(alpha: 0.56), fontSize: 14.5),
+                              ),
+                              const SizedBox(height: 28),
+                              SizedBox(
+                                height: 52,
+                                child: ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: Colors.white,
+                                    foregroundColor: bg,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    elevation: 0,
+                                  ),
+                                  onPressed: () => Navigator.of(context).pop(),
+                                  child: const Text(
+                                    'Done',
+                                    style: TextStyle(color: bg, fontSize: 15, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Text(
+                                'Change password',
+                                style: TextStyle(
+                                  fontSize: 30,
+                                  fontWeight: FontWeight.w800,
+                                  color: bone,
+                                  letterSpacing: -0.9,
+                                ),
+                              ),
+                              if (email.isNotEmpty) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  'For $email',
+                                  style: TextStyle(color: bone.withValues(alpha: 0.54), fontSize: 14),
+                                ),
+                              ],
+                              const SizedBox(height: 26),
+                              const Text(
+                                'Current password',
+                                style: TextStyle(color: bone, fontSize: 13, fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _currentController,
+                                obscureText: _obscureCurrent,
+                                textInputAction: TextInputAction.next,
+                                style: const TextStyle(color: bone, fontSize: 15),
+                                decoration: _minimalDecoration(
+                                  'Enter current password',
+                                  _obscureCurrent,
+                                  () => setState(() => _obscureCurrent = !_obscureCurrent),
+                                ),
+                              ),
+                              const SizedBox(height: 18),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text(
+                                    'New password',
+                                    style: TextStyle(color: bone, fontSize: 13, fontWeight: FontWeight.w600),
+                                  ),
+                                  Text(
+                                    hasMin ? 'Looks good' : 'Min 6 characters',
+                                    style: TextStyle(
+                                      color: hasMin ? const Color(0xFF4ADE80) : bone.withValues(alpha: 0.45),
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _newController,
+                                obscureText: _obscureNew,
+                                textInputAction: TextInputAction.next,
+                                style: const TextStyle(color: bone, fontSize: 15),
+                                decoration: _minimalDecoration(
+                                  'Enter new password',
+                                  _obscureNew,
+                                  () => setState(() => _obscureNew = !_obscureNew),
+                                ),
+                              ),
+                              const SizedBox(height: 18),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  const Text(
+                                    'Confirm password',
+                                    style: TextStyle(color: bone, fontSize: 13, fontWeight: FontWeight.w600),
+                                  ),
+                                  if (_confirmController.text.isNotEmpty)
+                                    Text(
+                                      matches ? 'Matched' : 'Does not match',
+                                      style: TextStyle(
+                                        color: matches ? const Color(0xFF4ADE80) : const Color(0xFFF87171),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _confirmController,
+                                obscureText: _obscureConfirm,
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) {
+                                  if (canSave) _save();
+                                },
+                                style: const TextStyle(color: bone, fontSize: 15),
+                                decoration: _minimalDecoration(
+                                  'Confirm new password',
+                                  _obscureConfirm,
+                                  () => setState(() => _obscureConfirm = !_obscureConfirm),
+                                ),
+                              ),
+                              if (_errorText != null) ...[
+                                const SizedBox(height: 16),
+                                Text(
+                                  _errorText!,
+                                  style: const TextStyle(color: Color(0xFFF87171), fontSize: 13),
+                                ),
+                              ],
+                              const SizedBox(height: 26),
+                              SizedBox(
+                                height: 52,
+                                child: ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: canSave ? Colors.white : const Color(0xFF232329),
+                                    foregroundColor: bg,
+                                    disabledBackgroundColor: const Color(0xFF232329),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    elevation: 0,
+                                  ),
+                                  onPressed: canSave ? _save : null,
+                                  child: _isSaving
+                                      ? const SizedBox(
+                                          width: 20,
+                                          height: 20,
+                                          child: CircularProgressIndicator(strokeWidth: 2.2, color: bg),
+                                        )
+                                      : Text(
+                                          'Save password',
+                                          style: TextStyle(
+                                            color: canSave ? bg : Colors.white54,
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

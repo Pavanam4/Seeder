@@ -452,26 +452,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               );
             }
-            return SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: Colors.redAccent),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: const StadiumBorder(),
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (user.provider == 'email' && (user.email ?? '').isNotEmpty)
+                  _SettingsActionCard(
+                    icon: Icons.lock_outline_rounded,
+                    title: 'Change Password',
+                    subtitle: 'Update the password for ${user.email}',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const ChangePasswordScreen()),
+                      );
+                    },
+                  ),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: Colors.redAccent),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: const StadiumBorder(),
+                    ),
+                    icon: const Icon(Icons.logout_rounded, color: Colors.redAccent),
+                    label: const Text(
+                      'Sign Out',
+                      style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800),
+                    ),
+                    onPressed: () async {
+                      final allowed = await showLogoutKeyPrompt(context, user.id);
+                      if (!allowed || !context.mounted) return;
+                      await _cloudSync.signOut();
+                      if (context.mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+                    },
+                  ),
                 ),
-                icon: const Icon(Icons.logout_rounded, color: Colors.redAccent),
-                label: const Text(
-                  'Sign Out',
-                  style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800),
-                ),
-                onPressed: () async {
-                  final allowed = await showLogoutKeyPrompt(context, user.id);
-                  if (!allowed || !context.mounted) return;
-                  await _cloudSync.signOut();
-                  if (context.mounted) Navigator.of(context).popUntil((r) => r.isFirst);
-                },
-              ),
+              ],
             );
           },
         ),

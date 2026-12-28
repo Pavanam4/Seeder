@@ -2,6 +2,70 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { buildOtpEmailTemplate } = require('./email-templates');
+
+let nodemailer = null;
+try {
+  nodemailer = require('nodemailer');
+} catch {
+  try {
+    nodemailer = require(path.resolve(__dirname, '../frontend/node_modules/nodemailer'));
+  } catch {}
+}
+
+async function sendSeederMail({ to, subject, html, text }) {
+  const gmailUser = process.env.GMAIL_USER || process.env.SMTP_USER || process.env.EMAIL_USER;
+  const gmailPass = process.env.GMAIL_APP_PASSWORD || process.env.SMTP_PASS || process.env.EMAIL_PASS;
+
+  if (nodemailer && gmailUser && gmailPass) {
+    try {
+      const cleanPass = String(gmailPass).replace(/\s+/g, '');
+      const isGmail =
+        gmailUser.toLowerCase().includes('@gmail.com') ||
+        String(process.env.SMTP_HOST || '').includes('gmail');
+      const transporter = nodemailer.createTransport(
+        isGmail
+          ? { service: 'gmail', auth: { user: gmailUser, pass: cleanPass } }
+          : {
+              host: process.env.SMTP_HOST || 'smtp.gmail.com',
+              port: Number(process.env.SMTP_PORT || 465),
+              secure: process.env.SMTP_SECURE !== 'false',
+              auth: { user: gmailUser, pass: cleanPass },
+            }
+      );
+      await transporter.sendMail({
+        from: `"Seeder Auth" <${gmailUser}>`,
+        to,
+        subject,
+        text,
+        html,
+      });
+      return true;
+    } catch {}
+  }
+
+  if (process.env.RESEND_API_KEY) {
+    try {
+      const mailRes = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: process.env.RESEND_FROM_EMAIL || 'Seeder <onboarding@resend.dev>',
+          to: [to],
+          subject,
+          html,
+          text,
+        }),
+      });
+      if (mailRes.ok) return true;
+    } catch {}
+  }
+
+  return false;
+}
 
 function getFirebaseServiceAccount() {
   if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
@@ -362,6 +426,7 @@ module.exports = async (req, res) => {
 
   if (action === 'email-send-otp' && req.method === 'POST') {
     const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
+    const purpose = String(req.body?.purpose || 'signin').trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@') || !cleanEmail.includes('.')) {
       return res.status(400).json({ success: false, error: 'Valid email address is required' });
     }
@@ -377,30 +442,25 @@ module.exports = async (req, res) => {
         body: JSON.stringify({
           code: otp,
           email: cleanEmail,
+          purpose,
           expiresAt: Date.now() + 10 * 60 * 1000,
         }),
       });
     } catch {}
 
-    let sentRealEmail = false;
-    if (process.env.RESEND_API_KEY) {
-      try {
-        const mailRes = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            from: process.env.RESEND_FROM_EMAIL || 'Seeder <onboarding@resend.dev>',
-            to: [cleanEmail],
-            subject: `${otp} is your Seeder verification code`,
-            html: `<p>Your Seeder verification code is <strong>${otp}</strong>. It expires in 10 minutes.</p>`,
-          }),
-        });
-        if (mailRes.ok) sentRealEmail = true;
-      } catch {}
-    }
+    const template = buildOtpEmailTemplate({
+      otp,
+      toEmail: cleanEmail,
+      purpose: purpose === 'reset' ? 'reset' : 'signin',
+      expiresMinutes: 10,
+    });
+
+    const sentRealEmail = await sendSeederMail({
+      to: cleanEmail,
+      subject: template.subject,
+      html: template.html,
+      text: template.text,
+    });
 
     return res.status(200).json({
       success: true,

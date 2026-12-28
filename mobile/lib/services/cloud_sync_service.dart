@@ -673,29 +673,62 @@ class CloudSyncService {
     }
   }
 
+  static const MethodChannel _updaterChannel = MethodChannel('com.seeder.seeder_player/updater');
+
+  /// Opens the user's installed email client (Gmail / default mail app).
+  Future<bool> openEmailApp() async {
+    try {
+      final res = await _updaterChannel.invokeMethod<bool>('openEmailApp');
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Send Firebase Password Reset email via REST API
   Future<({bool success, String? error})> sendPasswordReset(String rawEmail) async {
     final email = rawEmail.trim().toLowerCase();
     if (!email.contains('@') || !email.contains('.')) {
-      return (success: false, error: 'Enter your email address first.');
+      return (success: false, error: 'Please enter a valid email address.');
     }
     if (!await _hasInternetConnection()) {
       return (success: false, error: _noInternetMsg);
     }
     try {
-      final res = await http
-          .post(
-            Uri.parse('https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=$_firebaseApiKey'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'requestType': 'PASSWORD_RESET', 'email': email}),
-          )
-          .timeout(const Duration(seconds: 8));
+      Future<http.Response> postReset({required bool includeContinueUrl}) {
+        final payload = <String, dynamic>{
+          'requestType': 'PASSWORD_RESET',
+          'email': email,
+          if (includeContinueUrl) 'continueUrl': 'https://seeder-07.vercel.app',
+        };
+        return http
+            .post(
+              Uri.parse('https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=$_firebaseApiKey'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode(payload),
+            )
+            .timeout(const Duration(seconds: 10));
+      }
+
+      var res = await postReset(includeContinueUrl: true);
+      if (res.statusCode != 200) {
+        final firstErr = ((jsonDecode(res.body) as Map<String, dynamic>)['error']?['message'] ?? '').toString();
+        if (firstErr.contains('UNAUTHORIZED_DOMAIN') || firstErr.contains('INVALID_CONTINUE_URI')) {
+          res = await postReset(includeContinueUrl: false);
+        }
+      }
 
       if (res.statusCode == 200) {
         return (success: true, error: null);
       }
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       final errMsg = (data['error']?['message'] ?? '').toString();
+      if (errMsg.contains('EMAIL_NOT_FOUND')) {
+        return (success: false, error: 'No account found with this email address.');
+      }
+      if (errMsg.contains('RESET_PASSWORD_EXCEED_LIMIT') || errMsg.contains('TOO_MANY_ATTEMPTS')) {
+        return (success: false, error: 'Too many reset requests. Please wait a few minutes and try again.');
+      }
       final friendly = _friendlyAuthError(errMsg);
       return (
         success: false,
@@ -703,6 +736,83 @@ class CloudSyncService {
             ? 'Could not send password reset email. Please check your email and try again.'
             : friendly,
       );
+    } catch (e) {
+      return (success: false, error: _friendlyAuthError(e));
+    }
+  }
+
+  /// Change password cleanly for signed-in email/password users via Firebase REST API
+  Future<({bool success, String? error})> changeEmailPassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final email = (userNotifier.value?.email ?? '').trim().toLowerCase();
+    if (email.isEmpty) {
+      return (success: false, error: 'No signed-in email account found.');
+    }
+    if (newPassword.length < 6) {
+      return (success: false, error: 'New password must be at least 6 characters.');
+    }
+    if (!await _hasInternetConnection()) {
+      return (success: false, error: _noInternetMsg);
+    }
+
+    try {
+      final signInRes = await http
+          .post(
+            Uri.parse('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$_firebaseApiKey'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'email': email,
+              'password': currentPassword,
+              'returnSecureToken': true,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+
+      final signInData = jsonDecode(signInRes.body) as Map<String, dynamic>;
+      if (signInRes.statusCode != 200) {
+        final errMsg = (signInData['error']?['message'] ?? '').toString();
+        if (errMsg.contains('INVALID_PASSWORD') || errMsg.contains('INVALID_LOGIN_CREDENTIALS')) {
+          return (success: false, error: 'Current password is incorrect.');
+        }
+        return (success: false, error: _friendlyAuthError(errMsg));
+      }
+
+      final freshToken = signInData['idToken']?.toString();
+      if (freshToken == null || freshToken.isEmpty) {
+        return (success: false, error: 'Could not verify current session.');
+      }
+
+      final updateRes = await http
+          .post(
+            Uri.parse('https://identitytoolkit.googleapis.com/v1/accounts:update?key=$_firebaseApiKey'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'idToken': freshToken,
+              'password': newPassword,
+              'returnSecureToken': true,
+            }),
+          )
+          .timeout(const Duration(seconds: 10));
+
+      final updateData = jsonDecode(updateRes.body) as Map<String, dynamic>;
+      if (updateRes.statusCode != 200) {
+        final errMsg = (updateData['error']?['message'] ?? '').toString();
+        return (success: false, error: _friendlyAuthError(errMsg));
+      }
+
+      final nextToken = updateData['idToken']?.toString();
+      final nextRefresh = updateData['refreshToken']?.toString();
+      if (nextToken != null && nextToken.isNotEmpty) {
+        _cachedIdToken = nextToken;
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_idTokenKey, nextToken);
+        if (nextRefresh != null && nextRefresh.isNotEmpty) {
+          await prefs.setString(_refreshTokenKey, nextRefresh);
+        }
+      }
+      return (success: true, error: null);
     } catch (e) {
       return (success: false, error: _friendlyAuthError(e));
     }

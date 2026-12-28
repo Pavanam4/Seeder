@@ -190,6 +190,31 @@ class MainActivity : AudioServiceActivity() {
                             result.error("INVALID_URL", "URL is empty", null)
                         }
                     }
+                    "openEmailApp" -> {
+                        try {
+                            val intent = Intent.makeMainSelectorActivity(
+                                Intent.ACTION_MAIN,
+                                Intent.CATEGORY_APP_EMAIL
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            try {
+                                val fallback = Intent(Intent.ACTION_MAIN).apply {
+                                    addCategory(Intent.CATEGORY_APP_EMAIL)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(Intent.createChooser(fallback, "Open email app").apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                })
+                                result.success(true)
+                            } catch (e2: Exception) {
+                                result.error("NO_EMAIL_APP", e2.message, null)
+                            }
+                        }
+                    }
                     "showNotification" -> {
                         val id = call.argument<Int>("id") ?: 5001
                         val title = call.argument<String>("title") ?: "Seeder"
