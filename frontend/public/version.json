@@ -1,7 +1,7 @@
 {
-  "version": "1.7.7",
-  "buildNumber": 19,
+  "version": "1.7.8",
+  "buildNumber": 20,
   "sizeMB": "80.9 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Fixed live seasonal theme toggle (Admin -> Mobile) via Firebase Realtime Database."
+  "notes": "Minimalistic Forgot Password, Email-Sent UI, and in-app Change Password."
 }
