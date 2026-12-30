@@ -6,11 +6,11 @@ import '../models/track.dart';
 import '../services/music_service.dart';
 import '../services/audio_player_handler.dart';
 import '../services/cloud_sync_service.dart';
+import '../services/earbuds_service.dart';
 import '../services/seasonal_theme_service.dart';
 import '../services/storage_service.dart';
 import '../services/update_service.dart';
 import '../widgets/add_to_playlist_sheet.dart';
-import '../widgets/christmas_gift_overlay.dart';
 import '../widgets/christmas_theme_widgets.dart';
 import '../widgets/connect_devices_sheet.dart';
 import '../widgets/home_in_app_widgets.dart';
@@ -86,6 +86,14 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _onScroll() {
+    if (_scrollController.hasClients) {
+      final pixels = _scrollController.position.pixels;
+      if (pixels > 28) {
+        EarbudsService().setTopBannerVisible(false);
+      } else if (pixels <= 14) {
+        EarbudsService().setTopBannerVisible(true);
+      }
+    }
     if (_isPodcastMode || _isLoadingMore) return;
     if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 360) {
       _loadMoreRecommendations();
@@ -371,21 +379,6 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                         const ConnectDevicesButton(),
-                        ValueListenableBuilder<bool>(
-                          valueListenable: SeasonalThemeService().christmasActiveNotifier,
-                          builder: (_, xmasActive, __) {
-                            if (!xmasActive) return const SizedBox.shrink();
-                            return Padding(
-                              padding: const EdgeInsets.only(left: 8),
-                              child: ChristmasGiftHeaderButton(
-                                onTap: () => showChristmasGiftUnboxingModal(
-                                  context,
-                                  widget.audioHandler,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
                       ],
                     ),
                   ),

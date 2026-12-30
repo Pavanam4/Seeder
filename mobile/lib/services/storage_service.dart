@@ -272,6 +272,32 @@ class StorageService {
     await savePlaylists(list);
   }
 
+  Future<void> reorderPlaylists(int oldIndex, int newIndex) async {
+    final current = playlistsNotifier.value.isNotEmpty
+        ? playlistsNotifier.value
+        : await getPlaylists();
+    final list = List<Playlist>.from(current);
+    if (oldIndex < 0 || oldIndex >= list.length) return;
+    if (newIndex < 0 || newIndex >= list.length || oldIndex == newIndex) return;
+    final moved = list.removeAt(oldIndex);
+    list.insert(newIndex, moved);
+    await savePlaylists(list);
+  }
+
+  Future<void> movePlaylistToEdge(String playlistId, {required bool toTop}) async {
+    final current = playlistsNotifier.value.isNotEmpty
+        ? playlistsNotifier.value
+        : await getPlaylists();
+    final list = List<Playlist>.from(current);
+    final idx = list.indexWhere((p) => p.id == playlistId);
+    if (idx == -1) return;
+    final targetIdx = toTop ? 0 : list.length - 1;
+    if (idx == targetIdx) return;
+    final moved = list.removeAt(idx);
+    list.insert(targetIdx, moved);
+    await savePlaylists(list);
+  }
+
   Future<void> removeTrackFromPlaylist(String playlistId, String trackId) async {
     final current = playlistsNotifier.value.isNotEmpty
         ? playlistsNotifier.value

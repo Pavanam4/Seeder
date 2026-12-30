@@ -11,7 +11,7 @@ import '../theme/app_theme.dart';
 import 'devices_screen.dart';
 import 'logout_key_screen.dart';
 
-/// Sleek minimal User Security Vault (opened only after password / security-key gate).
+/// User Security Vault styled consistently with SettingsScreen.
 class UserSecurityScreen extends StatefulWidget {
   const UserSecurityScreen({super.key});
 
@@ -20,6 +20,10 @@ class UserSecurityScreen extends StatefulWidget {
 }
 
 class _UserSecurityScreenState extends State<UserSecurityScreen> {
+  static const Color _bgDark = Color(0xFF0B0B0D);
+  static const Color _sheetBg = Color(0xFF19191B);
+  static const Color _sheetPopupBg = Color(0xFF1E1E22);
+
   final CloudSyncService _cloudSync = CloudSyncService();
   final MusicDataBackupService _backup = MusicDataBackupService();
   final DeviceSessionService _deviceSession = DeviceSessionService();
@@ -64,15 +68,15 @@ class _UserSecurityScreenState extends State<UserSecurityScreen> {
       showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
-          backgroundColor: const Color(0xFF141316),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          backgroundColor: _sheetPopupBg,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
           title: const Row(
             children: [
-              Icon(Icons.check_circle_rounded, color: Color(0xFF4ADE80), size: 22),
+              Icon(Icons.check_circle_rounded, color: AppTheme.accent, size: 22),
               SizedBox(width: 10),
               Text(
                 'Export Complete',
-                style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800),
+                style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700),
               ),
             ],
           ),
@@ -80,7 +84,7 @@ class _UserSecurityScreenState extends State<UserSecurityScreen> {
             'Saved to ${result.path} and copied to clipboard.\n\n'
             '${result.summary.playlistsCount} playlists • ${result.summary.likedCount} likes • '
             '${result.summary.recentCount} played • ${result.summary.artistWeightsCount} artist weights',
-            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13, height: 1.45),
+            style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.45),
           ),
           actions: [
             TextButton(
@@ -113,13 +117,13 @@ class _UserSecurityScreenState extends State<UserSecurityScreen> {
     if (_busyImport) return;
     final choice = await showModalBottomSheet<String>(
       context: context,
-      backgroundColor: const Color(0xFF141316),
+      backgroundColor: _sheetPopupBg,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
       ),
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+          padding: const EdgeInsets.only(top: 10, bottom: 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -131,30 +135,29 @@ class _UserSecurityScreenState extends State<UserSecurityScreen> {
                   margin: const EdgeInsets.only(bottom: 14),
                   decoration: BoxDecoration(
                     color: Colors.white24,
-                    borderRadius: BorderRadius.circular(99),
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
               ),
-              const Text(
-                'Migrate or Restore Music Data',
-                style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w800),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 10),
+                child: Text(
+                  'Migrate or Restore Music Data',
+                  style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w700),
+                ),
               ),
-              const SizedBox(height: 14),
               ListTile(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                tileColor: Colors.white.withValues(alpha: 0.05),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 20),
                 leading: const Icon(Icons.folder_open_rounded, color: AppTheme.accent),
-                title: const Text('Choose .json File', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                subtitle: const Text('Pick exported file from Downloads', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                title: const Text('Choose .json File', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                subtitle: const Text('Pick exported file from Downloads', style: TextStyle(color: Colors.white54, fontSize: 12)),
                 onTap: () => Navigator.of(ctx).pop('file'),
               ),
-              const SizedBox(height: 10),
               ListTile(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                tileColor: Colors.white.withValues(alpha: 0.05),
-                leading: const Icon(Icons.paste_rounded, color: Color(0xFF4ADE80)),
-                title: const Text('Paste Backup Text', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
-                subtitle: const Text('Restore directly from clipboard JSON', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                leading: const Icon(Icons.paste_rounded, color: Colors.white70),
+                title: const Text('Paste Backup Text', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+                subtitle: const Text('Restore directly from clipboard JSON', style: TextStyle(color: Colors.white54, fontSize: 12)),
                 onTap: () => Navigator.of(ctx).pop('paste'),
               ),
             ],
@@ -204,25 +207,25 @@ class _UserSecurityScreenState extends State<UserSecurityScreen> {
     final res = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF141316),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Text('Paste Backup JSON', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+        backgroundColor: _sheetPopupBg,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text('Paste Backup JSON', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
         content: TextField(
           controller: controller,
           maxLines: 6,
           style: const TextStyle(color: Colors.white, fontSize: 12),
           decoration: InputDecoration(
             hintText: '{"app": "Seeder.play", ...}',
-            hintStyle: const TextStyle(color: AppTheme.textMuted),
+            hintStyle: const TextStyle(color: Colors.white38),
             filled: true,
             fillColor: Colors.black26,
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(null),
-            child: const Text('Cancel', style: TextStyle(color: AppTheme.textSecondary)),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white54)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accent, foregroundColor: Colors.black),
@@ -240,9 +243,9 @@ class _UserSecurityScreenState extends State<UserSecurityScreen> {
     return showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF141316),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Text('Import Backup', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
+        backgroundColor: _sheetPopupBg,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text('Import Backup', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 17)),
         content: Text(
           'Source: ${preview.sourceName}\n'
           'Language: ${preview.language}\n\n'
@@ -250,12 +253,12 @@ class _UserSecurityScreenState extends State<UserSecurityScreen> {
           '• ${preview.likedCount} liked songs\n'
           '• ${preview.recentCount} played tracks\n'
           '• ${preview.searchesCount} search seeds & ${preview.artistWeightsCount} artist weights',
-          style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13, height: 1.45),
+          style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.45),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(null),
-            child: const Text('Cancel', style: TextStyle(color: AppTheme.textMuted)),
+            child: const Text('Cancel', style: TextStyle(color: Colors.white38)),
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop('replace'),
@@ -306,9 +309,7 @@ class _UserSecurityScreenState extends State<UserSecurityScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          enable ? 'Account guard enabled.' : 'Account guard turned off.',
-        ),
+        content: Text(enable ? 'Account guard enabled.' : 'Account guard turned off.'),
       ),
     );
   }
@@ -317,383 +318,289 @@ class _UserSecurityScreenState extends State<UserSecurityScreen> {
   Widget build(BuildContext context) {
     final user = _cloudSync.userNotifier.value;
     final summary = _liveSummary;
+    final backupLine = summary != null
+        ? '${summary.playlistsCount} playlists · ${summary.likedCount} likes · ${summary.recentCount} played'
+        : 'Protected vault & music backup';
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A0C),
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        title: const Text(
-          'User Security',
-          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Colors.white),
+      backgroundColor: _bgDark,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Top dark header matching SettingsScreen structure
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 16, 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => Navigator.of(context).pop(),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+                          child: Icon(
+                            Icons.arrow_back_ios_new_rounded,
+                            color: Colors.white70,
+                            size: 19,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Unlocked',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.white54,
+                            ),
+                          ),
+                          SizedBox(width: 6),
+                          Icon(Icons.lock_open_rounded, size: 16, color: AppTheme.accent),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const CircleAvatar(
+                    radius: 28,
+                    backgroundColor: Color(0xFF262629),
+                    child: Icon(Icons.shield_outlined, size: 26, color: Colors.white70),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    user?.displayName ?? 'Security Vault',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                      letterSpacing: -0.3,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    backupLine,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, color: Colors.white54),
+                  ),
+                ],
+              ),
+            ),
+
+            // Main rounded dark sheet matching SettingsScreen
+            Expanded(
+              child: Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: _sheetBg,
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                  border: Border(
+                    top: BorderSide(color: Colors.white.withValues(alpha: 0.06), width: 0.8),
+                  ),
+                ),
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                  child: SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    padding: EdgeInsets.only(
+                      top: 8,
+                      bottom: MediaQuery.of(context).padding.bottom + 24,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const _VaultSectionLabel('Music Backup & Migrate'),
+                        _VaultActionRow(
+                          icon: Icons.upload_file_outlined,
+                          title: 'Export Music Data',
+                          valueText: _busyExport ? 'Exporting...' : 'Save JSON',
+                          onTap: _busyExport ? () {} : _exportData,
+                        ),
+                        const _VaultDivider(),
+                        _VaultActionRow(
+                          icon: Icons.move_to_inbox_outlined,
+                          title: 'Import / Restore Data',
+                          valueText: _busyImport ? 'Importing...' : 'File or JSON',
+                          onTap: _busyImport ? () {} : _startImportFlow,
+                        ),
+                        const _VaultDivider(),
+                        _VaultActionRow(
+                          icon: Icons.copy_all_outlined,
+                          title: 'Copy Backup Text',
+                          onTap: _copyExportJsonOnly,
+                        ),
+
+                        const SizedBox(height: 14),
+                        const _VaultSectionLabel('Security & Sessions'),
+                        _VaultActionRow(
+                          icon: Icons.password_rounded,
+                          title: _hasLogoutKey ? 'Change Security Key' : 'Set Security Key',
+                          valueText: _hasLogoutKey ? 'Active' : 'Not set',
+                          valueColor: _hasLogoutKey ? AppTheme.accent : null,
+                          onTap: _changeLogoutKey,
+                        ),
+                        const _VaultDivider(),
+                        _VaultToggleRow(
+                          icon: Icons.phonelink_lock_rounded,
+                          title: 'Keep Account After Reset',
+                          subtitle: 'Auto-restore after Clear Data',
+                          value: _deviceBindingActive,
+                          onChanged: user == null ? null : _toggleDeviceBinding,
+                        ),
+                        const _VaultDivider(),
+                        ValueListenableBuilder<bool>(
+                          valueListenable: _settings.smartNotificationsNotifier,
+                          builder: (_, enabled, __) => _VaultToggleRow(
+                            icon: Icons.notifications_none_rounded,
+                            title: 'Smart Music Alerts',
+                            subtitle: 'Max 1 pick/day, quiet at night',
+                            value: enabled,
+                            onChanged: (v) => _settings.setSmartNotifications(v),
+                          ),
+                        ),
+                        const _VaultDivider(),
+                        _VaultActionRow(
+                          icon: Icons.devices_rounded,
+                          title: 'Active Devices',
+                          valueText: 'Manage',
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const DevicesScreen()),
+                          ),
+                        ),
+                        const _VaultDivider(),
+                        _VaultActionRow(
+                          icon: Icons.cleaning_services_outlined,
+                          title: 'Clear Search History',
+                          onTap: () async {
+                            final messenger = ScaffoldMessenger.of(context);
+                            await StorageService().saveRecentSearchesList(const []);
+                            MusicService().clearStreamCache();
+                            await _loadVaultStatus();
+                            if (!mounted) return;
+                            messenger.showSnackBar(
+                              const SnackBar(content: Text('Search history & cache cleared.')),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
-        iconTheme: const IconThemeData(color: Colors.white),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 6, 18, 36),
-        children: [
-          // Clean Identity Pill Header
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            decoration: BoxDecoration(
-              color: const Color(0xFF141316),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: AppTheme.accent.withValues(alpha: 0.15),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(Icons.verified_user_rounded, color: AppTheme.accent, size: 22),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        user?.displayName ?? 'Guest Mode',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w800),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        user?.email ?? (user != null ? 'Signed In' : 'Not signed in'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
-                      ),
-                    ],
-                  ),
-                ),
-                const Icon(Icons.lock_open_rounded, color: AppTheme.accent, size: 18),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 20),
-          const _SectionHeader('Account & Protection'),
-          const Row(
-            children: [
-              Expanded(
-                child: _SpecCard(
-                  icon: Icons.cloud_done_rounded,
-                  title: 'Library Sync',
-                  value: 'Connected',
-                  caption: 'Saved to account',
-                ),
-              ),
-              SizedBox(width: 10),
-              Expanded(
-                child: _SpecCard(
-                  icon: Icons.verified_user_rounded,
-                  title: 'Privacy',
-                  value: 'Protected',
-                  caption: 'Private sign-in',
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _SpecCard(
-                  icon: Icons.key_rounded,
-                  title: 'Security Key',
-                  value: _hasLogoutKey ? 'Active' : 'Not Set',
-                  caption: _hasLogoutKey ? 'Sign-out lock active' : 'Tap below to set',
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _SpecCard(
-                  icon: Icons.smartphone_rounded,
-                  title: 'Device Guard',
-                  value: _deviceBindingActive ? 'Active' : 'Standard',
-                  caption: _deviceBindingActive ? 'Stays signed in' : 'Tap below to enable',
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 22),
-          const _SectionHeader('Music Backup & Restore'),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: const Color(0xFF141316),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (summary != null)
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      _CountChip('${summary.playlistsCount} Playlists'),
-                      _CountChip('${summary.likedCount} Likes'),
-                      _CountChip('${summary.recentCount} History'),
-                      _CountChip('${summary.artistWeightsCount + summary.searchesCount} Taste Picks'),
-                    ],
-                  )
-                else
-                  const Text(
-                    'Loading music backup summary...',
-                    style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
-                  ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.accent,
-                          foregroundColor: Colors.black,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                          shape: const StadiumBorder(),
-                        ),
-                        icon: _busyExport
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
-                              )
-                            : const Icon(Icons.upload_file_rounded, size: 18),
-                        label: const Text('Export Data', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                        onPressed: _busyExport ? null : _exportData,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF1F1D22),
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                          shape: const StadiumBorder(),
-                        ),
-                        icon: _busyImport
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.accent),
-                              )
-                            : const Icon(Icons.move_to_inbox_rounded, size: 18, color: Color(0xFF4ADE80)),
-                        label: const Text('Import / Migrate', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                        onPressed: _busyImport ? null : _startImportFlow,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: GestureDetector(
-                    onTap: _copyExportJsonOnly,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-                      child: Text(
-                        'Copy backup text',
-                        style: TextStyle(color: AppTheme.textMuted, fontSize: 11.5, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 22),
-          const _SectionHeader('Security Settings'),
-          _ControlTile(
-            icon: Icons.password_rounded,
-            title: _hasLogoutKey ? 'Change Security Key' : 'Set Security Key',
-            subtitle: 'Protects sign-out & vault access',
-            onTap: _changeLogoutKey,
-          ),
-          _SwitchTile(
-            icon: Icons.phonelink_lock_rounded,
-            title: 'Keep Account After Reset',
-            subtitle: 'Auto-restore account after Clear Data',
-            value: _deviceBindingActive,
-            onChanged: user == null ? null : _toggleDeviceBinding,
-          ),
-          ValueListenableBuilder<bool>(
-            valueListenable: _settings.smartNotificationsNotifier,
-            builder: (_, enabled, __) => _SwitchTile(
-              icon: Icons.notifications_paused_rounded,
-              title: 'Smart Music Alerts',
-              subtitle: 'Max 1 pick/day, quiet at night',
-              value: enabled,
-              onChanged: (v) => _settings.setSmartNotifications(v),
-            ),
-          ),
-          _ControlTile(
-            icon: Icons.devices_rounded,
-            title: 'Active Devices',
-            subtitle: 'Manage phones & web sessions',
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const DevicesScreen()),
-            ),
-          ),
-          _ControlTile(
-            icon: Icons.cleaning_services_rounded,
-            title: 'Clear Search History',
-            subtitle: 'Reset saved searches on this device',
-            onTap: () async {
-              await StorageService().saveRecentSearchesList(const []);
-              MusicService().clearStreamCache();
-              await _loadVaultStatus();
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Search history & cache cleared.')),
-              );
-            },
-          ),
-        ],
       ),
     );
   }
 }
 
-class _SectionHeader extends StatelessWidget {
-  final String title;
-  const _SectionHeader(this.title);
+class _VaultSectionLabel extends StatelessWidget {
+  final String text;
+  const _VaultSectionLabel(this.text);
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
       child: Text(
-        title.toUpperCase(),
+        text.toUpperCase(),
         style: const TextStyle(
           fontSize: 11,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 1.2,
-          color: AppTheme.textMuted,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.8,
+          color: Colors.white38,
         ),
       ),
     );
   }
 }
 
-class _SpecCard extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String value;
-  final String caption;
-
-  const _SpecCard({
-    required this.icon,
-    required this.title,
-    required this.value,
-    required this.caption,
-  });
+class _VaultDivider extends StatelessWidget {
+  const _VaultDivider();
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF141316),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: AppTheme.accent, size: 19),
-          const SizedBox(height: 10),
-          Text(title, style: const TextStyle(color: AppTheme.textMuted, fontSize: 11, fontWeight: FontWeight.w600)),
-          const SizedBox(height: 2),
-          Text(value, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 1),
-          Text(
-            caption,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11),
-          ),
-        ],
-      ),
+    return Divider(
+      height: 0.6,
+      thickness: 0.6,
+      indent: 20,
+      endIndent: 20,
+      color: Colors.white.withValues(alpha: 0.08),
     );
   }
 }
 
-class _CountChip extends StatelessWidget {
-  final String text;
-  const _CountChip(this.text);
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(99),
-      ),
-      child: Text(
-        text,
-        style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11.5, fontWeight: FontWeight.w700),
-      ),
-    );
-  }
-}
-
-class _ControlTile extends StatelessWidget {
+class _VaultActionRow extends StatelessWidget {
   final IconData icon;
   final String title;
-  final String subtitle;
+  final String? valueText;
+  final Color? valueColor;
   final VoidCallback onTap;
 
-  const _ControlTile({
+  const _VaultActionRow({
     required this.icon,
     required this.title,
-    required this.subtitle,
+    this.valueText,
+    this.valueColor,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFF141316),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-        leading: Icon(icon, color: AppTheme.accent, size: 21),
-        title: Text(title, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
-        subtitle: Text(subtitle, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
-        trailing: const Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
-        onTap: onTap,
+    return InkWell(
+      onTap: onTap,
+      splashColor: Colors.white10,
+      highlightColor: Colors.white.withValues(alpha: 0.04),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+        child: Row(
+          children: [
+            Icon(icon, color: Colors.white70, size: 21),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            if (valueText != null)
+              Text(
+                valueText!,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: valueColor ?? Colors.white54,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 }
 
-class _SwitchTile extends StatelessWidget {
+class _VaultToggleRow extends StatelessWidget {
   final IconData icon;
   final String title;
   final String subtitle;
   final bool value;
   final ValueChanged<bool>? onChanged;
 
-  const _SwitchTile({
+  const _VaultToggleRow({
     required this.icon,
     required this.title,
     required this.subtitle,
@@ -703,22 +610,49 @@ class _SwitchTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFF141316),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      child: SwitchListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-        secondary: Icon(icon, color: AppTheme.accent, size: 21),
-        title: Text(title, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
-        subtitle: Text(subtitle, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
-        activeThumbColor: Colors.white,
-        activeTrackColor: AppTheme.accent,
-        value: value,
-        onChanged: onChanged,
+    return InkWell(
+      onTap: onChanged == null ? null : () => onChanged!(!value),
+      splashColor: Colors.white10,
+      highlightColor: Colors.white.withValues(alpha: 0.04),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        child: Row(
+          children: [
+            Icon(icon, color: Colors.white70, size: 21),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(fontSize: 12.5, color: Colors.white54),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Switch(
+              value: value,
+              onChanged: onChanged,
+              activeThumbColor: Colors.white,
+              activeTrackColor: AppTheme.accent,
+              inactiveThumbColor: Colors.white,
+              inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
+              trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -33,9 +33,11 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
             valueListenable: _updates.totalBytesNotifier,
             builder: (_, totalBytes, __) {
               final dlMb = (dlBytes / (1024 * 1024)).toStringAsFixed(1);
+              final effLabel = _updates.effectiveSizeLabelNotifier.value;
+              final fallbackLabel = effLabel.isNotEmpty ? effLabel : update.sizeLabel;
               final totalMb = totalBytes > 0
                   ? (totalBytes / (1024 * 1024)).toStringAsFixed(1)
-                  : update.sizeLabel.replaceAll(' MB', '');
+                  : fallbackLabel.replaceAll(' MB', '');
               final pct = (progress * 100).round();
 
               if (dlState == UpdateDownloadState.downloading) {
@@ -190,22 +192,28 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
                 );
               }
 
-              return SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: const Color(0xFF141316),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: const StadiumBorder(),
-                  ),
-                  icon: const Icon(Icons.download_rounded),
-                  label: Text(
-                    'Get Update (v${update.version}${update.sizeLabel.isNotEmpty ? ' • ${update.sizeLabel}' : ''})',
-                    style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
-                  ),
-                  onPressed: () => _updates.downloadAndInstallUpdate(update),
-                ),
+              return ValueListenableBuilder<String>(
+                valueListenable: _updates.effectiveSizeLabelNotifier,
+                builder: (_, resolvedSize, __) {
+                  final shownSize = resolvedSize.isNotEmpty ? resolvedSize : update.sizeLabel;
+                  return SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF141316),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: const StadiumBorder(),
+                      ),
+                      icon: const Icon(Icons.download_rounded),
+                      label: Text(
+                        'Get Update (v${update.version}${shownSize.isNotEmpty ? ' • $shownSize' : ''})',
+                        style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                      ),
+                      onPressed: () => _updates.downloadAndInstallUpdate(update),
+                    ),
+                  );
+                },
               );
             },
           ),
@@ -290,12 +298,20 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
                                 ),
                               ),
                               const SizedBox(height: 3),
-                              Text(
-                                'Installed: v${UpdateService.currentVersion} (build ${UpdateService.currentBuildNumber})${update != null && update.sizeLabel.isNotEmpty ? ' • Size: ${update.sizeLabel}' : ''}',
-                                style: const TextStyle(
-                                  fontSize: 12.5,
-                                  color: AppTheme.textSecondary,
-                                ),
+                              ValueListenableBuilder<String>(
+                                valueListenable: _updates.effectiveSizeLabelNotifier,
+                                builder: (_, effSize, __) {
+                                  final shownSize = effSize.isNotEmpty
+                                      ? effSize
+                                      : (update?.sizeLabel ?? '');
+                                  return Text(
+                                    'Installed: v${UpdateService.currentVersion} (build ${UpdateService.currentBuildNumber})${update != null && shownSize.isNotEmpty ? ' • Update size: $shownSize' : ''}',
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      color: AppTheme.textSecondary,
+                                    ),
+                                  );
+                                },
                               ),
                             ],
                           ),

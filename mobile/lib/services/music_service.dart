@@ -14,6 +14,9 @@ class MusicService {
   final yt.YoutubeExplode _ytExplode = yt.YoutubeExplode();
   final Map<String, ({List<Uri> urls, DateTime cachedAt})> _streamCache = {};
   final Map<String, Future<List<Uri>>> _inFlightStreams = {};
+  final Map<String, ({List<({Uri videoUrl, Uri? audioUrl})> list, DateTime cachedAt})>
+      _videoCandidateCache = {};
+  final Map<String, Future<List<({Uri videoUrl, Uri? audioUrl})>>> _inFlightVideo = {};
 
   static const List<String> _invidiousHosts = [
     'https://yt.chocolatemoo53.com',
@@ -1353,9 +1356,43 @@ class MusicService {
     return results.isNotEmpty ? results : null;
   }
 
+  /// Pre-warms integrated video candidate URLs quietly in the background so switching
+  /// to Video mode in NowPlayingTheater starts playing almost immediately.
+  void prefetchIntegratedVideo(String videoId, {String? fallbackQuery}) {
+    if (videoId.isEmpty) return;
+    getIntegratedVideoCandidates(videoId, fallbackQuery: fallbackQuery)
+        .catchError((_) => const <({Uri videoUrl, Uri? audioUrl})>[]);
+  }
+
   /// Extracts ranked native playable video + audio URL candidates for Seeder's
-  /// integrated Media3 ExoPlayer (races all sources in parallel with _raceForFirst).
+  /// integrated Media3 ExoPlayer (cached for 20m & races all sources in parallel).
   Future<List<({Uri videoUrl, Uri? audioUrl})>> getIntegratedVideoCandidates(
+    String videoId, {
+    String? fallbackQuery,
+  }) async {
+    final cacheKey = '$videoId|${fallbackQuery ?? ''}';
+    final cached = _videoCandidateCache[cacheKey];
+    if (cached != null && DateTime.now().difference(cached.cachedAt).inMinutes < 20) {
+      return cached.list;
+    }
+    final existing = _inFlightVideo[cacheKey];
+    if (existing != null) return existing;
+
+    final task = _resolveIntegratedVideoCandidates(videoId, fallbackQuery: fallbackQuery).then((res) {
+      if (res.isNotEmpty) {
+        _videoCandidateCache[cacheKey] = (list: res, cachedAt: DateTime.now());
+      }
+      _inFlightVideo.remove(cacheKey);
+      return res;
+    }).catchError((_) {
+      _inFlightVideo.remove(cacheKey);
+      return const <({Uri videoUrl, Uri? audioUrl})>[];
+    });
+    _inFlightVideo[cacheKey] = task;
+    return task;
+  }
+
+  Future<List<({Uri videoUrl, Uri? audioUrl})>> _resolveIntegratedVideoCandidates(
     String videoId, {
     String? fallbackQuery,
   }) async {
@@ -1368,7 +1405,7 @@ class MusicService {
         try {
           final manifest = await _ytExplode.videos.streamsClient
               .getManifest(targetId, ytClients: [client], requireWatchPage: false)
-              .timeout(const Duration(seconds: 7));
+              .timeout(const Duration(seconds: 4));
           final out = <({Uri videoUrl, Uri? audioUrl})>[];
 
           // 1. Progressive muxed MP4 FIRST (single HTTP connection, audio+video together)

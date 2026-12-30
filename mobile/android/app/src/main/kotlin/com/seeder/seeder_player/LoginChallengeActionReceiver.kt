@@ -27,7 +27,8 @@ class LoginChallengeActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         if (action != ACTION_APPROVE && action != ACTION_DENY) return
-        val docId = intent.getStringExtra(EXTRA_DOC_ID) ?: return
+        val docId = intent.getStringExtra(EXTRA_DOC_ID)?.trim() ?: return
+        if (!docId.matches(Regex("^[A-Za-z0-9_-]{4,128}$"))) return
         val notifId = intent.getIntExtra(EXTRA_NOTIF_ID, SeederBackgroundCheckService.SECURITY_NOTIF_ID)
         val approve = action == ACTION_APPROVE
 

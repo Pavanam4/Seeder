@@ -15,7 +15,6 @@ class ChristmasAppLoadingScreen extends StatefulWidget {
 
 class _ChristmasAppLoadingScreenState extends State<ChristmasAppLoadingScreen>
     with TickerProviderStateMixin {
-  late final AnimationController _spinCtrl;
   late final AnimationController _snowCtrl;
   late final AnimationController _fadeInCtrl;
   late final List<_SplashFlake> _flakes;
@@ -23,11 +22,6 @@ class _ChristmasAppLoadingScreenState extends State<ChristmasAppLoadingScreen>
   @override
   void initState() {
     super.initState();
-    _spinCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 7),
-    )..repeat();
-
     _snowCtrl = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 6),
@@ -54,7 +48,6 @@ class _ChristmasAppLoadingScreenState extends State<ChristmasAppLoadingScreen>
 
   @override
   void dispose() {
-    _spinCtrl.dispose();
     _snowCtrl.dispose();
     _fadeInCtrl.dispose();
     super.dispose();
@@ -63,7 +56,7 @@ class _ChristmasAppLoadingScreenState extends State<ChristmasAppLoadingScreen>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A0C),
+      backgroundColor: const Color(0xFF08080B),
       body: ValueListenableBuilder<bool>(
         valueListenable: SeasonalThemeService().christmasActiveNotifier,
         builder: (_, isChristmas, __) {
@@ -90,49 +83,26 @@ class _ChristmasAppLoadingScreenState extends State<ChristmasAppLoadingScreen>
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (isChristmas) ...[
-                        SizedBox(
-                          width: 196,
-                          height: 196,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              RotationTransition(
-                                turns: _spinCtrl,
-                                child: Image.asset(
-                                  'assets/christmas/christmas_loading_wreath.png',
-                                  width: 196,
-                                  height: 196,
-                                  fit: BoxFit.contain,
-                                ),
-                              ),
-                              // Stationary centered golden Seeder mark on vinyl label
-                              Container(
-                                width: 44,
-                                height: 44,
-                                decoration: const BoxDecoration(
-                                  color: Color(0xFF141316),
-                                  shape: BoxShape.circle,
-                                ),
-                                padding: const EdgeInsets.all(9),
-                                child: Image.asset(
-                                  'assets/branding/seeder_mark.png',
-                                  fit: BoxFit.contain,
-                                ),
-                              ),
-                            ],
+                      if (isChristmas)
+                        const SizedBox(
+                          width: 230,
+                          child: AspectRatio(
+                            aspectRatio: 380 / 274,
+                            child: Image(
+                              image: AssetImage('assets/newyear/champagne_cheers.webp'),
+                              fit: BoxFit.contain,
+                              gaplessPlayback: true,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 22),
-                      ] else ...[
+                        )
+                      else
                         Image.asset(
                           'assets/branding/seeder_mark.png',
-                          width: 58,
-                          height: 58,
+                          width: 78,
+                          height: 78,
                           fit: BoxFit.contain,
                         ),
-                        const SizedBox(height: 18),
-                      ],
+                      const SizedBox(height: 18),
 
                       const Text(
                         'Seeder',

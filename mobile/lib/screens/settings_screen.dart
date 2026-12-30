@@ -3,10 +3,12 @@ import '../services/app_settings_service.dart';
 import '../services/christmas_gift_service.dart';
 import '../services/cloud_sync_service.dart';
 import '../services/download_service.dart';
+import '../services/earbuds_service.dart';
 import '../services/music_service.dart';
 import '../services/seasonal_theme_service.dart';
 import '../services/update_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/earbuds_status_banner.dart';
 import 'login_screen.dart';
 import 'logout_key_screen.dart';
 import 'updates_screen.dart';
@@ -20,11 +22,16 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  static const Color _bgDark = Color(0xFF0B0B0D);
+  static const Color _sheetBg = Color(0xFF19191B);
+  static const Color _sheetPopupBg = Color(0xFF1E1E22);
+  static const Color _accentYellow = AppTheme.accent;
+
   final AppSettingsService _settings = AppSettingsService();
   final CloudSyncService _cloudSync = CloudSyncService();
 
   static const _languages = [
-    ('all', 'All'),
+    ('all', 'All Languages'),
     ('malayalam', 'Malayalam'),
     ('tamil', 'Tamil'),
     ('hindi', 'Hindi'),
@@ -38,113 +45,481 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _settings.init();
   }
 
-  Widget _buildQualityCapsule() {
-    return ValueListenableBuilder<StreamingQuality>(
-      valueListenable: _settings.streamingQualityNotifier,
-      builder: (_, selected, __) => Container(
-        padding: const EdgeInsets.all(5),
-        decoration: BoxDecoration(
-          color: const Color(0xFF141316),
-          borderRadius: BorderRadius.circular(30),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-        ),
-        child: Row(
-          children: StreamingQuality.values.map((q) {
-            final active = selected == q;
-            return Expanded(
-              child: GestureDetector(
-                onTap: () async {
-                  await _settings.setStreamingQuality(q);
-                  MusicService().clearStreamCache();
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 240),
-                  curve: Curves.easeOutCubic,
-                  padding: const EdgeInsets.symmetric(vertical: 11),
+  String _languageDisplayName(String code) {
+    for (final entry in _languages) {
+      if (entry.$1 == code) return entry.$2;
+    }
+    return 'All Languages';
+  }
+
+  Future<void> _showQualitySheet(StreamingQuality current) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _sheetPopupBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.only(top: 10, bottom: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
                   decoration: BoxDecoration(
-                    color: active ? Colors.white : Colors.transparent,
-                    borderRadius: BorderRadius.circular(24),
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
                   ),
-                  child: Text(
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 10),
+                child: Text(
+                  'Streaming Quality',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              ...StreamingQuality.values.map((q) {
+                final selected = q == current;
+                return ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+                  title: Text(
                     _settings.qualityLabel(q),
-                    textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w800,
-                      color: active ? const Color(0xFF141316) : Colors.white.withValues(alpha: 0.65),
+                      fontSize: 15,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: Colors.white,
                     ),
                   ),
-                ),
-              ),
-            );
-          }).toList(),
+                  subtitle: Text(
+                    _settings.qualityDescription(q),
+                    style: const TextStyle(fontSize: 12.5, color: Colors.white54),
+                  ),
+                  trailing: selected
+                      ? const Icon(Icons.check_rounded, color: _accentYellow, size: 22)
+                      : null,
+                  onTap: () async {
+                    Navigator.of(sheetCtx).pop();
+                    await _settings.setStreamingQuality(q);
+                    MusicService().clearStreamCache();
+                  },
+                );
+              }),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildLanguagePills() {
-    return ValueListenableBuilder<String>(
-      valueListenable: _cloudSync.musicLanguageNotifier,
-      builder: (_, selectedLang, __) => Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: _languages.map((lang) {
-          final active = selectedLang == lang.$1;
-          return GestureDetector(
-            onTap: () async {
-              await _cloudSync.saveMusicLanguage(lang.$1);
-              await _cloudSync.markLanguageSelected();
-            },
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                color: active ? Colors.white : const Color(0xFF141316),
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(
-                  color: active ? Colors.white : Colors.white.withValues(alpha: 0.08),
+  Future<void> _showLanguageSheet(String currentLang) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _sheetPopupBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.only(top: 10, bottom: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ),
-              child: Text(
-                lang.$2,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  color: active ? const Color(0xFF141316) : Colors.white.withValues(alpha: 0.72),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 10),
+                child: Text(
+                  'Music & Podcast Language',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
                 ),
               ),
-            ),
-          );
-        }).toList(),
+              ..._languages.map((lang) {
+                final selected = lang.$1 == currentLang;
+                return ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                  title: Text(
+                    lang.$2,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: Colors.white,
+                    ),
+                  ),
+                  trailing: selected
+                      ? const Icon(Icons.check_rounded, color: _accentYellow, size: 22)
+                      : null,
+                  onTap: () async {
+                    Navigator.of(sheetCtx).pop();
+                    await _cloudSync.saveMusicLanguage(lang.$1);
+                    await _cloudSync.markLanguageSelected();
+                  },
+                );
+              }),
+            ],
+          ),
+        ),
       ),
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+  Future<void> _showThemeGiftSheet(SeederThemePreset activePreset) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _sheetPopupBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.only(top: 10, bottom: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, 10),
+                child: Text(
+                  'Holiday Theme Gift',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              ...SeederThemePreset.values.map((preset) {
+                final info = AppTheme.presetColors(preset);
+                final selected = preset == activePreset;
+                return ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                  leading: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(colors: [info.accentLight, info.accent]),
+                    ),
+                  ),
+                  title: Text(
+                    info.name,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: Colors.white,
+                    ),
+                  ),
+                  trailing: selected
+                      ? const Icon(Icons.check_rounded, color: _accentYellow, size: 22)
+                      : null,
+                  onTap: () {
+                    Navigator.of(sheetCtx).pop();
+                    ChristmasGiftService().applyCustomTheme(preset);
+                  },
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-    final audioColumn = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildHeader(BuildContext context, bool isLandscape) {
+    return ValueListenableBuilder<CloudUserProfile?>(
+      valueListenable: _cloudSync.userNotifier,
+      builder: (_, user, __) {
+        final photoUrl = user?.photoUrl;
+        final displayName = (user != null && user.displayName.isNotEmpty)
+            ? user.displayName
+            : 'Guest Listener';
+        final subtitle = user == null
+            ? 'Sign in to sync playlists & history'
+            : ((user.email != null && user.email!.isNotEmpty)
+                ? user.email!
+                : user.provider.toUpperCase());
+
+        return Padding(
+          padding: EdgeInsets.fromLTRB(20, isLandscape ? 6 : 8, 16, isLandscape ? 12 : 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Top bar: back chevron on left, Sign out / Sign in on right (matching reference layout)
+              Row(
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => Navigator.of(context).pop(),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+                      child: Icon(
+                        Icons.arrow_back_ios_new_rounded,
+                        color: Colors.white70,
+                        size: 19,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  if (user == null)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            fullscreenDialog: true,
+                            builder: (routeCtx) => LoginScreen(
+                              showGuestSkip: false,
+                              onSuccess: () {
+                                if (routeCtx.mounted) Navigator.of(routeCtx).pop();
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Sign in',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                                color: Colors.white60,
+                              ),
+                            ),
+                            SizedBox(width: 6),
+                            Icon(Icons.login_rounded, size: 18, color: Colors.white54),
+                          ],
+                        ),
+                      ),
+                    )
+                  else
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () async {
+                        final navigator = Navigator.of(context);
+                        final allowed = await showLogoutKeyPrompt(context, user.id);
+                        if (!allowed || !mounted) return;
+                        await _cloudSync.signOut();
+                        if (mounted) navigator.popUntil((r) => r.isFirst);
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Sign out',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                                color: Colors.white54,
+                              ),
+                            ),
+                            SizedBox(width: 6),
+                            Icon(Icons.logout_rounded, size: 18, color: Colors.white54),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              SizedBox(height: isLandscape ? 8 : 14),
+              // Left-aligned circular avatar + bold name + email
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: isLandscape ? 24 : 30,
+                    backgroundColor: const Color(0xFF262629),
+                    backgroundImage: (photoUrl != null && photoUrl.isNotEmpty)
+                        ? NetworkImage(photoUrl)
+                        : null,
+                    child: (photoUrl == null || photoUrl.isEmpty)
+                        ? Text(
+                            displayName.isNotEmpty ? displayName[0].toUpperCase() : 'S',
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          )
+                        : null,
+                  ),
+                  if (isLandscape) ...[
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildNameRow(displayName, user),
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13, color: Colors.white54),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              if (!isLandscape) ...[
+                const SizedBox(height: 12),
+                _buildNameRow(displayName, user),
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13.5, color: Colors.white54),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildNameRow(String displayName, CloudUserProfile? user) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        const _SectionTitle('Streaming Quality'),
-        _buildQualityCapsule(),
-        const SizedBox(height: 8),
-        ValueListenableBuilder<StreamingQuality>(
-          valueListenable: _settings.streamingQualityNotifier,
-          builder: (_, q, __) => Padding(
-            padding: const EdgeInsets.only(left: 6),
-            child: Text(
-              _settings.qualityDescription(q),
-              style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+        Flexible(
+          child: Text(
+            displayName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 21,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+              letterSpacing: -0.3,
             ),
           ),
         ),
-        const SizedBox(height: 22),
-        const _SectionTitle('Music & Podcast Language'),
-        _buildLanguagePills(),
+        const SizedBox(width: 8),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () async {
+            if (user == null) {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  fullscreenDialog: true,
+                  builder: (routeCtx) => LoginScreen(
+                    showGuestSkip: false,
+                    onSuccess: () {
+                      if (routeCtx.mounted) Navigator.of(routeCtx).pop();
+                    },
+                  ),
+                ),
+              );
+              return;
+            }
+            final navigator = Navigator.of(context);
+            final unlocked = await showSecurityVaultPrompt(context);
+            if (!unlocked || !mounted) return;
+            navigator.push(
+              MaterialPageRoute(builder: (_) => const UserSecurityScreen()),
+            );
+          },
+          child: const Padding(
+            padding: EdgeInsets.all(2),
+            child: Icon(
+              Icons.edit_note_rounded,
+              size: 20,
+              color: Colors.white70,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSheetContent() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ValueListenableBuilder<EarbudsState>(
+          valueListenable: EarbudsService().stateNotifier,
+          builder: (_, buds, __) {
+            if (!buds.connected) return const SizedBox.shrink();
+            final statusText = buds.hasBattery
+                ? '${buds.batteryLevel}%'
+                : (buds.isBluetooth ? 'Bluetooth' : 'Wired');
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const _SheetSectionLabel('Connected Audio'),
+                _SheetActionRow(
+                  icon: buds.isBluetooth ? Icons.earbuds_rounded : Icons.headphones_rounded,
+                  title: buds.rawName.isNotEmpty ? buds.rawName : 'Earbuds',
+                  valueText: statusText,
+                  onTap: () => openEarbudsSettings(context),
+                ),
+                const SizedBox(height: 10),
+              ],
+            );
+          },
+        ),
+        const _SheetSectionLabel('Playback & Storage'),
+        ValueListenableBuilder<StreamingQuality>(
+          valueListenable: _settings.streamingQualityNotifier,
+          builder: (_, quality, __) => _SheetActionRow(
+            icon: Icons.graphic_eq_rounded,
+            title: 'Streaming Quality',
+            valueText: _settings.qualityLabel(quality),
+            onTap: () => _showQualitySheet(quality),
+          ),
+        ),
+        const _SheetDivider(),
+        ValueListenableBuilder<String>(
+          valueListenable: _cloudSync.musicLanguageNotifier,
+          builder: (_, lang, __) => _SheetActionRow(
+            icon: Icons.translate_rounded,
+            title: 'Audio Language',
+            valueText: _languageDisplayName(lang),
+            onTap: () => _showLanguageSheet(lang),
+          ),
+        ),
         ValueListenableBuilder<bool>(
           valueListenable: SeasonalThemeService().christmasActiveNotifier,
           builder: (_, xmasActive, __) {
@@ -153,186 +528,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
               valueListenable: ChristmasGiftService().customThemeUnlockedNotifier,
               builder: (_, unlocked, __) {
                 if (!unlocked) return const SizedBox.shrink();
-            return ValueListenableBuilder<SeederThemePreset>(
-              valueListenable: AppTheme.activePresetNotifier,
-              builder: (_, activePreset, __) => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const SizedBox(height: 22),
-                  Row(
-                    children: [
-                      const _SectionTitle('Theme Gift'),
-                      const Spacer(),
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10, right: 6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: AppTheme.accent.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(99),
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.auto_awesome_rounded, size: 11, color: AppTheme.accent),
-                              SizedBox(width: 4),
-                              Text(
-                                'Holiday Edition',
-                                style: TextStyle(
-                                  color: AppTheme.accent,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ],
-                          ),
+                return ValueListenableBuilder<SeederThemePreset>(
+                  valueListenable: AppTheme.activePresetNotifier,
+                  builder: (_, activePreset, __) {
+                    final info = AppTheme.presetColors(activePreset);
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const _SheetDivider(),
+                        _SheetActionRow(
+                          icon: Icons.palette_outlined,
+                          title: 'Holiday Theme Gift',
+                          valueText: info.name,
+                          dotColor: info.accent,
+                          onTap: () => _showThemeGiftSheet(activePreset),
                         ),
-                      ),
-                    ],
-                  ),
-                  GridView.count(
-                    crossAxisCount: 2,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    childAspectRatio: 1.95,
-                    children: SeederThemePreset.values.map((preset) {
-                      final info = AppTheme.presetColors(preset);
-                      final active = preset == activePreset;
-                      return GestureDetector(
-                        onTap: () => ChristmasGiftService().applyCustomTheme(preset),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 220),
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                info.accent.withValues(alpha: active ? 0.22 : 0.10),
-                                info.background,
-                              ],
-                            ),
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: active
-                                  ? info.accent
-                                  : Colors.white.withValues(alpha: 0.08),
-                              width: active ? 1.5 : 1.0,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 32,
-                                height: 32,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: [info.accentLight, info.accent],
-                                  ),
-                                  boxShadow: active
-                                      ? [
-                                          BoxShadow(
-                                            color: info.accent.withValues(alpha: 0.45),
-                                            blurRadius: 10,
-                                          ),
-                                        ]
-                                      : null,
-                                ),
-                                child: active
-                                    ? const Icon(Icons.check_rounded, size: 17, color: Colors.black)
-                                    : null,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      info.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: active ? Colors.white : AppTheme.textPrimary,
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      active ? 'Applied' : 'Tap to apply',
-                                      style: TextStyle(
-                                        color: active ? info.accentLight : AppTheme.textMuted,
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ],
-              ),
-            );
+                      ],
+                    );
+                  },
+                );
               },
             );
           },
         ),
-        const SizedBox(height: 22),
-        const _SectionTitle('Playback'),
-        ValueListenableBuilder<bool>(
-          valueListenable: _settings.autoPlayNotifier,
-          builder: (_, enabled, __) => _SettingsSwitchCard(
-            icon: Icons.autorenew_rounded,
-            title: 'Auto-play Similar Songs',
-            subtitle: 'Keep playing recommended tracks',
-            value: enabled,
-            onChanged: (v) => _settings.setAutoPlay(v),
-          ),
-        ),
-        ValueListenableBuilder<bool>(
-          valueListenable: _settings.smartNotificationsNotifier,
-          builder: (_, enabled, __) => _SettingsSwitchCard(
-            icon: Icons.notifications_active_rounded,
-            title: 'Smart Music Alerts',
-            subtitle: 'Occasional picks from your searches & taste (no spam)',
-            value: enabled,
-            onChanged: (v) => _settings.setSmartNotifications(v),
-          ),
-        ),
-      ],
-    );
-
-    final systemColumn = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const _SectionTitle('Downloads & Storage'),
-        ValueListenableBuilder<bool>(
-          valueListenable: _settings.wifiOnlyDownloadsNotifier,
-          builder: (_, enabled, __) => _SettingsSwitchCard(
-            icon: Icons.wifi_rounded,
-            title: 'Wi-Fi Only Downloads',
-            subtitle: 'Save mobile data on downloads',
-            value: enabled,
-            onChanged: (v) => _settings.setWifiOnlyDownloads(v),
-          ),
-        ),
+        const _SheetDivider(),
         ValueListenableBuilder(
           valueListenable: DownloadService().downloadedTracksNotifier,
-          builder: (_, tracks, __) => _SettingsActionCard(
-            icon: Icons.download_done_rounded,
+          builder: (_, tracks, __) => _SheetActionRow(
+            icon: Icons.download_for_offline_outlined,
             title: 'Offline Downloads',
-            subtitle: '${tracks.length} song${tracks.length == 1 ? '' : 's'} saved on this device',
+            valueText: '${tracks.length} saved',
             onTap: () {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(content: Text('${tracks.length} offline song(s) in Your Library.')),
@@ -340,10 +565,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             },
           ),
         ),
-        _SettingsActionCard(
-          icon: Icons.cleaning_services_rounded,
+        const _SheetDivider(),
+        _SheetActionRow(
+          icon: Icons.cleaning_services_outlined,
           title: 'Clear Stream Cache',
-          subtitle: 'Refresh stream links if a song lags',
           onTap: () {
             MusicService().clearStreamCache();
             ScaffoldMessenger.of(context).showSnackBar(
@@ -351,27 +576,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
             );
           },
         ),
+        const _SheetDivider(),
         ValueListenableBuilder<AppUpdateInfo?>(
           valueListenable: UpdateService().availableUpdateNotifier,
           builder: (_, update, __) => ValueListenableBuilder<UpdateDownloadState>(
             valueListenable: UpdateService().downloadStateNotifier,
             builder: (_, dlState, __) {
-              String sub = 'Up to date • v${UpdateService.currentVersion}';
+              String valueLabel = 'v${UpdateService.currentVersion}';
+              Color? dotColor;
               if (update != null) {
+                dotColor = _accentYellow;
                 if (dlState == UpdateDownloadState.downloaded) {
-                  sub = 'Downloaded • Ready to install v${update.version}';
-                } else if (dlState == UpdateDownloadState.paused) {
-                  sub = 'Paused download • Tap to resume v${update.version}';
+                  valueLabel = 'Install v${update.version}';
                 } else if (dlState == UpdateDownloadState.downloading) {
-                  sub = 'Downloading v${update.version}...';
+                  valueLabel = 'Downloading...';
+                } else if (dlState == UpdateDownloadState.paused) {
+                  valueLabel = 'Resume v${update.version}';
                 } else {
-                  sub = 'Update available • v${update.version}';
+                  valueLabel = 'Update v${update.version}';
                 }
               }
-              return _SettingsActionCard(
-                icon: Icons.system_update_rounded,
-                title: 'Updates',
-                subtitle: sub,
+              return _SheetActionRow(
+                icon: Icons.info_outline_rounded,
+                title: 'App Updates',
+                valueText: valueLabel,
+                dotColor: dotColor,
                 onTap: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const UpdatesScreen()),
@@ -381,274 +610,390 @@ class _SettingsScreenState extends State<SettingsScreen> {
             },
           ),
         ),
-        const SizedBox(height: 18),
-        const _SectionTitle('Security & Data'),
-        Container(
-          margin: const EdgeInsets.only(bottom: 10),
-          decoration: BoxDecoration(
-            color: const Color(0xFF141316),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-          ),
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            leading: Container(
-              width: 38,
-              height: 38,
-              decoration: BoxDecoration(
-                color: AppTheme.accent.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Icon(Icons.shield_outlined, color: AppTheme.accent, size: 20),
-            ),
-            title: const Text(
-              'User Security',
-              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: Colors.white),
-            ),
-            subtitle: const Text(
-              'Account lock, privacy & music backup',
-              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-            ),
-            trailing: const Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
-            onTap: () async {
-              final unlocked = await showSecurityVaultPrompt(context);
-              if (!unlocked || !context.mounted) return;
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const UserSecurityScreen()),
-              );
-            },
+        const SizedBox(height: 14),
+        const _SheetSectionLabel('Preferences'),
+        ValueListenableBuilder<bool>(
+          valueListenable: _settings.smartNotificationsNotifier,
+          builder: (_, enabled, __) => _SheetToggleRow(
+            icon: Icons.notifications_none_rounded,
+            title: 'Notifications',
+            value: enabled,
+            activeColor: _accentYellow,
+            onChanged: _settings.setSmartNotifications,
           ),
         ),
-        const SizedBox(height: 18),
-        const _SectionTitle('Account'),
+        const _SheetDivider(),
+        ValueListenableBuilder<bool>(
+          valueListenable: _settings.autoPlayNotifier,
+          builder: (_, enabled, __) => _SheetToggleRow(
+            icon: Icons.autorenew_rounded,
+            title: 'Auto-Play Similar Songs',
+            value: enabled,
+            activeColor: _accentYellow,
+            onChanged: _settings.setAutoPlay,
+          ),
+        ),
+        const _SheetDivider(),
+        ValueListenableBuilder<bool>(
+          valueListenable: _settings.wifiOnlyDownloadsNotifier,
+          builder: (_, enabled, __) => _SheetToggleRow(
+            icon: Icons.wifi_rounded,
+            title: 'Wi-Fi Only Downloads',
+            value: enabled,
+            activeColor: _accentYellow,
+            onChanged: _settings.setWifiOnlyDownloads,
+          ),
+        ),
+        const _SheetDivider(),
+        ValueListenableBuilder<bool>(
+          valueListenable: _settings.dockOnLeftNotifier,
+          builder: (_, onLeft, __) => _SheetDockSideRow(
+            dockOnLeft: onLeft,
+            activeColor: _accentYellow,
+            onChanged: _settings.setDockOnLeft,
+          ),
+        ),
+        const _SheetDivider(),
+        _SheetActionRow(
+          icon: Icons.shield_outlined,
+          title: 'Security & Vault',
+          onTap: () async {
+            final navigator = Navigator.of(context);
+            final unlocked = await showSecurityVaultPrompt(context);
+            if (!unlocked || !mounted) return;
+            navigator.push(
+              MaterialPageRoute(builder: (_) => const UserSecurityScreen()),
+            );
+          },
+        ),
         ValueListenableBuilder<CloudUserProfile?>(
           valueListenable: _cloudSync.userNotifier,
           builder: (_, user, __) {
-            if (user == null) {
-              return SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: const Color(0xFF141316),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: const StadiumBorder(),
-                  ),
-                  icon: const Icon(Icons.login_rounded),
-                  label: const Text('Sign In', style: TextStyle(fontWeight: FontWeight.w800)),
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        fullscreenDialog: true,
-                        builder: (routeCtx) => LoginScreen(
-                          showGuestSkip: false,
-                          onSuccess: () {
-                            if (routeCtx.mounted) Navigator.of(routeCtx).pop();
-                          },
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              );
+            if (user == null || user.provider != 'email' || (user.email ?? '').isEmpty) {
+              return const SizedBox.shrink();
             }
             return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                if (user.provider == 'email' && (user.email ?? '').isNotEmpty)
-                  _SettingsActionCard(
-                    icon: Icons.lock_outline_rounded,
-                    title: 'Change Password',
-                    subtitle: 'Update the password for ${user.email}',
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => const ChangePasswordScreen()),
-                      );
-                    },
-                  ),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Colors.redAccent),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: const StadiumBorder(),
-                    ),
-                    icon: const Icon(Icons.logout_rounded, color: Colors.redAccent),
-                    label: const Text(
-                      'Sign Out',
-                      style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w800),
-                    ),
-                    onPressed: () async {
-                      final allowed = await showLogoutKeyPrompt(context, user.id);
-                      if (!allowed || !context.mounted) return;
-                      await _cloudSync.signOut();
-                      if (context.mounted) Navigator.of(context).popUntil((r) => r.isFirst);
-                    },
-                  ),
+                const _SheetDivider(),
+                _SheetActionRow(
+                  icon: Icons.lock_outline_rounded,
+                  title: 'Change Password',
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const ChangePasswordScreen()),
+                    );
+                  },
                 ),
               ],
             );
           },
         ),
-        const SizedBox(height: 18),
-        Center(
-          child: Column(
-            children: [
-              const Text(
-                'Seeder Music • v${UpdateService.currentVersion}',
-                style: TextStyle(fontSize: 11.5, color: AppTheme.textMuted),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                'Developed by Pavan',
-                style: TextStyle(
-                  fontSize: 9.5,
-                  letterSpacing: 0.4,
-                  color: AppTheme.textMuted.withValues(alpha: 0.62),
-                ),
-              ),
-            ],
+        const SizedBox(height: 22),
+        const Center(
+          child: Text(
+            'Seeder Music • v${UpdateService.currentVersion}',
+            style: TextStyle(fontSize: 11.5, color: Colors.white30),
           ),
         ),
+        const SizedBox(height: 3),
+        const Center(
+          child: Text(
+            'Developed by Pavan',
+            style: TextStyle(fontSize: 10, color: Colors.white24),
+          ),
+        ),
+        const SizedBox(height: 18),
       ],
     );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0A0A0C),
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        title: const Text(
-          'Settings',
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
-        ),
-        iconTheme: const IconThemeData(color: Colors.white),
-      ),
-      body: isLandscape
-          ? SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: audioColumn),
-                  const SizedBox(width: 24),
-                  Expanded(child: systemColumn),
-                ],
+      backgroundColor: _bgDark,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildHeader(context, isLandscape),
+            Expanded(
+              child: Container(
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  color: _sheetBg,
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                  border: Border(
+                    top: BorderSide(color: Colors.white.withValues(alpha: 0.06), width: 0.8),
+                  ),
+                ),
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                  child: SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    padding: EdgeInsets.only(
+                      top: 8,
+                      bottom: MediaQuery.of(context).padding.bottom + 12,
+                    ),
+                    child: _buildSheetContent(),
+                  ),
+                ),
               ),
-            )
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 32),
-              children: [
-                audioColumn,
-                const SizedBox(height: 22),
-                systemColumn,
-              ],
             ),
+          ],
+        ),
+      ),
     );
   }
 }
 
-class _SectionTitle extends StatelessWidget {
+class _SheetSectionLabel extends StatelessWidget {
   final String text;
-  const _SectionTitle(this.text);
+  const _SheetSectionLabel(this.text);
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
       child: Text(
         text.toUpperCase(),
         style: const TextStyle(
           fontSize: 11,
-          fontWeight: FontWeight.w800,
-          letterSpacing: 1.2,
-          color: AppTheme.textMuted,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.8,
+          color: Colors.white38,
         ),
       ),
     );
   }
 }
 
-class _SettingsActionCard extends StatelessWidget {
+class _SheetDivider extends StatelessWidget {
+  const _SheetDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Divider(
+      height: 0.6,
+      thickness: 0.6,
+      indent: 20,
+      endIndent: 20,
+      color: Colors.white.withValues(alpha: 0.08),
+    );
+  }
+}
+
+class _SheetActionRow extends StatelessWidget {
   final IconData icon;
   final String title;
-  final String subtitle;
+  final String? valueText;
+  final Color? dotColor;
   final VoidCallback onTap;
 
-  const _SettingsActionCard({
+  const _SheetActionRow({
     required this.icon,
     required this.title,
-    required this.subtitle,
+    this.valueText,
+    this.dotColor,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFF141316),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-        leading: Icon(icon, color: AppTheme.accent, size: 22),
-        title: Text(
-          title,
-          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: Colors.white),
+    return InkWell(
+      onTap: onTap,
+      splashColor: Colors.white10,
+      highlightColor: Colors.white.withValues(alpha: 0.04),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
+        child: Row(
+          children: [
+            Icon(icon, color: Colors.white70, size: 21),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            if (dotColor != null)
+              Container(
+                width: 7,
+                height: 7,
+                margin: const EdgeInsets.only(right: 8),
+                decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+              ),
+            if (valueText != null)
+              Text(
+                valueText!,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: Colors.white54,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+          ],
         ),
-        subtitle: Text(
-          subtitle,
-          style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-        ),
-        trailing: const Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
-        onTap: onTap,
       ),
     );
   }
 }
 
-class _SettingsSwitchCard extends StatelessWidget {
+class _SheetToggleRow extends StatelessWidget {
   final IconData icon;
   final String title;
-  final String subtitle;
   final bool value;
+  final Color activeColor;
   final ValueChanged<bool> onChanged;
 
-  const _SettingsSwitchCard({
+  const _SheetToggleRow({
     required this.icon,
     required this.title,
-    required this.subtitle,
     required this.value,
+    required this.activeColor,
     required this.onChanged,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFF141316),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+    return InkWell(
+      onTap: () => onChanged(!value),
+      splashColor: Colors.white10,
+      highlightColor: Colors.white.withValues(alpha: 0.04),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        child: Row(
+          children: [
+            Icon(icon, color: Colors.white70, size: 21),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Switch(
+              value: value,
+              onChanged: onChanged,
+              activeThumbColor: Colors.white,
+              activeTrackColor: activeColor,
+              inactiveThumbColor: Colors.white,
+              inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
+              trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ],
+        ),
       ),
-      child: SwitchListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-        secondary: Icon(icon, color: AppTheme.accent, size: 22),
-        title: Text(
-          title,
-          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: Colors.white),
+    );
+  }
+}
+
+class _SheetDockSideRow extends StatelessWidget {
+  final bool dockOnLeft;
+  final Color activeColor;
+  final ValueChanged<bool> onChanged;
+
+  const _SheetDockSideRow({
+    required this.dockOnLeft,
+    required this.activeColor,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
+      child: Row(
+        children: [
+          const Icon(Icons.swap_horiz_rounded, color: Colors.white70, size: 21),
+          const SizedBox(width: 14),
+          const Expanded(
+            child: Text(
+              'Player Switcher Dock',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: const Color(0xFF101012),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _DockChoiceChip(
+                  label: 'Left',
+                  selected: dockOnLeft,
+                  activeColor: activeColor,
+                  onTap: () => onChanged(true),
+                ),
+                _DockChoiceChip(
+                  label: 'Right',
+                  selected: !dockOnLeft,
+                  activeColor: activeColor,
+                  onTap: () => onChanged(false),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DockChoiceChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final Color activeColor;
+  final VoidCallback onTap;
+
+  const _DockChoiceChip({
+    required this.label,
+    required this.selected,
+    required this.activeColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? activeColor : Colors.transparent,
+          borderRadius: BorderRadius.circular(15),
         ),
-        subtitle: Text(
-          subtitle,
-          style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: selected ? Colors.black : Colors.white60,
+          ),
         ),
-        activeThumbColor: Colors.white,
-        activeTrackColor: AppTheme.accent,
-        value: value,
-        onChanged: onChanged,
       ),
     );
   }

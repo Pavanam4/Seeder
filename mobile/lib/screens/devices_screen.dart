@@ -13,6 +13,10 @@ class DevicesScreen extends StatefulWidget {
 }
 
 class _DevicesScreenState extends State<DevicesScreen> {
+  static const Color _bgDark = Color(0xFF0B0B0D);
+  static const Color _sheetBg = Color(0xFF19191B);
+  static const Color _sheetPopupBg = Color(0xFF1E1E22);
+
   final DeviceSessionService _sessionService = DeviceSessionService();
 
   bool _loading = true;
@@ -69,92 +73,72 @@ class _DevicesScreenState extends State<DevicesScreen> {
   }) {
     return showModalBottomSheet<bool>(
       context: context,
-      backgroundColor: Colors.transparent,
-      barrierColor: Colors.black.withValues(alpha: 0.6),
+      backgroundColor: _sheetPopupBg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
       builder: (ctx) => SafeArea(
-        top: false,
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-          padding: const EdgeInsets.fromLTRB(22, 14, 22, 20),
-          decoration: BoxDecoration(
-            color: const Color(0xFF141316),
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 18),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(99),
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ),
-              const SizedBox(height: 18),
-              Container(
-                width: 50,
-                height: 50,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEF4444).withValues(alpha: 0.14),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.logout_rounded,
-                  color: Color(0xFFF87171),
-                  size: 24,
-                ),
-              ),
-              const SizedBox(height: 14),
               Text(
                 title,
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
               const SizedBox(height: 6),
               Text(
                 message,
-                textAlign: TextAlign.center,
                 style: const TextStyle(
-                  color: AppTheme.textSecondary,
-                  fontSize: 13,
-                  height: 1.45,
+                  color: Colors.white54,
+                  fontSize: 13.5,
+                  height: 1.4,
                 ),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 18),
               SizedBox(
                 width: double.infinity,
-                height: 48,
+                height: 46,
                 child: ElevatedButton(
                   onPressed: () => Navigator.of(ctx).pop(true),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFFEF4444),
                     foregroundColor: Colors.white,
                     elevation: 0,
-                    shape: const StadiumBorder(),
-                    textStyle: const TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.2,
-                    ),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                  child: Text(confirmLabel),
+                  child: Text(
+                    confirmLabel,
+                    style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                  ),
                 ),
               ),
               const SizedBox(height: 6),
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
-                child: const Text(
-                  'Cancel',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
+              SizedBox(
+                width: double.infinity,
+                height: 42,
+                child: TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  child: const Text(
+                    'Cancel',
+                    style: TextStyle(color: Colors.white60, fontWeight: FontWeight.w600),
                   ),
                 ),
               ),
@@ -168,8 +152,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
   Future<void> _confirmAndTerminate(DeviceSession session) async {
     final confirmed = await _showConfirmSheet(
       title: 'Terminate Session?',
-      message:
-          '${session.deviceName} will be signed out of your Seeder account right away.',
+      message: '${session.deviceName} will be signed out of your Seeder account immediately.',
       confirmLabel: 'Terminate Device',
     );
 
@@ -190,13 +173,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          ok
-              ? '${session.deviceName} signed out'
-              : 'Could not terminate session. Try again.',
+          ok ? '${session.deviceName} signed out' : 'Could not terminate session. Try again.',
         ),
-        backgroundColor: const Color(0xFF1F1D22),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
     );
   }
@@ -204,8 +182,7 @@ class _DevicesScreenState extends State<DevicesScreen> {
   Future<void> _terminateAllOthers(List<DeviceSession> others) async {
     final confirmed = await _showConfirmSheet(
       title: 'Sign Out Other Devices?',
-      message:
-          'All ${others.length} other active sessions will be revoked immediately.',
+      message: 'All ${others.length} other active sessions will be signed out immediately.',
       confirmLabel: 'Sign Out All',
     );
 
@@ -256,383 +233,388 @@ class _DevicesScreenState extends State<DevicesScreen> {
     final otherList = _sessions.where((s) => !s.isCurrentDevice).toList();
 
     return Scaffold(
-      backgroundColor: AppTheme.background,
-      body: Stack(
-        children: [
-          // Soft ambient glow matching Profile screen
-          Positioned(
-            top: -120,
-            left: -80,
-            right: -80,
-            height: 290,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: RadialGradient(
-                    center: const Alignment(-0.35, -0.2),
-                    radius: 0.95,
-                    colors: [
-                      AppTheme.accent.withValues(alpha: 0.2),
-                      AppTheme.accent.withValues(alpha: 0.04),
-                      Colors.transparent,
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-          SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      backgroundColor: _bgDark,
+      body: SafeArea(
+        bottom: false,
+        child: ValueListenableBuilder<CloudUserProfile?>(
+          valueListenable: CloudSyncService().userNotifier,
+          builder: (context, user, _) {
+            final subtitleText = user == null
+                ? 'Sign in to view & manage active sessions'
+                : (_loading
+                    ? 'Checking active sessions...'
+                    : (totalCount <= 1
+                        ? 'Only this device is active'
+                        : '$totalCount active sessions on your account'));
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Minimal floating top bar
+                // Top dark header matching SettingsScreen structure
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-                  child: Row(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 16, 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _CircleBtn(
-                        icon: Icons.arrow_back_rounded,
-                        onTap: () => Navigator.of(context).pop(),
-                      ),
-                      const Spacer(),
-                      _CircleBtn(
-                        icon: Icons.refresh_rounded,
-                        onTap: _loadSessions,
-                      ),
-                    ],
-                  ),
-                ),
-
-                Expanded(
-                  child: ValueListenableBuilder<CloudUserProfile?>(
-                    valueListenable: CloudSyncService().userNotifier,
-                    builder: (context, user, _) {
-                      if (user == null) {
-                        return _GuestDevicesPrompt(
-                          onSignIn: () async {
-                            await Navigator.of(context).push(
-                              MaterialPageRoute(
-                                fullscreenDialog: true,
-                                builder: (routeCtx) => LoginScreen(
-                                  showGuestSkip: false,
-                                  onSuccess: () {
-                                    if (routeCtx.mounted) {
-                                      Navigator.of(routeCtx).pop();
-                                    }
-                                  },
-                                ),
+                      Row(
+                        children: [
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => Navigator.of(context).pop(),
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+                              child: Icon(
+                                Icons.arrow_back_ios_new_rounded,
+                                color: Colors.white70,
+                                size: 19,
                               ),
-                            );
-                            _loadSessions();
-                          },
-                        );
-                      }
-
-                      if (_loading) {
-                        return const Center(
-                          child: CircularProgressIndicator(
-                            color: AppTheme.accentLight,
-                            strokeWidth: 2.2,
-                          ),
-                        );
-                      }
-
-                      if (_error != null) {
-                        return Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(24),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  _error!,
-                                  style: const TextStyle(
-                                    color: AppTheme.textSecondary,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-                                ElevatedButton(
-                                  onPressed: _loadSessions,
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: Colors.white,
-                                    foregroundColor: const Color(0xFF0A0A0C),
-                                    elevation: 0,
-                                    shape: const StadiumBorder(),
-                                  ),
-                                  child: const Text(
-                                    'Try Again',
-                                    style: TextStyle(fontWeight: FontWeight.w800),
-                                  ),
-                                ),
-                              ],
                             ),
                           ),
-                        );
-                      }
-
-                      return RefreshIndicator(
-                        color: AppTheme.accentLight,
-                        backgroundColor: const Color(0xFF141316),
-                        onRefresh: _loadSessions,
-                        child: ListView(
-                          padding: const EdgeInsets.fromLTRB(20, 10, 20, 32),
-                          children: [
-                            // Editorial screen heading
-                            const Text(
-                              'Devices',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 30,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.9,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              totalCount <= 1
-                                  ? 'Only this device is active'
-                                  : '$totalCount active sessions on your account',
-                              style: const TextStyle(
-                                color: AppTheme.textSecondary,
-                                fontSize: 13.5,
-                              ),
-                            ),
-
-                            const SizedBox(height: 26),
-                            const _MicroLabel('THIS DEVICE'),
-
-                            // Clean horizontal hero row matching Profile
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 18,
-                                vertical: 16,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF141316),
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.06),
-                                ),
-                              ),
+                          const Spacer(),
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _loadSessions,
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 6, horizontal: 4),
                               child: Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  const Icon(
-                                    Icons.smartphone_rounded,
-                                    color: AppTheme.accentLight,
-                                    size: 24,
-                                  ),
-                                  const SizedBox(width: 16),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          currentList.isNotEmpty
-                                              ? currentList.first.deviceName
-                                              : 'Android Phone',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 15.5,
-                                            fontWeight: FontWeight.w700,
-                                            letterSpacing: -0.2,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 3),
-                                        const Text(
-                                          'Current device',
-                                          style: TextStyle(
-                                            color: AppTheme.textSecondary,
-                                            fontSize: 12,
-                                          ),
-                                        ),
-                                      ],
+                                  Text(
+                                    'Refresh',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: Colors.white54,
                                     ),
                                   ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFFBBF24)
-                                          .withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: const Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.circle,
-                                          size: 6,
-                                          color: Color(0xFFFBBF24),
-                                        ),
-                                        SizedBox(width: 5),
-                                        Text(
-                                          'Active',
-                                          style: TextStyle(
-                                            color: Color(0xFFFBBF24),
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
+                                  SizedBox(width: 6),
+                                  Icon(Icons.refresh_rounded, size: 17, color: Colors.white54),
                                 ],
                               ),
                             ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      const CircleAvatar(
+                        radius: 28,
+                        backgroundColor: Color(0xFF262629),
+                        child: Icon(Icons.devices_rounded, size: 26, color: Colors.white70),
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Devices',
+                        style: TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                          letterSpacing: -0.3,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        subtitleText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13.5, color: Colors.white54),
+                      ),
+                    ],
+                  ),
+                ),
 
-                            const SizedBox(height: 26),
-                            const _MicroLabel('OTHER SESSIONS'),
-
-                            if (otherList.isEmpty)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 20,
-                                  vertical: 28,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF141316),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.06),
-                                  ),
-                                ),
-                                child: const Column(
+                // Main rounded dark sheet matching SettingsScreen
+                Expanded(
+                  child: Container(
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: _sheetBg,
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                      border: Border(
+                        top: BorderSide(color: Colors.white.withValues(alpha: 0.06), width: 0.8),
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                      child: user == null
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(28),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Icon(
-                                      Icons.shield_outlined,
-                                      color: AppTheme.textMuted,
-                                      size: 26,
-                                    ),
-                                    SizedBox(height: 10),
-                                    Text(
-                                      'No other devices',
+                                    const Icon(Icons.devices_rounded, color: AppTheme.accent, size: 36),
+                                    const SizedBox(height: 14),
+                                    const Text(
+                                      'Sign in to manage devices',
                                       style: TextStyle(
                                         color: Colors.white,
-                                        fontSize: 14.5,
+                                        fontSize: 17,
                                         fontWeight: FontWeight.w700,
-                                        letterSpacing: -0.2,
                                       ),
                                     ),
-                                    SizedBox(height: 4),
-                                    Text(
-                                      'Web and QR-linked sessions appear here automatically.',
+                                    const SizedBox(height: 6),
+                                    const Text(
+                                      'See active sessions and sign out untrusted devices remotely.',
                                       textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: AppTheme.textSecondary,
-                                        fontSize: 12.5,
+                                      style: TextStyle(color: Colors.white54, fontSize: 13),
+                                    ),
+                                    const SizedBox(height: 20),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      height: 46,
+                                      child: ElevatedButton(
+                                        onPressed: () async {
+                                          await Navigator.of(context).push(
+                                            MaterialPageRoute(
+                                              fullscreenDialog: true,
+                                              builder: (routeCtx) => LoginScreen(
+                                                showGuestSkip: false,
+                                                onSuccess: () {
+                                                  if (routeCtx.mounted) {
+                                                    Navigator.of(routeCtx).pop();
+                                                  }
+                                                },
+                                              ),
+                                            ),
+                                          );
+                                          _loadSessions();
+                                        },
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: AppTheme.accent,
+                                          foregroundColor: Colors.black,
+                                          elevation: 0,
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(8),
+                                          ),
+                                        ),
+                                        child: const Text(
+                                          'Sign in to Seeder',
+                                          style: TextStyle(fontWeight: FontWeight.w800),
+                                        ),
                                       ),
                                     ),
                                   ],
                                 ),
-                              )
-                            else
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(20),
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF141316),
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(
-                                      color: Colors.white.withValues(alpha: 0.06),
-                                    ),
+                              ),
+                            )
+                          : _loading
+                              ? const Center(
+                                  child: CircularProgressIndicator(
+                                    color: AppTheme.accent,
+                                    strokeWidth: 2.4,
                                   ),
-                                  child: Column(
-                                    children: [
-                                      for (var i = 0; i < otherList.length; i++) ...[
-                                        _SessionRow(
-                                          session: otherList[i],
-                                          icon: _platformIcon(
-                                            otherList[i].platform,
-                                          ),
-                                          platformLabel: _platformLabel(
-                                            otherList[i].platform,
-                                          ),
-                                          terminating: _terminatingIds
-                                              .contains(otherList[i].docId),
-                                          onTerminate: () =>
-                                              _confirmAndTerminate(otherList[i]),
+                                )
+                              : _error != null
+                                  ? Center(
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(24),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              _error!,
+                                              style: const TextStyle(color: Colors.white54, fontSize: 14),
+                                            ),
+                                            const SizedBox(height: 14),
+                                            ElevatedButton(
+                                              onPressed: _loadSessions,
+                                              style: ElevatedButton.styleFrom(
+                                                backgroundColor: AppTheme.accent,
+                                                foregroundColor: Colors.black,
+                                                elevation: 0,
+                                              ),
+                                              child: const Text(
+                                                'Try Again',
+                                                style: TextStyle(fontWeight: FontWeight.w800),
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                        if (i < otherList.length - 1)
+                                      ),
+                                    )
+                                  : RefreshIndicator(
+                                      color: AppTheme.accent,
+                                      backgroundColor: _sheetPopupBg,
+                                      onRefresh: _loadSessions,
+                                      child: ListView(
+                                        physics: const AlwaysScrollableScrollPhysics(
+                                          parent: BouncingScrollPhysics(),
+                                        ),
+                                        padding: EdgeInsets.only(
+                                          top: 8,
+                                          bottom: MediaQuery.of(context).padding.bottom + 24,
+                                        ),
+                                        children: [
+                                          const _DeviceSectionLabel('This Device'),
                                           Padding(
-                                            padding:
-                                                const EdgeInsets.only(left: 58),
-                                            child: Container(
-                                              height: 0.6,
-                                              color: Colors.white
-                                                  .withValues(alpha: 0.06),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 20,
+                                              vertical: 14,
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                const Icon(
+                                                  Icons.smartphone_rounded,
+                                                  color: Colors.white70,
+                                                  size: 21,
+                                                ),
+                                                const SizedBox(width: 14),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                      Text(
+                                                        currentList.isNotEmpty
+                                                            ? currentList.first.deviceName
+                                                            : 'Android Phone',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: const TextStyle(
+                                                          color: Colors.white,
+                                                          fontSize: 15,
+                                                          fontWeight: FontWeight.w600,
+                                                        ),
+                                                      ),
+                                                      const SizedBox(height: 2),
+                                                      const Text(
+                                                        'Current active session',
+                                                        style: TextStyle(
+                                                          color: Colors.white54,
+                                                          fontSize: 12.5,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                                Row(
+                                                  mainAxisSize: MainAxisSize.min,
+                                                  children: [
+                                                    Container(
+                                                      width: 7,
+                                                      height: 7,
+                                                      decoration: const BoxDecoration(
+                                                        color: AppTheme.accent,
+                                                        shape: BoxShape.circle,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    const Text(
+                                                      'Active',
+                                                      style: TextStyle(
+                                                        color: AppTheme.accent,
+                                                        fontSize: 13,
+                                                        fontWeight: FontWeight.w700,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              ),
-
-                            if (otherList.length >= 2) ...[
-                              const SizedBox(height: 18),
-                              SizedBox(
-                                width: double.infinity,
-                                height: 48,
-                                child: OutlinedButton(
-                                  onPressed: _terminatingAll
-                                      ? null
-                                      : () => _terminateAllOthers(otherList),
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: const Color(0xFFF87171),
-                                    side: BorderSide(
-                                      color: Colors.white.withValues(alpha: 0.09),
+                                          const SizedBox(height: 10),
+                                          const _DeviceSectionLabel('Other Sessions'),
+                                          if (otherList.isEmpty)
+                                            const Padding(
+                                              padding: EdgeInsets.symmetric(
+                                                horizontal: 20,
+                                                vertical: 16,
+                                              ),
+                                              child: Row(
+                                                children: [
+                                                  Icon(
+                                                    Icons.shield_outlined,
+                                                    color: Colors.white38,
+                                                    size: 21,
+                                                  ),
+                                                  SizedBox(width: 14),
+                                                  Expanded(
+                                                    child: Text(
+                                                      'No other devices signed in.',
+                                                      style: TextStyle(
+                                                        color: Colors.white54,
+                                                        fontSize: 14,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            )
+                                          else ...[
+                                            for (var i = 0; i < otherList.length; i++) ...[
+                                              if (i > 0) const _DeviceDivider(),
+                                              _SessionListRow(
+                                                session: otherList[i],
+                                                icon: _platformIcon(otherList[i].platform),
+                                                platformLabel: _platformLabel(otherList[i].platform),
+                                                terminating:
+                                                    _terminatingIds.contains(otherList[i].docId),
+                                                onTerminate: () =>
+                                                    _confirmAndTerminate(otherList[i]),
+                                              ),
+                                            ],
+                                            if (otherList.length >= 2) ...[
+                                              const SizedBox(height: 20),
+                                              Padding(
+                                                padding: const EdgeInsets.symmetric(horizontal: 20),
+                                                child: SizedBox(
+                                                  height: 46,
+                                                  child: OutlinedButton(
+                                                    onPressed: _terminatingAll
+                                                        ? null
+                                                        : () => _terminateAllOthers(otherList),
+                                                    style: OutlinedButton.styleFrom(
+                                                      foregroundColor: const Color(0xFFF87171),
+                                                      side: BorderSide(
+                                                        color: Colors.white.withValues(alpha: 0.16),
+                                                      ),
+                                                      shape: RoundedRectangleBorder(
+                                                        borderRadius: BorderRadius.circular(8),
+                                                      ),
+                                                    ),
+                                                    child: _terminatingAll
+                                                        ? const SizedBox(
+                                                            width: 18,
+                                                            height: 18,
+                                                            child: CircularProgressIndicator(
+                                                              strokeWidth: 2,
+                                                              color: Color(0xFFF87171),
+                                                            ),
+                                                          )
+                                                        : const Text(
+                                                            'Sign out all other devices',
+                                                            style: TextStyle(
+                                                              fontWeight: FontWeight.w600,
+                                                              fontSize: 14,
+                                                            ),
+                                                          ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ],
+                                      ),
                                     ),
-                                    backgroundColor: const Color(0xFF141316),
-                                    shape: const StadiumBorder(),
-                                  ),
-                                  child: _terminatingAll
-                                      ? const SizedBox(
-                                          width: 18,
-                                          height: 18,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: Color(0xFFF87171),
-                                          ),
-                                        )
-                                      : const Text(
-                                          'Sign out all other devices',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 13.5,
-                                          ),
-                                        ),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      );
-                    },
+                    ),
                   ),
                 ),
               ],
-            ),
-          ),
-        ],
+            );
+          },
+        ),
       ),
     );
   }
 }
 
-class _SessionRow extends StatelessWidget {
+class _SessionListRow extends StatelessWidget {
   final DeviceSession session;
   final IconData icon;
   final String platformLabel;
   final bool terminating;
   final VoidCallback onTerminate;
 
-  const _SessionRow({
+  const _SessionListRow({
     required this.session,
     required this.icon,
     required this.platformLabel,
@@ -642,170 +624,95 @@ class _SessionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: terminating ? null : onTerminate,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
-          child: Row(
-            children: [
-              Icon(icon, color: Colors.white70, size: 22),
-              const SizedBox(width: 18),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      session.deviceName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.2,
-                      ),
+    return InkWell(
+      onTap: terminating ? null : onTerminate,
+      splashColor: Colors.white10,
+      highlightColor: Colors.white.withValues(alpha: 0.04),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        child: Row(
+          children: [
+            Icon(icon, color: Colors.white70, size: 21),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    session.deviceName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '$platformLabel · ${session.relativeLastActive}',
-                      style: const TextStyle(
-                        color: AppTheme.textSecondary,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$platformLabel · ${session.relativeLastActive}',
+                    style: const TextStyle(color: Colors.white54, fontSize: 12.5),
+                  ),
+                ],
               ),
-              const SizedBox(width: 10),
-              terminating
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Color(0xFFF87171),
-                      ),
-                    )
-                  : const Text(
-                      'End',
-                      style: TextStyle(
-                        color: Color(0xFFF87171),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                      ),
+            ),
+            const SizedBox(width: 10),
+            terminating
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Color(0xFFF87171),
                     ),
-            ],
-          ),
+                  )
+                : const Text(
+                    'End',
+                    style: TextStyle(
+                      color: Color(0xFFF87171),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _MicroLabel extends StatelessWidget {
+class _DeviceSectionLabel extends StatelessWidget {
   final String text;
-  const _MicroLabel(this.text);
+  const _DeviceSectionLabel(this.text);
 
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(left: 4, bottom: 9),
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
       child: Text(
-        text,
+        text.toUpperCase(),
         style: const TextStyle(
           fontSize: 11,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 1.1,
-          color: AppTheme.textMuted,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.8,
+          color: Colors.white38,
         ),
       ),
     );
   }
 }
 
-class _CircleBtn extends StatelessWidget {
-  final IconData icon;
-  final VoidCallback onTap;
-  const _CircleBtn({required this.icon, required this.onTap});
+class _DeviceDivider extends StatelessWidget {
+  const _DeviceDivider();
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white.withValues(alpha: 0.06),
-      shape: const CircleBorder(),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: SizedBox(
-          width: 40,
-          height: 40,
-          child: Icon(icon, color: Colors.white, size: 20),
-        ),
-      ),
-    );
-  }
-}
-
-class _GuestDevicesPrompt extends StatelessWidget {
-  final VoidCallback onSignIn;
-  const _GuestDevicesPrompt({required this.onSignIn});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.devices_rounded,
-              color: AppTheme.accentLight,
-              size: 38,
-            ),
-            const SizedBox(height: 14),
-            const Text(
-              'Sign in to manage devices',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 19,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.4,
-              ),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'See active sessions on your account and terminate any device you don\'t trust.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: AppTheme.textSecondary,
-                fontSize: 13,
-                height: 1.45,
-              ),
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              height: 48,
-              child: ElevatedButton(
-                onPressed: onSignIn,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.white,
-                  foregroundColor: const Color(0xFF0A0A0C),
-                  elevation: 0,
-                  shape: const StadiumBorder(),
-                ),
-                child: const Text(
-                  'Sign in to Seeder',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+    return Divider(
+      height: 0.6,
+      thickness: 0.6,
+      indent: 20,
+      endIndent: 20,
+      color: Colors.white.withValues(alpha: 0.08),
     );
   }
 }

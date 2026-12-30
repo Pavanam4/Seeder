@@ -1,7 +1,7 @@
 name: seeder_player
 description: "Seeder.play — Native Spotify-inspired Android Music Player with Background Playback"
 publish_to: 'none'
-version: 1.7.8+20
+version: 1.7.9+21
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -52,3 +52,4 @@ flutter:
     - assets/christmas/christmas_loading_wreath.png
     - assets/christmas/profile_santa_hat.png
     - assets/christmas/login_garland.png
+    - assets/newyear/champagne_cheers.webp

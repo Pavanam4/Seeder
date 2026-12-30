@@ -13,6 +13,7 @@ class AppSettingsService {
   static const String _autoPlayKey = 'seeder_autoplay_related_v1';
   static const String _wifiOnlyDownloadsKey = 'seeder_wifi_only_downloads_v1';
   static const String _smartNotifsKey = 'seeder_smart_notifications_v1';
+  static const String _dockOnLeftKey = 'seeder_dock_on_left_v1';
 
   static final AppSettingsService _instance = AppSettingsService._internal();
   factory AppSettingsService() => _instance;
@@ -23,6 +24,7 @@ class AppSettingsService {
   final ValueNotifier<bool> autoPlayNotifier = ValueNotifier<bool>(true);
   final ValueNotifier<bool> wifiOnlyDownloadsNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<bool> smartNotificationsNotifier = ValueNotifier<bool>(true);
+  final ValueNotifier<bool> dockOnLeftNotifier = ValueNotifier<bool>(false);
 
   bool _initialized = false;
 
@@ -35,6 +37,7 @@ class AppSettingsService {
       autoPlayNotifier.value = prefs.getBool(_autoPlayKey) ?? true;
       wifiOnlyDownloadsNotifier.value = prefs.getBool(_wifiOnlyDownloadsKey) ?? false;
       smartNotificationsNotifier.value = prefs.getBool(_smartNotifsKey) ?? true;
+      dockOnLeftNotifier.value = prefs.getBool(_dockOnLeftKey) ?? false;
       _initialized = true;
     } catch (_) {}
   }
@@ -103,5 +106,13 @@ class AppSettingsService {
       await prefs.setBool(_smartNotifsKey, value);
     } catch (_) {}
     await SmartNotificationService().syncProfile();
+  }
+
+  Future<void> setDockOnLeft(bool value) async {
+    dockOnLeftNotifier.value = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_dockOnLeftKey, value);
+    } catch (_) {}
   }
 }

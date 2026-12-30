@@ -27,12 +27,9 @@ import 'widgets/notification_permission_gate.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Support both portrait and car/tablet landscape orientations
+  // Lock to upright portrait by default (no unwanted auto-rotate on app open)
   await SystemChrome.setPreferredOrientations([
     DeviceOrientation.portraitUp,
-    DeviceOrientation.portraitDown,
-    DeviceOrientation.landscapeLeft,
-    DeviceOrientation.landscapeRight,
   ]);
 
   // Set system navigation and status bar style
@@ -68,7 +65,7 @@ class _SeederBootRootState extends State<SeederBootRoot> {
 
   Future<void> _bootstrapApp() async {
     final minDelay = Duration(
-      milliseconds: SeasonalThemeService().christmasActiveNotifier.value ? 1500 : 420,
+      milliseconds: SeasonalThemeService().christmasActiveNotifier.value ? 2400 : 2100,
     );
     final delayFuture = Future<void>.delayed(minDelay);
 

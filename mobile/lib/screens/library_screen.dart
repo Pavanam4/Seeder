@@ -33,6 +33,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<Playlist> _playlists = [];
   List<MusicTrack> _downloadedTracks = [];
   bool _showPlaylistSearch = false;
+  bool _isPlaylistReorderUnlocked = false;
   String _playlistSearchQuery = '';
   final TextEditingController _playlistSearchController = TextEditingController();
 
@@ -650,6 +651,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
               ),
               const SizedBox(height: 12),
+              if (_playlists.indexWhere((p) => p.id == playlist.id) > 0)
+                ListTile(
+                  leading: const Icon(Icons.vertical_align_top_rounded, color: AppTheme.accent),
+                  title: const Text('Move to Top', style: TextStyle(fontWeight: FontWeight.w700)),
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    await _storageService.movePlaylistToEdge(playlist.id, toTop: true);
+                  },
+                ),
+              if (_playlists.indexWhere((p) => p.id == playlist.id) >= 0 &&
+                  _playlists.indexWhere((p) => p.id == playlist.id) < _playlists.length - 1)
+                ListTile(
+                  leading: const Icon(Icons.vertical_align_bottom_rounded, color: AppTheme.accent),
+                  title: const Text('Move to Bottom', style: TextStyle(fontWeight: FontWeight.w700)),
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    await _storageService.movePlaylistToEdge(playlist.id, toTop: false);
+                  },
+                ),
               ListTile(
                 leading: const Icon(Icons.edit_rounded, color: AppTheme.accent),
                 title: const Text('Edit Name & Thumbnail', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -1564,25 +1584,50 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           onPressed: () => showLoginSheet(context),
                         ),
                       ),
-                      Container(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(20),
-                          gradient: const LinearGradient(
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                            colors: [Color(0xFF4ADE80), Color(0xFFFBBF24)],
+                      Tooltip(
+                        message: 'Import from Spotify',
+                        child: GestureDetector(
+                          onTap: _showSpotifyImportDialog,
+                          child: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF161619),
+                              borderRadius: BorderRadius.circular(11),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.10),
+                              ),
+                            ),
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                CustomPaint(
+                                  size: const Size(19, 19),
+                                  painter: _SpotifyMarkPainter(
+                                    circleColor: Colors.white.withValues(alpha: 0.86),
+                                    waveColor: const Color(0xFF161619),
+                                  ),
+                                ),
+                                Positioned(
+                                  right: 4,
+                                  bottom: 4,
+                                  child: Container(
+                                    width: 11,
+                                    height: 11,
+                                    decoration: const BoxDecoration(
+                                      color: Color(0xFF161619),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      Icons.arrow_downward_rounded,
+                                      size: 9,
+                                      color: AppTheme.accent,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        child: TextButton.icon(
-                          style: TextButton.styleFrom(
-                            backgroundColor: Colors.transparent,
-                            foregroundColor: const Color(0xFF0A0A0C),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          ),
-                          icon: const Icon(Icons.download_rounded, size: 18),
-                          label: const Text('Spotify', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                          onPressed: _showSpotifyImportDialog,
                         ),
                       ),
                     ],
@@ -1670,7 +1715,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
               const SizedBox(height: 24),
 
-              // Playlists Header with Search Button
+              // Playlists Header with Reorder Lock (pencil) & Search Button
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -1678,21 +1723,54 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     'Playlists',
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
                   ),
-                  IconButton(
-                    tooltip: 'Search playlists',
-                    icon: Icon(
-                      _showPlaylistSearch ? Icons.search_off_rounded : Icons.search_rounded,
-                      color: _showPlaylistSearch ? AppTheme.accent : AppTheme.textSecondary,
-                    ),
-                    onPressed: () {
-                      setState(() {
-                        _showPlaylistSearch = !_showPlaylistSearch;
-                        if (!_showPlaylistSearch) {
-                          _playlistSearchQuery = '';
-                          _playlistSearchController.clear();
-                        }
-                      });
-                    },
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_playlists.length > 1)
+                        IconButton(
+                          tooltip: _isPlaylistReorderUnlocked
+                              ? 'Lock playlist order'
+                              : 'Reorder playlists',
+                          icon: Icon(
+                            _isPlaylistReorderUnlocked
+                                ? Icons.check_rounded
+                                : Icons.edit_outlined,
+                            size: 20,
+                            color: _isPlaylistReorderUnlocked
+                                ? AppTheme.accent
+                                : AppTheme.textSecondary,
+                          ),
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            setState(() {
+                              _isPlaylistReorderUnlocked = !_isPlaylistReorderUnlocked;
+                              if (_isPlaylistReorderUnlocked && _showPlaylistSearch) {
+                                _showPlaylistSearch = false;
+                                _playlistSearchQuery = '';
+                                _playlistSearchController.clear();
+                              }
+                            });
+                          },
+                        ),
+                      IconButton(
+                        tooltip: 'Search playlists',
+                        icon: Icon(
+                          _showPlaylistSearch ? Icons.search_off_rounded : Icons.search_rounded,
+                          color: _showPlaylistSearch ? AppTheme.accent : AppTheme.textSecondary,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            _showPlaylistSearch = !_showPlaylistSearch;
+                            if (_showPlaylistSearch) {
+                              _isPlaylistReorderUnlocked = false;
+                            } else {
+                              _playlistSearchQuery = '';
+                              _playlistSearchController.clear();
+                            }
+                          });
+                        },
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -1846,6 +1924,67 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       );
                     }
 
+                    if (_isPlaylistReorderUnlocked && q.isEmpty) {
+                      return ReorderableListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        buildDefaultDragHandles: false,
+                        itemCount: _playlists.length,
+                        proxyDecorator: (child, index, animation) {
+                          return Material(
+                            color: Colors.transparent,
+                            elevation: 6,
+                            shadowColor: Colors.black54,
+                            child: child,
+                          );
+                        },
+                        onReorderItem: (oldIndex, newIndex) {
+                          HapticFeedback.mediumImpact();
+                          setState(() {
+                            final updated = List<Playlist>.from(_playlists);
+                            final item = updated.removeAt(oldIndex);
+                            updated.insert(newIndex, item);
+                            _playlists = updated;
+                          });
+                          _storageService.reorderPlaylists(oldIndex, newIndex);
+                        },
+                        itemBuilder: (context, index) {
+                          final playlist = _playlists[index];
+                          return Padding(
+                            key: ValueKey('pl_order_${playlist.id}'),
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: ListTile(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                side: BorderSide(color: AppTheme.accent.withValues(alpha: 0.35)),
+                              ),
+                              tileColor: AppTheme.surface,
+                              leading: _buildPlaylistArtwork(playlist.coverUrl, size: 48, radius: 8),
+                              title: Text(playlist.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+                              subtitle: Text(
+                                '${playlist.tracks.length} tracks • Drag to reorder',
+                                style: const TextStyle(color: AppTheme.accent, fontSize: 12),
+                              ),
+                              trailing: ReorderableDragStartListener(
+                                index: index,
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                                  child: Icon(
+                                    Icons.drag_indicator_rounded,
+                                    color: AppTheme.accent,
+                                    size: 22,
+                                  ),
+                                ),
+                              ),
+                              onTap: () => _showPlaylistDetails(playlist),
+                              onLongPress: () => _showPlaylistLongPressActions(playlist),
+                            ),
+                          );
+                        },
+                      );
+                    }
+
                     return ListView.separated(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
@@ -1887,4 +2026,56 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
     );
   }
+}
+
+class _SpotifyMarkPainter extends CustomPainter {
+  final Color circleColor;
+  final Color waveColor;
+
+  const _SpotifyMarkPainter({
+    required this.circleColor,
+    required this.waveColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2;
+
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = circleColor
+        ..isAntiAlias = true,
+    );
+
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(-0.14); // Signature subtle Spotify tilt
+
+    void drawWave(double y, double halfSpan, double arch, double strokeW) {
+      final path = Path()
+        ..moveTo(-halfSpan, y + arch * 0.45)
+        ..quadraticBezierTo(0, y - arch, halfSpan, y + arch * 0.55);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = waveColor
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = strokeW
+          ..isAntiAlias = true,
+      );
+    }
+
+    drawWave(-radius * 0.30, radius * 0.54, radius * 0.24, radius * 0.21);
+    drawWave(radius * 0.02, radius * 0.46, radius * 0.19, radius * 0.17);
+    drawWave(radius * 0.32, radius * 0.36, radius * 0.15, radius * 0.14);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _SpotifyMarkPainter oldDelegate) =>
+      oldDelegate.circleColor != circleColor || oldDelegate.waveColor != waveColor;
 }

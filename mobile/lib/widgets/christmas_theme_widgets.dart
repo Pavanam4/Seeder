@@ -180,9 +180,9 @@ class _RolledSnowball {
 }
 
 class _SnowSimulation extends ChangeNotifier {
-  static const int _flakeCount = 46;
+  static const int _flakeCount = 18;
   static const int _snowBins = 28;
-  static const int _dripCount = 7;
+  static const int _dripCount = 4;
 
   final List<_Snowflake> flakes = [];
   final List<_SnowDrip> drips = [];

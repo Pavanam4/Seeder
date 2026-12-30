@@ -1,18 +1,33 @@
 package com.seeder.seeder_player
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -32,21 +47,33 @@ class MainActivity : AudioServiceActivity() {
         private const val PICK_BACKUP_REQ = 4812
         private const val PICK_COVER_REQ = 4813
         private const val RECORD_AUDIO_REQ = 4814
+        private const val BLUETOOTH_CONNECT_REQ = 4815
     }
 
     private var _updaterChannel: MethodChannel? = null
     private var _micChannel: MethodChannel? = null
+    private var _audioDeviceChannel: MethodChannel? = null
     private var _pendingNotifTrackJson: String? = null
     private var _pendingChallengeId: String? = null
     private var _pendingPickResult: MethodChannel.Result? = null
     private var _pendingCoverResult: MethodChannel.Result? = null
     private var _pendingMicPermResult: MethodChannel.Result? = null
     private var _pendingMicAction: String? = null
+    private var _pendingBtPermResult: MethodChannel.Result? = null
     private var _speechRecognizer: SpeechRecognizer? = null
     private var _tuneAudioRecord: AudioRecord? = null
     @Volatile
     private var _isTuneCapturing: Boolean = false
     private var _tuneThread: Thread? = null
+
+    private var _audioDeviceCallback: AudioDeviceCallback? = null
+    private var _audioDeviceReceiver: BroadcastReceiver? = null
+    private val _btBatteryCache = mutableMapOf<String, Int>()
+    private var _fxSessionId: Int = -1
+    private var _equalizer: Equalizer? = null
+    private var _bassBoost: BassBoost? = null
+    private var _currentSoundMode: String = "normal"
+    private var _currentBassStrength: Int = 550
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -54,6 +81,7 @@ class MainActivity : AudioServiceActivity() {
             "com.seeder.seeder_player/native_video",
             SeederVideoViewFactory(flutterEngine.dartExecutor.binaryMessenger)
         )
+        setupAudioDeviceChannel(flutterEngine)
         val micChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.seeder.seeder_player/mic_finder")
         _micChannel = micChannel
         micChannel.setMethodCallHandler { call, result ->
@@ -154,7 +182,16 @@ class MainActivity : AudioServiceActivity() {
                         val path = call.argument<String>("path")
                         if (!path.isNullOrBlank()) {
                             try {
-                                val file = File(path)
+                                val file = File(path).canonicalFile
+                                val allowedFilesBase = filesDir.canonicalFile.path
+                                val allowedCacheBase = cacheDir.canonicalFile.path
+                                val insidePrivateStorage =
+                                    file.path.startsWith("$allowedFilesBase${File.separator}") ||
+                                        file.path.startsWith("$allowedCacheBase${File.separator}")
+                                if (!insidePrivateStorage || !file.exists() || !file.name.endsWith(".apk", ignoreCase = true)) {
+                                    result.error("UNSAFE_PATH", "Installer blocked untrusted APK path", null)
+                                    return@setMethodCallHandler
+                                }
                                 val uri = FileProvider.getUriForFile(
                                     this,
                                     "$packageName.fileprovider",
@@ -174,11 +211,63 @@ class MainActivity : AudioServiceActivity() {
                             result.error("INVALID_PATH", "APK path is empty", null)
                         }
                     }
+                    "getInstalledApkInfo" -> {
+                        Thread {
+                            try {
+                                val abi = SeederDeltaPatcher.primaryAbi()
+                                val sha = SeederDeltaPatcher.getInstalledApkSha256(this)
+                                val buildNo = SeederDeltaPatcher.getInstalledBuildNumber(this)
+                                runOnUiThread {
+                                    result.success(
+                                        mapOf(
+                                            "abi" to abi,
+                                            "sha256" to sha,
+                                            "buildNumber" to buildNo
+                                        )
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    result.success(
+                                        mapOf(
+                                            "abi" to SeederDeltaPatcher.primaryAbi(),
+                                            "sha256" to "",
+                                            "buildNumber" to 0
+                                        )
+                                    )
+                                }
+                            }
+                        }.start()
+                    }
+                    "applyDeltaPatch" -> {
+                        val patchPath = call.argument<String>("patchPath")
+                        val outputApkPath = call.argument<String>("outputApkPath")
+                        if (patchPath.isNullOrBlank() || outputApkPath.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "patchPath and outputApkPath required", null)
+                        } else {
+                            Thread {
+                                try {
+                                    SeederDeltaPatcher.applyPatch(this, patchPath, outputApkPath)
+                                    runOnUiThread { result.success(true) }
+                                } catch (e: Exception) {
+                                    runOnUiThread {
+                                        result.error("PATCH_FAILED", e.message ?: "Patch failed", null)
+                                    }
+                                }
+                            }.start()
+                        }
+                    }
                     "openUrl" -> {
-                        val url = call.argument<String>("url")
+                        val url = call.argument<String>("url")?.trim()
                         if (!url.isNullOrBlank()) {
                             try {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                val parsed = Uri.parse(url)
+                                val scheme = parsed.scheme?.lowercase()
+                                if ((scheme != "https" && scheme != "http") || parsed.host.isNullOrBlank()) {
+                                    result.error("UNSAFE_URL", "Only http/https URLs are permitted", null)
+                                    return@setMethodCallHandler
+                                }
+                                val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 }
                                 startActivity(intent)
@@ -316,7 +405,11 @@ class MainActivity : AudioServiceActivity() {
                         }
                     }
                     "saveBackupJsonToDownloads" -> {
-                        val filename = call.argument<String>("filename") ?: "seeder_music_backup.json"
+                        val rawName = call.argument<String>("filename") ?: "seeder_music_backup.json"
+                        val filename = File(rawName).name
+                            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                            .takeIf { it.isNotBlank() && it != "." && it != ".." }
+                            ?: "seeder_music_backup.json"
                         val content = call.argument<String>("content") ?: ""
                         if (content.isBlank()) {
                             result.error("EMPTY_BACKUP", "Backup content is empty", null)
@@ -695,6 +788,20 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onDestroy() {
         stopTuneCaptureInternal()
+        releaseAudioEffects()
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && _audioDeviceCallback != null) {
+                am?.unregisterAudioDeviceCallback(_audioDeviceCallback)
+            }
+        } catch (_: Exception) {}
+        _audioDeviceCallback = null
+        try {
+            if (_audioDeviceReceiver != null) {
+                unregisterReceiver(_audioDeviceReceiver)
+            }
+        } catch (_: Exception) {}
+        _audioDeviceReceiver = null
         try {
             _speechRecognizer?.destroy()
         } catch (_: Exception) {}
@@ -777,6 +884,320 @@ class MainActivity : AudioServiceActivity() {
                     pending.error("MIC_PERMISSION_DENIED", "Microphone permission denied", null)
                 }
             }
+        } else if (requestCode == BLUETOOTH_CONNECT_REQ) {
+            val pending = _pendingBtPermResult
+            _pendingBtPermResult = null
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pending?.success(granted)
+            pushAudioDeviceSnapshot()
+        }
+    }
+
+    private fun setupAudioDeviceChannel(flutterEngine: FlutterEngine) {
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.seeder.seeder_player/audio_devices")
+        _audioDeviceChannel = channel
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getConnectedDeviceInfo" -> result.success(queryConnectedAudioDeviceInfo())
+                "requestBluetoothPermission" -> {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                        result.success(true)
+                        return@setMethodCallHandler
+                    }
+                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
+                        == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        result.success(true)
+                        pushAudioDeviceSnapshot()
+                        return@setMethodCallHandler
+                    }
+                    _pendingBtPermResult = result
+                    ActivityCompat.requestPermissions(
+                        this,
+                        arrayOf(Manifest.permission.BLUETOOTH_CONNECT),
+                        BLUETOOTH_CONNECT_REQ
+                    )
+                }
+                "setMediaVolume" -> {
+                    val vol = call.argument<Int>("volume") ?: 0
+                    try {
+                        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                        val clamped = vol.coerceIn(0, maxVol)
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, 0)
+                        result.success(queryConnectedAudioDeviceInfo())
+                    } catch (e: Exception) {
+                        result.error("VOL_ERROR", e.message, null)
+                    }
+                }
+                "setSoundProfile" -> {
+                    val sessionId = call.argument<Int>("sessionId") ?: 0
+                    val mode = call.argument<String>("mode") ?: "normal"
+                    val bass = call.argument<Int>("bassStrength") ?: _currentBassStrength
+                    applyEarbudsSoundProfile(sessionId, mode, bass)
+                    result.success(queryConnectedAudioDeviceInfo())
+                }
+                "openBluetoothSettings" -> {
+                    try {
+                        val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("OPEN_BT_FAILED", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+        registerAudioDeviceListeners()
+    }
+
+    private fun hasBtConnectPermission(): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun registerAudioDeviceListeners() {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && _audioDeviceCallback == null) {
+            val cb = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                    pushAudioDeviceSnapshot()
+                }
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                    pushAudioDeviceSnapshot()
+                }
+            }
+            _audioDeviceCallback = cb
+            audioManager.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper()))
+        }
+        if (_audioDeviceReceiver == null) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    val action = intent?.action ?: return
+                    if (action == "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED") {
+                        val dev = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
+                        }
+                        val level = intent.getIntExtra("android.bluetooth.device.extra.BATTERY_LEVEL", -1)
+                        if (dev != null && level in 0..100) {
+                            _btBatteryCache[dev.address] = level
+                        }
+                    }
+                    pushAudioDeviceSnapshot()
+                }
+            }
+            _audioDeviceReceiver = receiver
+            val filter = IntentFilter().apply {
+                addAction("android.bluetooth.device.action.BATTERY_LEVEL_CHANGED")
+                addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
+                addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+                addAction(AudioManager.ACTION_HEADSET_PLUG)
+                addAction("android.media.VOLUME_CHANGED_ACTION")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(receiver, filter)
+            }
+        }
+    }
+
+    private fun pushAudioDeviceSnapshot() {
+        runOnUiThread {
+            try {
+                _audioDeviceChannel?.invokeMethod("onAudioDeviceChanged", queryConnectedAudioDeviceInfo())
+            } catch (_: Exception) {}
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun queryConnectedAudioDeviceInfo(): Map<String, Any?> {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val hasPerm = hasBtConnectPermission()
+
+        var connected = false
+        var deviceName = ""
+        var deviceAddress = ""
+        var transport = "speaker"
+        var batteryLevel = -1
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            // Prioritize Bluetooth A2DP / BLE headset over wired/USB
+            val btDeviceInfo = outputs.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET) ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER) ||
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+            }
+            val wiredInfo = outputs.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && it.type == AudioDeviceInfo.TYPE_USB_HEADSET)
+            }
+            val chosen = btDeviceInfo ?: wiredInfo
+            if (chosen != null) {
+                connected = true
+                val prodName = chosen.productName?.toString()?.trim() ?: ""
+                if (prodName.isNotEmpty() && !prodName.equals("Android", ignoreCase = true)) {
+                    deviceName = prodName
+                }
+                transport = when {
+                    btDeviceInfo != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        (chosen.type == AudioDeviceInfo.TYPE_BLE_HEADSET || chosen.type == AudioDeviceInfo.TYPE_BLE_SPEAKER) -> "ble"
+                    btDeviceInfo != null -> "bluetooth"
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && chosen.type == AudioDeviceInfo.TYPE_USB_HEADSET -> "usb"
+                    else -> "wired"
+                }
+            }
+        }
+
+        if (hasPerm) {
+            try {
+                val btManager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+                val bonded = btManager?.adapter?.bondedDevices
+                if (bonded != null) {
+                    val isConnectedMethod = BluetoothDevice::class.java.getMethod("isConnected")
+                    val batteryMethod = BluetoothDevice::class.java.getMethod("getBatteryLevel")
+                    for (dev in bonded) {
+                        val devConnected = (isConnectedMethod.invoke(dev) as? Boolean) == true
+                        if (devConnected) {
+                            val btName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                (dev.alias ?: dev.name ?: "").trim()
+                            } else {
+                                (dev.name ?: "").trim()
+                            }
+                            // Only treat audio/headset or matching device as audio earbuds
+                            val majorClass = dev.bluetoothClass?.majorDeviceClass
+                            val isAudioBt = majorClass == android.bluetooth.BluetoothClass.Device.Major.AUDIO_VIDEO ||
+                                transport == "bluetooth" || transport == "ble" ||
+                                (deviceName.isNotEmpty() && btName.equals(deviceName, ignoreCase = true))
+                            if (!isAudioBt) continue
+
+                            connected = true
+                            if (transport == "speaker") transport = "bluetooth"
+                            if (btName.isNotEmpty()) deviceName = btName
+                            deviceAddress = dev.address ?: ""
+                            val reported = (batteryMethod.invoke(dev) as? Int) ?: -1
+                            if (reported in 0..100) {
+                                batteryLevel = reported
+                                _btBatteryCache[deviceAddress] = reported
+                            } else {
+                                batteryLevel = _btBatteryCache[deviceAddress] ?: -1
+                            }
+                            break
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (connected && deviceName.isEmpty()) {
+            deviceName = when (transport) {
+                "bluetooth", "ble" -> "Bluetooth Audio"
+                "usb" -> "USB Headset"
+                "wired" -> "Wired Earphones"
+                else -> "Audio Device"
+            }
+        }
+
+        return mapOf(
+            "connected" to connected,
+            "name" to deviceName,
+            "address" to deviceAddress,
+            "transport" to transport,
+            "batteryLevel" to batteryLevel,
+            "hasBluetoothPermission" to hasPerm,
+            "volume" to currentVol,
+            "maxVolume" to maxVol,
+            "soundMode" to _currentSoundMode,
+            "bassStrength" to _currentBassStrength
+        )
+    }
+
+    private fun releaseAudioEffects() {
+        try {
+            _equalizer?.release()
+        } catch (_: Exception) {}
+        try {
+            _bassBoost?.release()
+        } catch (_: Exception) {}
+        _equalizer = null
+        _bassBoost = null
+        _fxSessionId = -1
+    }
+
+    private fun applyEarbudsSoundProfile(sessionId: Int, mode: String, bassStrength: Int) {
+        _currentSoundMode = mode
+        _currentBassStrength = bassStrength.coerceIn(0, 1000)
+        val effectiveSession = if (sessionId > 0) sessionId else 0
+        try {
+            if (_fxSessionId != effectiveSession) {
+                releaseAudioEffects()
+                _fxSessionId = effectiveSession
+                _equalizer = Equalizer(0, effectiveSession)
+                _bassBoost = BassBoost(0, effectiveSession)
+            }
+            val eq = _equalizer
+            val bass = _bassBoost
+            if (mode == "normal") {
+                eq?.enabled = false
+                bass?.enabled = false
+                return
+            }
+            if (bass != null) {
+                val str = when (mode) {
+                    "bass" -> _currentBassStrength.coerceAtLeast(450)
+                    "spatial" -> (_currentBassStrength * 0.65).toInt().coerceIn(200, 750)
+                    else -> 120
+                }
+                if (bass.strengthSupported) {
+                    bass.setStrength(str.toShort())
+                }
+                bass.enabled = mode == "bass" || mode == "spatial"
+            }
+            if (eq != null) {
+                val numBands = eq.numberOfBands.toInt().coerceAtLeast(1)
+                val range = eq.bandLevelRange
+                val minLvl = range[0].toInt()
+                val maxLvl = range[1].toInt()
+                for (band in 0 until numBands) {
+                    val centerHz = eq.getCenterFreq(band.toShort()) / 1000
+                    val target = when (mode) {
+                        "bass" -> when {
+                            centerHz < 200 -> (maxLvl * 0.68).toInt()
+                            centerHz < 600 -> (maxLvl * 0.25).toInt()
+                            centerHz > 4000 -> (maxLvl * 0.20).toInt()
+                            else -> 0
+                        }
+                        "vocal" -> when {
+                            centerHz in 700..4000 -> (maxLvl * 0.58).toInt()
+                            centerHz < 180 -> (minLvl * 0.20).toInt()
+                            else -> (maxLvl * 0.15).toInt()
+                        }
+                        "spatial" -> when {
+                            centerHz < 180 -> (maxLvl * 0.45).toInt()
+                            centerHz > 3500 -> (maxLvl * 0.62).toInt()
+                            centerHz in 400..1500 -> (minLvl * 0.15).toInt()
+                            else -> 0
+                        }
+                        else -> 0
+                    }.coerceIn(minLvl, maxLvl)
+                    eq.setBandLevel(band.toShort(), target.toShort())
+                }
+                eq.enabled = true
+            }
+        } catch (_: Exception) {
+            releaseAudioEffects()
         }
     }
 

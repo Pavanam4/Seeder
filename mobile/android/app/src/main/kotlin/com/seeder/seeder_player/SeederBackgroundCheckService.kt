@@ -696,6 +696,28 @@ private class SeederBackgroundCheckServiceRunner(private val context: Context) {
                     remoteVersion = fields.optJSONObject("version")?.optString("stringValue") ?: ""
                     remoteBuild = fields.optJSONObject("buildNumber")?.optString("integerValue")?.toIntOrNull() ?: 0
                     remoteSize = fields.optJSONObject("sizeMB")?.optString("stringValue") ?: ""
+                    val abi = SeederDeltaPatcher.primaryAbi()
+                    val flatPatchFrom = fields.optJSONObject("patchFromBuild")?.optString("integerValue")?.toIntOrNull() ?: 0
+                    val flatPatchSize = fields.optJSONObject("patchSizeMB")?.optString("stringValue") ?: ""
+                    if (flatPatchFrom == installedBuild && flatPatchSize.isNotEmpty()) {
+                        remoteSize = flatPatchSize
+                    } else {
+                        val patchesJson = fields.optJSONObject("patchesJson")?.optString("stringValue") ?: ""
+                        if (patchesJson.isNotEmpty()) {
+                            val arr = JSONArray(patchesJson)
+                            for (i in 0 until arr.length()) {
+                                val p = arr.optJSONObject(i) ?: continue
+                                val pAbi = p.optString("abi", "")
+                                if ((pAbi.isEmpty() || pAbi == abi) && p.optInt("fromBuild", 0) == installedBuild) {
+                                    val pSize = p.optString("sizeMB", p.optString("patchSizeMB", ""))
+                                    if (pSize.isNotEmpty()) {
+                                        remoteSize = pSize
+                                        break
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             } catch (_: Exception) {}
         }
@@ -706,7 +728,29 @@ private class SeederBackgroundCheckServiceRunner(private val context: Context) {
                 val obj = JSONObject(jsonBody)
                 val vVer = obj.optString("version", "")
                 val vBuild = obj.optInt("buildNumber", 0)
-                val vSize = obj.optString("sizeMB", "")
+                var vSize = obj.optString("sizeMB", "")
+                val abi = SeederDeltaPatcher.primaryAbi()
+                val patches = obj.optJSONArray("patches")
+                if (patches != null) {
+                    for (i in 0 until patches.length()) {
+                        val p = patches.optJSONObject(i) ?: continue
+                        val pAbi = p.optString("abi", "")
+                        if ((pAbi.isEmpty() || pAbi == abi) && p.optInt("fromBuild", 0) == installedBuild) {
+                            val pSize = p.optString("sizeMB", p.optString("patchSizeMB", ""))
+                            if (pSize.isNotEmpty()) {
+                                vSize = pSize
+                                break
+                            }
+                        }
+                    }
+                } else if (obj.optInt("patchFromBuild", 0) == installedBuild) {
+                    val ps = obj.optString("patchSizeMB", "")
+                    if (ps.isNotEmpty()) vSize = ps
+                } else {
+                    val abiSizes = obj.optJSONObject("abiSizes")
+                    val asize = abiSizes?.optString(abi, "") ?: ""
+                    if (asize.isNotEmpty()) vSize = asize
+                }
                 if (vBuild > remoteBuild) {
                     remoteVersion = vVer
                     remoteBuild = vBuild

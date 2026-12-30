@@ -36,7 +36,12 @@ class SeederNativeVideoController extends ChangeNotifier {
   bool _pendingMuted = false;
   int _pendingStartMs = 0;
   bool _pendingAutoplay = true;
+  bool _pendingCoverCrop = false;
+  int Function()? liveSyncPositionMs;
+  DateTime _lastDriftSnap = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _prepareWatchdog;
+
+  SeederNativeVideoController({this.liveSyncPositionMs});
 
   void _attach(int viewId) {
     _channel = MethodChannel('com.seeder.seeder_player/native_video_$viewId');
@@ -50,6 +55,7 @@ class SeederNativeVideoController extends ChangeNotifier {
           isPrepared = true;
           isBuffering = false;
           errorMessage = null;
+          _snapInitialSync();
           notifyListeners();
           break;
         case 'onBuffering':
@@ -66,6 +72,7 @@ class SeederNativeVideoController extends ChangeNotifier {
           final d = (args['durationMs'] as num?)?.toInt() ?? 0;
           if (d > 0) durationMs = d;
           isPlaying = (args['isPlaying'] as bool?) ?? isPlaying;
+          _maintainAudioVideoSync();
           notifyListeners();
           break;
         case 'onError':
@@ -98,7 +105,42 @@ class SeederNativeVideoController extends ChangeNotifier {
         muted: _pendingMuted,
         startMs: _pendingStartMs,
         autoplay: _pendingAutoplay,
+        coverCrop: _pendingCoverCrop,
       );
+    }
+  }
+
+  void _snapInitialSync() {
+    final targetFn = liveSyncPositionMs;
+    if (targetFn == null) return;
+    final targetMs = targetFn();
+    if (targetMs > 0 && (targetMs - positionMs).abs() > 200) {
+      _lastDriftSnap = DateTime.now();
+      seekTo(targetMs + 80);
+    }
+  }
+
+  void _maintainAudioVideoSync() {
+    final targetFn = liveSyncPositionMs;
+    if (targetFn == null || !isPrepared || isBuffering || !isPlaying) return;
+    final targetMs = targetFn();
+    if (targetMs <= 0) return;
+    final drift = targetMs - positionMs;
+    final now = DateTime.now();
+    if (drift.abs() > 480) {
+      if (now.difference(_lastDriftSnap).inMilliseconds > 1800) {
+        _lastDriftSnap = now;
+        if ((speed - 1.0).abs() > 0.01) setSpeed(1.0);
+        seekTo(targetMs + 90);
+      }
+      return;
+    }
+    if (drift > 140) {
+      if ((speed - 1.08).abs() > 0.02) setSpeed(1.08);
+    } else if (drift < -140) {
+      if ((speed - 0.92).abs() > 0.02) setSpeed(0.92);
+    } else if ((speed - 1.0).abs() > 0.02) {
+      setSpeed(1.0);
     }
   }
 
@@ -111,7 +153,7 @@ class SeederNativeVideoController extends ChangeNotifier {
 
   void _armWatchdog() {
     _prepareWatchdog?.cancel();
-    _prepareWatchdog = Timer(const Duration(seconds: 7), () {
+    _prepareWatchdog = Timer(const Duration(seconds: 4), () {
       if (!isPrepared && !useWebFallback) {
         if (_fallbackYoutubeId != null && _fallbackYoutubeId!.length == 11) {
           activateWebFallback(
@@ -136,6 +178,7 @@ class SeederNativeVideoController extends ChangeNotifier {
     bool muted = false,
     int startMs = 0,
     bool autoplay = true,
+    bool coverCrop = false,
   }) async {
     return loadCandidates(
       candidates: [SeederVideoCandidate(videoUrl: videoUrl, audioUrl: audioUrl)],
@@ -143,6 +186,7 @@ class SeederNativeVideoController extends ChangeNotifier {
       muted: muted,
       startMs: startMs,
       autoplay: autoplay,
+      coverCrop: coverCrop,
     );
   }
 
@@ -152,12 +196,14 @@ class SeederNativeVideoController extends ChangeNotifier {
     bool muted = false,
     int startMs = 0,
     bool autoplay = true,
+    bool coverCrop = false,
   }) async {
     _fallbackYoutubeId = fallbackYoutubeId;
     _pendingCandidates = candidates;
     _pendingMuted = muted;
     _pendingStartMs = startMs;
     _pendingAutoplay = autoplay;
+    _pendingCoverCrop = coverCrop;
 
     if (candidates.isEmpty) {
       if (fallbackYoutubeId != null && fallbackYoutubeId.length == 11) {
@@ -193,6 +239,7 @@ class SeederNativeVideoController extends ChangeNotifier {
         'muted': muted,
         'startMs': startMs,
         'autoplay': autoplay,
+        'coverCrop': coverCrop,
       });
     } catch (e) {
       _prepareWatchdog?.cancel();
@@ -280,7 +327,7 @@ class SeederNativeVideoController extends ChangeNotifier {
                 height: 100% !important;
                 left: 0 !important;
                 top: 0 !important;
-                object-fit: contain !important;
+                object-fit: ${_pendingCoverCrop ? 'cover' : 'contain'} !important;
                 background: #000 !important;
               }
             `;
@@ -385,7 +432,9 @@ class SeederNativeVideoController extends ChangeNotifier {
             final uri = Uri.tryParse(req.url);
             final host = uri?.host.toLowerCase() ?? '';
             final path = uri?.path ?? '';
-            final isEmbed = (host.endsWith('youtube.com') || host.endsWith('youtube-nocookie.com')) &&
+            final isEmbed = uri != null &&
+                uri.scheme.toLowerCase() == 'https' &&
+                (host.endsWith('youtube.com') || host.endsWith('youtube-nocookie.com')) &&
                 path.startsWith('/embed/');
             if (isEmbed || req.url == 'about:blank') {
               return NavigationDecision.navigate;
@@ -423,15 +472,17 @@ class SeederNativeVideoController extends ChangeNotifier {
         isBuffering = state == 3 || state == -1;
 
         if (state == 1 && !_webReadyToReveal) {
-          _webRevealTimer ??= Timer(const Duration(milliseconds: 2200), () {
+          _webRevealTimer ??= Timer(const Duration(milliseconds: 900), () {
             _webReadyToReveal = true;
             isPrepared = true;
             isBuffering = false;
+            _snapInitialSync();
             notifyListeners();
           });
         } else if (state == 1 && _webReadyToReveal) {
           isPrepared = true;
           isBuffering = false;
+          if (type == 'tick') _maintainAudioVideoSync();
         }
         notifyListeners();
       } else if (type == 'error') {
@@ -527,6 +578,7 @@ class SeederNativeVideoPlayer extends StatefulWidget {
   final SeederNativeVideoController controller;
   final String? posterUrl;
   final bool showBuiltInControls;
+  final bool coverCrop;
   final VoidCallback? onToggleFullscreen;
   final bool isFullscreen;
   final VoidCallback? onRetry;
@@ -537,6 +589,7 @@ class SeederNativeVideoPlayer extends StatefulWidget {
     required this.controller,
     this.posterUrl,
     this.showBuiltInControls = false,
+    this.coverCrop = false,
     this.onToggleFullscreen,
     this.isFullscreen = false,
     this.onRetry,
@@ -639,6 +692,7 @@ class _SeederNativeVideoPlayerState extends State<SeederNativeVideoPlayer> {
           id: params.id,
           viewType: _viewType,
           layoutDirection: TextDirection.ltr,
+          creationParams: {'coverCrop': widget.coverCrop},
           creationParamsCodec: const StandardMessageCodec(),
           onFocus: () => params.onFocusChanged(true),
         )

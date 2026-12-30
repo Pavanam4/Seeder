@@ -8,12 +8,44 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 enum UpdateDownloadState { none, downloading, paused, downloaded }
 
+class UpdatePatchInfo {
+  final int fromBuild;
+  final String fromSha256;
+  final String abi;
+  final String patchUrl;
+  final String sizeLabel;
+  final String targetSha256;
+
+  const UpdatePatchInfo({
+    required this.fromBuild,
+    required this.fromSha256,
+    required this.abi,
+    required this.patchUrl,
+    this.sizeLabel = '',
+    this.targetSha256 = '',
+  });
+
+  factory UpdatePatchInfo.fromJson(Map<String, dynamic> json) {
+    return UpdatePatchInfo(
+      fromBuild: (json['fromBuild'] as num?)?.toInt() ?? 0,
+      fromSha256: (json['fromSha256'] ?? '').toString().trim(),
+      abi: (json['abi'] ?? '').toString().trim(),
+      patchUrl: (json['patchUrl'] ?? '').toString().trim(),
+      sizeLabel: (json['sizeMB'] ?? json['patchSizeMB'] ?? '').toString().trim(),
+      targetSha256: (json['targetSha256'] ?? '').toString().trim(),
+    );
+  }
+}
+
 class AppUpdateInfo {
   final String version;
   final int buildNumber;
   final String apkUrl;
   final String notes;
   final String sizeLabel;
+  final Map<String, String> abiUrls;
+  final Map<String, String> abiSizes;
+  final List<UpdatePatchInfo> patches;
 
   const AppUpdateInfo({
     required this.version,
@@ -21,34 +53,176 @@ class AppUpdateInfo {
     required this.apkUrl,
     required this.notes,
     this.sizeLabel = '',
+    this.abiUrls = const {},
+    this.abiSizes = const {},
+    this.patches = const [],
   });
 
   factory AppUpdateInfo.fromJson(Map<String, dynamic> json) {
+    final abiUrls = <String, String>{};
+    if (json['abiUrls'] is Map) {
+      (json['abiUrls'] as Map).forEach((k, v) {
+        final s = v?.toString().trim() ?? '';
+        if (s.isNotEmpty) abiUrls[k.toString().trim()] = s;
+      });
+    }
+    final abiSizes = <String, String>{};
+    if (json['abiSizes'] is Map) {
+      (json['abiSizes'] as Map).forEach((k, v) {
+        final s = v?.toString().trim() ?? '';
+        if (s.isNotEmpty) abiSizes[k.toString().trim()] = s;
+      });
+    }
+    final patches = <UpdatePatchInfo>[];
+    if (json['patches'] is List) {
+      for (final p in json['patches'] as List) {
+        if (p is Map) {
+          final parsed = UpdatePatchInfo.fromJson(Map<String, dynamic>.from(p));
+          if (parsed.patchUrl.isNotEmpty) patches.add(parsed);
+        }
+      }
+    }
+    final flatPatchUrl = (json['patchUrl'] ?? '').toString().trim();
+    if (flatPatchUrl.isNotEmpty) {
+      patches.add(
+        UpdatePatchInfo(
+          fromBuild: (json['patchFromBuild'] as num?)?.toInt() ?? 0,
+          fromSha256: (json['patchFromSha256'] ?? '').toString().trim(),
+          abi: (json['patchAbi'] ?? '').toString().trim(),
+          patchUrl: flatPatchUrl,
+          sizeLabel: (json['patchSizeMB'] ?? '').toString().trim(),
+          targetSha256: (json['patchTargetSha256'] ?? '').toString().trim(),
+        ),
+      );
+    }
+
     return AppUpdateInfo(
       version: (json['version'] ?? '').toString().trim(),
       buildNumber: (json['buildNumber'] as num?)?.toInt() ?? 0,
       apkUrl: (json['apkUrl'] ?? '').toString().trim(),
       notes: (json['notes'] ?? '').toString().trim(),
       sizeLabel: (json['sizeMB'] ?? json['apkSize'] ?? '').toString().trim(),
+      abiUrls: abiUrls,
+      abiSizes: abiSizes,
+      patches: patches,
     );
   }
 
   factory AppUpdateInfo.fromFirestoreFields(Map<String, dynamic> fields) {
     String getStr(String k) => (fields[k]?['stringValue'] ?? '').toString().trim();
     int getInt(String k) => int.tryParse((fields[k]?['integerValue'] ?? '').toString()) ?? 0;
+
+    final abiUrls = <String, String>{};
+    final abiSizes = <String, String>{};
+    final patches = <UpdatePatchInfo>[];
+    try {
+      final rawAbiUrls = getStr('abiUrlsJson');
+      if (rawAbiUrls.isNotEmpty) {
+        final decoded = jsonDecode(rawAbiUrls);
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            final s = v?.toString().trim() ?? '';
+            if (s.isNotEmpty) abiUrls[k.toString().trim()] = s;
+          });
+        }
+      }
+      final rawAbiSizes = getStr('abiSizesJson');
+      if (rawAbiSizes.isNotEmpty) {
+        final decoded = jsonDecode(rawAbiSizes);
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            final s = v?.toString().trim() ?? '';
+            if (s.isNotEmpty) abiSizes[k.toString().trim()] = s;
+          });
+        }
+      }
+      final rawPatches = getStr('patchesJson');
+      if (rawPatches.isNotEmpty) {
+        final decoded = jsonDecode(rawPatches);
+        if (decoded is List) {
+          for (final p in decoded) {
+            if (p is Map) {
+              final parsed = UpdatePatchInfo.fromJson(Map<String, dynamic>.from(p));
+              if (parsed.patchUrl.isNotEmpty) patches.add(parsed);
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    final flatPatchUrl = getStr('patchUrl');
+    if (flatPatchUrl.isNotEmpty) {
+      patches.add(
+        UpdatePatchInfo(
+          fromBuild: getInt('patchFromBuild'),
+          fromSha256: getStr('patchFromSha256'),
+          abi: getStr('patchAbi'),
+          patchUrl: flatPatchUrl,
+          sizeLabel: getStr('patchSizeMB'),
+          targetSha256: getStr('patchTargetSha256'),
+        ),
+      );
+    }
+
     return AppUpdateInfo(
       version: getStr('version'),
       buildNumber: getInt('buildNumber'),
       apkUrl: getStr('apkUrl'),
       notes: getStr('notes'),
       sizeLabel: getStr('sizeMB'),
+      abiUrls: abiUrls,
+      abiSizes: abiSizes,
+      patches: patches,
+    );
+  }
+
+  ({String url, bool isPatch, String sizeLabel, String fallbackUrl, String fallbackSize})
+      resolveTarget({
+    required String abi,
+    required String installedSha256,
+    required int installedBuild,
+  }) {
+    final fallbackUrl = abiUrls[abi]?.isNotEmpty == true ? abiUrls[abi]! : apkUrl;
+    final fallbackSize = abiSizes[abi]?.isNotEmpty == true ? abiSizes[abi]! : sizeLabel;
+
+    UpdatePatchInfo? exactMatch;
+    for (final p in patches) {
+      final abiOk = p.abi.isEmpty || p.abi == abi;
+      if (!abiOk) continue;
+      if (p.fromSha256.isNotEmpty &&
+          installedSha256.isNotEmpty &&
+          p.fromSha256.toLowerCase() == installedSha256.toLowerCase()) {
+        exactMatch = p;
+        break;
+      }
+      if (p.fromSha256.isEmpty && p.fromBuild > 0 && p.fromBuild == installedBuild) {
+        exactMatch ??= p;
+      }
+    }
+
+    if (exactMatch != null) {
+      return (
+        url: exactMatch.patchUrl,
+        isPatch: true,
+        sizeLabel: exactMatch.sizeLabel.isNotEmpty ? exactMatch.sizeLabel : fallbackSize,
+        fallbackUrl: fallbackUrl,
+        fallbackSize: fallbackSize,
+      );
+    }
+
+    return (
+      url: fallbackUrl,
+      isPatch: false,
+      sizeLabel: fallbackSize,
+      fallbackUrl: apkUrl,
+      fallbackSize: sizeLabel,
     );
   }
 }
 
 class UpdateService {
-  static const String currentVersion = '1.7.8';
-  static const int currentBuildNumber = 20;
+  static const String currentVersion = '1.7.9';
+  static const int currentBuildNumber = 21;
   static const String _manifestUrl = 'https://seeder-07.vercel.app/version.json';
   static const String _firestoreBase =
       'https://firestore.googleapis.com/v1/projects/playmusic-1bcca/databases/(default)/documents';
@@ -77,6 +251,13 @@ class UpdateService {
   final ValueNotifier<bool> installHadAttemptNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<String?> statusMessageNotifier = ValueNotifier<String?>(null);
   final ValueNotifier<DateTime?> lastCheckedAtNotifier = ValueNotifier<DateTime?>(null);
+  final ValueNotifier<String> effectiveSizeLabelNotifier = ValueNotifier<String>('');
+  final ValueNotifier<bool> isDeltaPatchAvailableNotifier = ValueNotifier<bool>(false);
+
+  String _cachedDeviceAbi = 'arm64-v8a';
+  String _cachedInstalledSha256 = '';
+  int _cachedInstalledBuild = currentBuildNumber;
+  bool _deviceMetaLoaded = false;
 
   bool _silentChecked = false;
   bool _lifecycleAttached = false;
@@ -214,9 +395,18 @@ class UpdateService {
           info.version.isNotEmpty && info.version != currentVersion && info.buildNumber >= currentBuildNumber;
 
       if ((hasNewBuild || hasNewVersion) && info.apkUrl.isNotEmpty) {
+        await _ensureDeviceMeta();
+        final resolved = info.resolveTarget(
+          abi: _cachedDeviceAbi,
+          installedSha256: _cachedInstalledSha256,
+          installedBuild: _cachedInstalledBuild,
+        );
+        effectiveSizeLabelNotifier.value = resolved.sizeLabel;
+        isDeltaPatchAvailableNotifier.value = resolved.isPatch;
+
         availableUpdateNotifier.value = info;
         await syncCachedUpdateState(info);
-        final sizePart = info.sizeLabel.isNotEmpty ? ' (${info.sizeLabel})' : '';
+        final sizePart = resolved.sizeLabel.isNotEmpty ? ' (${resolved.sizeLabel})' : '';
         if (!silent) {
           if (downloadStateNotifier.value == UpdateDownloadState.downloaded) {
             statusMessageNotifier.value =
@@ -260,11 +450,31 @@ class UpdateService {
     return dir;
   }
 
-  Future<({File apkFile, File partFile})> _getUpdateFiles(AppUpdateInfo update) async {
+  Future<void> _ensureDeviceMeta() async {
+    if (_deviceMetaLoaded && _cachedInstalledSha256.isNotEmpty) return;
+    try {
+      final raw = await _channel.invokeMethod<dynamic>('getInstalledApkInfo');
+      if (raw is Map) {
+        _cachedDeviceAbi = (raw['abi'] ?? 'arm64-v8a').toString().trim();
+        _cachedInstalledSha256 = (raw['sha256'] ?? '').toString().trim();
+        final b = (raw['buildNumber'] as num?)?.toInt() ?? 0;
+        if (b > 0) _cachedInstalledBuild = b;
+        _deviceMetaLoaded = true;
+      }
+    } catch (_) {}
+  }
+
+  Future<({File apkFile, File partFile, File patchFile, File patchPartFile})> _getUpdateFiles(
+      AppUpdateInfo update) async {
     final dir = await _getUpdatesDir();
     final safeVer = update.version.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
     final base = '${dir.path}/seeder-update-v$safeVer-b${update.buildNumber}';
-    return (apkFile: File('$base.apk'), partFile: File('$base.apk.part'));
+    return (
+      apkFile: File('$base.apk'),
+      partFile: File('$base.apk.part'),
+      patchFile: File('$base.sdp'),
+      patchPartFile: File('$base.sdp.part'),
+    );
   }
 
   Future<void> _cleanupStaleApks({required String? keepVersion, required int? keepBuild}) async {
@@ -316,8 +526,11 @@ class UpdateService {
         }
       }
 
-      if (files.partFile.existsSync()) {
-        final partLen = files.partFile.lengthSync();
+      final activePartFile = files.patchPartFile.existsSync()
+          ? files.patchPartFile
+          : files.partFile;
+      if (activePartFile.existsSync()) {
+        final partLen = activePartFile.lengthSync();
         if (partLen > 0) {
           downloadedApkPathNotifier.value = null;
           downloadedBytesNotifier.value = partLen;
@@ -384,6 +597,8 @@ class UpdateService {
       final files = await _getUpdateFiles(update);
       if (files.apkFile.existsSync()) files.apkFile.deleteSync();
       if (files.partFile.existsSync()) files.partFile.deleteSync();
+      if (files.patchFile.existsSync()) files.patchFile.deleteSync();
+      if (files.patchPartFile.existsSync()) files.patchPartFile.deleteSync();
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove(_prefDlBytes);
       await prefs.remove(_prefDlTotal);
@@ -433,18 +648,20 @@ class UpdateService {
     }
   }
 
-  /// Downloads the APK with HTTP Range pause/resume support, never re-downloading an
-  /// already-completed APK for this version/build, then triggers Android's installer.
+  /// Downloads either a smart delta patch (only changed bytes) or ABI APK with
+  /// HTTP Range pause/resume support, never re-downloading an already-completed APK.
   Future<bool> downloadAndInstallUpdate(
     AppUpdateInfo update, {
     bool forceRedownload = false,
+    bool bypassPatch = false,
   }) async {
     _ensureLifecycleObserver();
     if (isDownloadingNotifier.value) return false;
 
+    await _ensureDeviceMeta();
     final files = await _getUpdateFiles(update);
 
-    // Never re-download if this update APK is already downloaded!
+    // Never re-download if this update APK is already reconstructed & saved!
     if (!forceRedownload && files.apkFile.existsSync() && files.apkFile.lengthSync() >= 1024 * 1024) {
       await syncCachedUpdateState(update);
       return installDownloadedUpdate(update);
@@ -453,6 +670,21 @@ class UpdateService {
     if (forceRedownload) {
       await discardCachedUpdate(update);
     }
+
+    final resolved = update.resolveTarget(
+      abi: _cachedDeviceAbi,
+      installedSha256: _cachedInstalledSha256,
+      installedBuild: _cachedInstalledBuild,
+    );
+    final usePatch = !bypassPatch && resolved.isPatch && resolved.url.isNotEmpty;
+    final targetUrl = usePatch ? resolved.url : resolved.fallbackUrl;
+    final parsedTarget = Uri.tryParse(targetUrl);
+    if (parsedTarget == null || parsedTarget.scheme.toLowerCase() != 'https') {
+      statusMessageNotifier.value = 'Blocked insecure update URL.';
+      return false;
+    }
+    final File activePart = usePatch ? files.patchPartFile : files.partFile;
+    final File activeComplete = usePatch ? files.patchFile : files.apkFile;
 
     _pauseRequested = false;
     isDownloadingNotifier.value = true;
@@ -463,7 +695,7 @@ class UpdateService {
     IOSink? sink;
 
     try {
-      int existingBytes = files.partFile.existsSync() ? files.partFile.lengthSync() : 0;
+      int existingBytes = activePart.existsSync() ? activePart.lengthSync() : 0;
       final prefs = await SharedPreferences.getInstance();
       final savedVer = prefs.getString(_prefDlVersion) ?? '';
       final savedBuild = prefs.getInt(_prefDlBuild) ?? 0;
@@ -472,17 +704,25 @@ class UpdateService {
           : 0;
 
       if (existingBytes > 0 && savedTotal > 0 && existingBytes == savedTotal) {
-        await files.partFile.rename(files.apkFile.path);
-        await syncCachedUpdateState(update);
-        isDownloadingNotifier.value = false;
-        return installDownloadedUpdate(update);
+        if (activeComplete.existsSync()) activeComplete.deleteSync();
+        await activePart.rename(activeComplete.path);
+        return await _finalizeDownloadedTarget(
+          update: update,
+          files: files,
+          usePatch: usePatch,
+          receivedBytes: existingBytes,
+          totalBytes: savedTotal,
+          client: client,
+        );
       }
 
       statusMessageNotifier.value = existingBytes > 0
           ? 'Resuming v${update.version} download...'
-          : 'Downloading v${update.version}...';
+          : (usePatch
+              ? 'Downloading v${update.version} smart patch...'
+              : 'Downloading v${update.version}...');
 
-      final request = http.Request('GET', Uri.parse(update.apkUrl));
+      final request = http.Request('GET', Uri.parse(targetUrl));
       if (existingBytes > 0) {
         request.headers['Range'] = 'bytes=$existingBytes-';
       }
@@ -490,6 +730,12 @@ class UpdateService {
       final response = await client.send(request).timeout(const Duration(seconds: 25));
 
       if (response.statusCode == 404) {
+        if (usePatch && resolved.fallbackUrl.isNotEmpty && resolved.fallbackUrl != targetUrl) {
+          client.close();
+          _activeClient = null;
+          isDownloadingNotifier.value = false;
+          return downloadAndInstallUpdate(update, bypassPatch: true);
+        }
         statusMessageNotifier.value = 'Update file is not uploaded yet.';
         downloadStateNotifier.value =
             existingBytes > 0 ? UpdateDownloadState.paused : UpdateDownloadState.none;
@@ -497,10 +743,16 @@ class UpdateService {
       }
 
       if (response.statusCode == 416 && existingBytes > 0) {
-        await files.partFile.rename(files.apkFile.path);
-        await syncCachedUpdateState(update);
-        isDownloadingNotifier.value = false;
-        return installDownloadedUpdate(update);
+        if (activeComplete.existsSync()) activeComplete.deleteSync();
+        await activePart.rename(activeComplete.path);
+        return await _finalizeDownloadedTarget(
+          update: update,
+          files: files,
+          usePatch: usePatch,
+          receivedBytes: existingBytes,
+          totalBytes: savedTotal,
+          client: client,
+        );
       }
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -523,8 +775,8 @@ class UpdateService {
       }
 
       int received = isPartial ? existingBytes : 0;
-      if (!isPartial && files.partFile.existsSync()) {
-        files.partFile.deleteSync();
+      if (!isPartial && activePart.existsSync()) {
+        activePart.deleteSync();
       }
 
       downloadedBytesNotifier.value = received;
@@ -534,7 +786,7 @@ class UpdateService {
       }
       await _persistDownloadMeta(update, downloadedBytes: received, totalBytes: totalBytes);
 
-      sink = files.partFile.openWrite(
+      sink = activePart.openWrite(
         mode: isPartial ? FileMode.append : FileMode.writeOnly,
       );
       _activeSink = sink;
@@ -571,19 +823,19 @@ class UpdateService {
         return false;
       }
 
-      if (files.apkFile.existsSync()) files.apkFile.deleteSync();
-      await files.partFile.rename(files.apkFile.path);
+      if (activeComplete.existsSync()) activeComplete.deleteSync();
+      await activePart.rename(activeComplete.path);
 
-      downloadedApkPathNotifier.value = files.apkFile.path;
-      downloadedBytesNotifier.value = received;
-      if (totalBytes > 0) totalBytesNotifier.value = totalBytes;
-      downloadProgressNotifier.value = 1.0;
-      downloadStateNotifier.value = UpdateDownloadState.downloaded;
-      isDownloadingNotifier.value = false;
-
-      return await installDownloadedUpdate(update);
+      return await _finalizeDownloadedTarget(
+        update: update,
+        files: files,
+        usePatch: usePatch,
+        receivedBytes: received,
+        totalBytes: totalBytes,
+        client: client,
+      );
     } catch (_) {
-      final partialLen = files.partFile.existsSync() ? files.partFile.lengthSync() : 0;
+      final partialLen = activePart.existsSync() ? activePart.lengthSync() : 0;
       if (_pauseRequested || partialLen > 0) {
         downloadedBytesNotifier.value = partialLen;
         downloadStateNotifier.value = UpdateDownloadState.paused;
@@ -606,6 +858,48 @@ class UpdateService {
       _activeClient = null;
       isDownloadingNotifier.value = false;
     }
+  }
+
+  Future<bool> _finalizeDownloadedTarget({
+    required AppUpdateInfo update,
+    required ({File apkFile, File partFile, File patchFile, File patchPartFile}) files,
+    required bool usePatch,
+    required int receivedBytes,
+    required int totalBytes,
+    required http.Client client,
+  }) async {
+    if (usePatch) {
+      statusMessageNotifier.value = 'Building v${update.version} update on device...';
+      try {
+        await _channel.invokeMethod('applyDeltaPatch', {
+          'patchPath': files.patchFile.path,
+          'outputApkPath': files.apkFile.path,
+        });
+        try {
+          if (files.patchFile.existsSync()) files.patchFile.deleteSync();
+        } catch (_) {}
+      } catch (_) {
+        try {
+          if (files.patchFile.existsSync()) files.patchFile.deleteSync();
+          if (files.apkFile.existsSync()) files.apkFile.deleteSync();
+        } catch (_) {}
+        client.close();
+        _activeClient = null;
+        isDownloadingNotifier.value = false;
+        statusMessageNotifier.value = 'Switching to standard package download...';
+        return downloadAndInstallUpdate(update, bypassPatch: true);
+      }
+    }
+
+    downloadedApkPathNotifier.value = files.apkFile.path;
+    final finalSize = files.apkFile.existsSync() ? files.apkFile.lengthSync() : receivedBytes;
+    downloadedBytesNotifier.value = finalSize;
+    totalBytesNotifier.value = finalSize;
+    downloadProgressNotifier.value = 1.0;
+    downloadStateNotifier.value = UpdateDownloadState.downloaded;
+    isDownloadingNotifier.value = false;
+
+    return await installDownloadedUpdate(update);
   }
 }
 

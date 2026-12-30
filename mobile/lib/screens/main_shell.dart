@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../services/audio_player_handler.dart';
+import '../services/earbuds_service.dart';
 import '../services/seasonal_theme_service.dart';
 import '../services/smart_notification_service.dart';
 import '../services/storage_service.dart';
 import '../services/update_service.dart';
 import '../widgets/christmas_theme_widgets.dart';
 import '../widgets/connect_devices_sheet.dart';
+import '../widgets/earbuds_status_banner.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/now_playing_theater.dart';
 import 'home_screen.dart';
@@ -41,6 +43,8 @@ class _MainShellState extends State<MainShell> {
       LibraryScreen(audioHandler: widget.audioHandler),
     ];
     widget.audioHandler.statusNotifier.addListener(_onAudioStatusChanged);
+    EarbudsService().init();
+    EarbudsService().attachAudioHandler(widget.audioHandler);
     UpdateService().checkOnStartup();
     UpdateService().availableUpdateNotifier.addListener(_onUpdateAvailable);
     SmartNotificationService().pendingTappedTrackNotifier.addListener(_onNotificationTrackTapped);
@@ -490,6 +494,9 @@ class _MainShellState extends State<MainShell> {
               Expanded(
                 child: Column(
                   children: [
+                    EarbudsStatusBanner(
+                      audioHandler: widget.audioHandler,
+                    ),
                     const RampStatusStrip(),
                     Expanded(
                       child: IndexedStack(
@@ -533,9 +540,15 @@ class _MainShellState extends State<MainShell> {
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         body: Column(
           children: [
-            const SafeArea(
+            SafeArea(
               bottom: false,
-              child: RampStatusStrip(),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  EarbudsStatusBanner(audioHandler: widget.audioHandler),
+                  const RampStatusStrip(),
+                ],
+              ),
             ),
             // Current Tab Page View
             Expanded(
@@ -616,7 +629,12 @@ class _MainShellState extends State<MainShell> {
     final isSelected = _currentIndex == index;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => setState(() => _currentIndex = index),
+      onTap: () {
+        if (index != 0) {
+          EarbudsService().setTopBannerVisible(true);
+        }
+        setState(() => _currentIndex = index);
+      },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 280),
         curve: Curves.easeOutCubic,

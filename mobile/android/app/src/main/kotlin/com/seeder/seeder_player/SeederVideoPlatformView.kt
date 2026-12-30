@@ -35,7 +35,9 @@ class SeederVideoViewFactory(
     private val messenger: BinaryMessenger
 ) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
     override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
-        return SeederVideoPlatformView(context, messenger, viewId)
+        val map = args as? Map<*, *>
+        val initialCoverCrop = (map?.get("coverCrop") as? Boolean) ?: false
+        return SeederVideoPlatformView(context, messenger, viewId, initialCoverCrop)
     }
 }
 
@@ -43,7 +45,8 @@ class SeederVideoViewFactory(
 class SeederVideoPlatformView(
     private val context: Context,
     messenger: BinaryMessenger,
-    viewId: Int
+    viewId: Int,
+    initialCoverCrop: Boolean = false
 ) : PlatformView, MethodChannel.MethodCallHandler {
 
     companion object {
@@ -55,6 +58,8 @@ class SeederVideoPlatformView(
     private val channel = MethodChannel(messenger, "com.seeder.seeder_player/native_video_$viewId")
     private val container = FrameLayout(context).apply {
         setBackgroundColor(Color.BLACK)
+        clipChildren = true
+        clipToPadding = true
         layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
@@ -87,6 +92,7 @@ class SeederVideoPlatformView(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var videoWidth = 16
     private var videoHeight = 9
+    private var coverCrop = initialCoverCrop
     private var isDisposed = false
     private var lastPreparedDuration = -1L
 
@@ -245,12 +251,22 @@ class SeederVideoPlatformView(
 
         val targetW: Int
         val targetH: Int
-        if (videoRatio > containerRatio) {
-            targetW = cw
-            targetH = (cw / videoRatio).toInt().coerceAtLeast(1)
+        if (coverCrop) {
+            if (videoRatio > containerRatio) {
+                targetH = ch
+                targetW = (ch * videoRatio).toInt().coerceAtLeast(1)
+            } else {
+                targetW = cw
+                targetH = (cw / videoRatio).toInt().coerceAtLeast(1)
+            }
         } else {
-            targetH = ch
-            targetW = (ch * videoRatio).toInt().coerceAtLeast(1)
+            if (videoRatio > containerRatio) {
+                targetW = cw
+                targetH = (cw / videoRatio).toInt().coerceAtLeast(1)
+            } else {
+                targetH = ch
+                targetW = (ch * videoRatio).toInt().coerceAtLeast(1)
+            }
         }
 
         val lp = textureView.layoutParams as? FrameLayout.LayoutParams ?: return
@@ -272,6 +288,11 @@ class SeederVideoPlatformView(
                 currentMuted = call.argument<Boolean>("muted") ?: false
                 currentStartMs = (call.argument<Number>("startMs")?.toLong() ?: 0L).coerceAtLeast(0L)
                 currentAutoplay = call.argument<Boolean>("autoplay") ?: true
+                val nextCoverCrop = call.argument<Boolean>("coverCrop")
+                if (nextCoverCrop != null && nextCoverCrop != coverCrop) {
+                    coverCrop = nextCoverCrop
+                    mainHandler.post { applyAspectFit() }
+                }
 
                 val rawCandidates = call.argument<List<*>>("candidates")
                 val parsed = mutableListOf<CandidateSource>()

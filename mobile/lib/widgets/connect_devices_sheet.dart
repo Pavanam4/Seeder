@@ -55,7 +55,6 @@ class RampStatusStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = AppTheme.liveAccent(context);
     return ValueListenableBuilder<JamRole>(
       valueListenable: GroupJamService().roleNotifier,
       builder: (_, role, __) {
@@ -86,6 +85,7 @@ class RampStatusStrip extends StatelessWidget {
                 }
 
                 return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
                   onTap: () {
                     HapticFeedback.lightImpact();
                     showConnectDevicesSheet(context);
@@ -94,43 +94,42 @@ class RampStatusStrip extends StatelessWidget {
                     width: double.infinity,
                     margin: margin,
                     height: 24,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
                     decoration: BoxDecoration(
-                      color: enabled
-                          ? accent.withValues(alpha: 0.14)
-                          : const Color(0xFF141418),
+                      color: const Color(0xFF141416),
                       border: Border(
                         bottom: BorderSide(
-                          color: enabled
-                              ? accent.withValues(alpha: 0.35)
-                              : Colors.white.withValues(alpha: 0.08),
-                          width: 0.8,
+                          color: Colors.white.withValues(alpha: 0.08),
+                          width: 0.7,
                         ),
                       ),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        RampLogoMark(size: 12, active: enabled),
+                        RampLogoMark(
+                          size: 12.5,
+                          active: enabled,
+                          color: Colors.white70,
+                        ),
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(
                             stripText,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.1,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.85),
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
                         ),
                         const SizedBox(width: 4),
-                        Icon(
+                        const Icon(
                           Icons.chevron_right_rounded,
                           size: 14,
-                          color: Colors.white.withValues(alpha: 0.65),
+                          color: Colors.white38,
                         ),
                       ],
                     ),
@@ -149,16 +148,19 @@ class RampStatusStrip extends StatelessWidget {
 /// Ramp 5-device connection status and opening the Ramp sheet.
 class ConnectDevicesButton extends StatelessWidget {
   final bool compact;
+  final bool borderless;
 
   const ConnectDevicesButton({
     super.key,
     this.compact = false,
+    this.borderless = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final accent = AppTheme.liveAccent(context);
-    final btnSize = compact ? 32.0 : 34.0;
+    final btnSize = compact ? 32.0 : 42.0;
+    final logoSize = compact ? 16.0 : 20.0;
     return ValueListenableBuilder<JamRole>(
       valueListenable: GroupJamService().roleNotifier,
       builder: (_, role, __) => ValueListenableBuilder<bool>(
@@ -174,28 +176,35 @@ class ConnectDevicesButton extends StatelessWidget {
               duration: const Duration(milliseconds: 200),
               width: btnSize,
               height: btnSize,
-              decoration: BoxDecoration(
-                color: isSynced
-                    ? accent.withValues(alpha: 0.16)
-                    : const Color(0xFF161619),
-                borderRadius: BorderRadius.circular(11),
-                border: Border.all(
-                  color: isSynced
-                      ? accent.withValues(alpha: 0.65)
-                      : Colors.white.withValues(alpha: 0.12),
-                ),
-              ),
+              decoration: borderless
+                  ? BoxDecoration(
+                      color: isSynced
+                          ? accent.withValues(alpha: 0.16)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(99),
+                    )
+                  : BoxDecoration(
+                      color: isSynced
+                          ? accent.withValues(alpha: 0.16)
+                          : const Color(0xFF161619),
+                      borderRadius: BorderRadius.circular(compact ? 11 : 13),
+                      border: Border.all(
+                        color: isSynced
+                            ? accent.withValues(alpha: 0.65)
+                            : Colors.white.withValues(alpha: 0.12),
+                      ),
+                    ),
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  RampLogoMark(size: 16, active: isSynced),
+                  RampLogoMark(size: logoSize, active: isSynced),
                   if (isSynced)
                     Positioned(
-                      right: 4,
-                      top: 4,
+                      right: compact ? 4 : 6,
+                      top: compact ? 4 : 6,
                       child: Container(
-                        width: 5,
-                        height: 5,
+                        width: 5.5,
+                        height: 5.5,
                         decoration: BoxDecoration(
                           color: accent,
                           shape: BoxShape.circle,
@@ -451,29 +460,28 @@ class _RampFloatingSpeakerControlState extends State<RampFloatingSpeakerControl>
 }
 
 Future<void> showConnectDevicesSheet(BuildContext context) {
-  return showModalBottomSheet(
+  return showModalBottomSheet<void>(
     context: context,
-    backgroundColor: const Color(0xFF121215),
+    backgroundColor: const Color(0xFF19191B),
     isScrollControlled: true,
     shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
     ),
-    builder: (_) => const _ConnectDevicesSheet(),
+    builder: (_) => const RampSettingsScreen(),
   );
 }
 
-class _ConnectDevicesSheet extends StatefulWidget {
-  const _ConnectDevicesSheet();
+class RampSettingsScreen extends StatefulWidget {
+  const RampSettingsScreen({super.key});
 
   @override
-  State<_ConnectDevicesSheet> createState() => _ConnectDevicesSheetState();
+  State<RampSettingsScreen> createState() => _RampSettingsScreenState();
 }
 
-class _ConnectDevicesSheetState extends State<_ConnectDevicesSheet> {
+class _RampSettingsScreenState extends State<RampSettingsScreen> {
   final GroupJamService _jam = GroupJamService();
   final TextEditingController _codeController = TextEditingController();
 
-  bool _isJoinTab = false;
   bool _busy = false;
   String? _errorText;
 
@@ -521,297 +529,254 @@ class _ConnectDevicesSheetState extends State<_ConnectDevicesSheet> {
     final accent = AppTheme.liveAccent(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(20, 12, 20, 22 + bottomInset),
-        child: ValueListenableBuilder<JamRole>(
-          valueListenable: _jam.roleNotifier,
-          builder: (_, role, __) => ValueListenableBuilder<bool>(
-            valueListenable: _jam.syncEnabledNotifier,
-            builder: (_, syncOn, __) => ValueListenableBuilder<List<JamMember>>(
-              valueListenable: _jam.membersNotifier,
-              builder: (_, members, __) => ValueListenableBuilder<String?>(
-                valueListenable: _jam.roomCodeNotifier,
-                builder: (_, code, __) => SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Center(
-                        child: Container(
-                          width: 38,
-                          height: 4,
-                          margin: const EdgeInsets.only(bottom: 14),
-                          decoration: BoxDecoration(
-                            color: Colors.white24,
-                            borderRadius: BorderRadius.circular(99),
-                          ),
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          Container(
-                            width: 38,
-                            height: 38,
+    return ValueListenableBuilder<JamRole>(
+      valueListenable: _jam.roleNotifier,
+      builder: (_, role, __) => ValueListenableBuilder<bool>(
+        valueListenable: _jam.syncEnabledNotifier,
+        builder: (_, syncOn, __) => ValueListenableBuilder<List<JamMember>>(
+          valueListenable: _jam.membersNotifier,
+          builder: (_, members, __) => ValueListenableBuilder<String?>(
+            valueListenable: _jam.roomCodeNotifier,
+            builder: (_, code, __) {
+              final isHost = role == JamRole.host;
+              final headerSubtitle = role == JamRole.none
+                  ? 'Play together on up to 5 phones'
+                  : '${members.length}/5 phones connected  •  ${isHost ? 'Hosting' : 'Listening along'}';
+
+              return SafeArea(
+                top: false,
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: bottomInset + 14),
+                  child: SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 10),
+                        Center(
+                          child: Container(
+                            width: 36,
+                            height: 4,
                             decoration: BoxDecoration(
-                              color: accent.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(11),
+                              color: Colors.white24,
+                              borderRadius: BorderRadius.circular(2),
                             ),
-                            child: Center(
-                              child: RampLogoMark(size: 20, color: accent),
-                            ),
-                          ),
-                          const SizedBox(width: 11),
-                          const Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Ramp',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 17.5,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.3,
-                                  ),
-                                ),
-                                Text(
-                                  'Play together on up to 5 phones',
-                                  style: TextStyle(
-                                    color: AppTheme.textSecondary,
-                                    fontSize: 11.5,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            icon: const Icon(Icons.close_rounded, color: AppTheme.textMuted),
-                            onPressed: () => Navigator.of(context).pop(),
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(height: 16),
-
-                      if (role == JamRole.none)
-                        _buildDisconnectedBody(accent)
-                      else
-                        _buildActiveSessionBody(role, syncOn, code ?? '', members, accent),
-
-                      if (_errorText != null) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          _errorText!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Color(0xFFF87171),
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
                           ),
                         ),
+                        // Compact bottom-sheet header in Settings aesthetic
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(20, 14, 16, 12),
+                          child: Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 20,
+                                backgroundColor: const Color(0xFF262629),
+                                child: RampLogoMark(
+                                  size: 18,
+                                  active: role != JamRole.none && syncOn,
+                                  color: role != JamRole.none && syncOn ? accent : Colors.white70,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Ramp',
+                                      style: TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                        letterSpacing: -0.2,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      headerSubtitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 12.5, color: Colors.white54),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (role != JamRole.none)
+                                GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () async {
+                                    HapticFeedback.mediumImpact();
+                                    await _jam.leaveSession();
+                                    if (mounted) setState(() => _errorText = null);
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+                                    child: Text(
+                                      isHost ? 'End' : 'Leave',
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFFF87171),
+                                      ),
+                                    ),
+                                  ),
+                                )
+                              else
+                                IconButton(
+                                  icon: const Icon(Icons.close_rounded, color: Colors.white54, size: 20),
+                                  onPressed: () => Navigator.of(context).pop(),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const _RampDivider(),
+                        if (role == JamRole.none)
+                          ..._buildDisconnectedRows(accent)
+                        else
+                          ..._buildActiveRows(role, syncOn, code ?? '', members, accent),
+                        if (_errorText != null)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                            child: Text(
+                              _errorText!,
+                              style: const TextStyle(
+                                color: Color(0xFFF87171),
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
                       ],
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ),
     );
   }
 
-  Widget _buildDisconnectedBody(Color accent) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: const Color(0xFF0A0A0C),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-          ),
+  List<Widget> _buildDisconnectedRows(Color accent) {
+    return [
+      const _RampSectionLabel('Host Session'),
+      InkWell(
+        onTap: _busy ? null : _startHost,
+        splashColor: Colors.white10,
+        highlightColor: Colors.white.withValues(alpha: 0.04),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           child: Row(
             children: [
-              _tabPill(
-                label: 'Share Music',
-                selected: !_isJoinTab,
-                onTap: () => setState(() {
-                  _isJoinTab = false;
-                  _errorText = null;
-                }),
+              const Icon(Icons.wifi_tethering_rounded, color: Colors.white70, size: 21),
+              const SizedBox(width: 14),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Start Ramp',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.white,
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      'Generate a room code for up to 4 friends',
+                      style: TextStyle(fontSize: 12.5, color: Colors.white54),
+                    ),
+                  ],
+                ),
               ),
-              _tabPill(
-                label: 'Join Session',
-                selected: _isJoinTab,
-                onTap: () => setState(() {
-                  _isJoinTab = true;
-                  _errorText = null;
-                }),
-              ),
+              const SizedBox(width: 10),
+              if (_busy)
+                SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                )
+              else
+                Text(
+                  'Start',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                  ),
+                ),
             ],
           ),
         ),
-        const SizedBox(height: 16),
-        if (!_isJoinTab)
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: const Color(0xFF18181D),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+      ),
+
+      const SizedBox(height: 14),
+      const _RampSectionLabel('Join Existing Room'),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+        child: Row(
+          children: [
+            const Icon(Icons.pin_outlined, color: Colors.white70, size: 21),
+            const SizedBox(width: 14),
+            Expanded(
+              child: TextField(
+                controller: _codeController,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 3.5,
+                ),
+                decoration: InputDecoration(
+                  counterText: '',
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                  hintText: '6-digit code',
+                  hintStyle: const TextStyle(
+                    color: Colors.white38,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.2,
+                  ),
+                  border: UnderlineInputBorder(
+                    borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+                  ),
+                  enabledBorder: UnderlineInputBorder(
+                    borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+                  ),
+                  focusedBorder: UnderlineInputBorder(
+                    borderSide: BorderSide(color: accent, width: 1.4),
+                  ),
+                ),
+                onSubmitted: (_) => _joinHost(),
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Listen together in real time',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Connect up to 4 friends (5 phones total) so everyone hears the exact same song together.',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 12.5,
-                    height: 1.4,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: accent,
-                      foregroundColor: Colors.black,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    onPressed: _busy ? null : _startHost,
-                    icon: _busy
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.black,
-                            ),
-                          )
-                        : const RampLogoMark(size: 18, color: Colors.black),
-                    label: Text(
-                      _busy ? 'Starting...' : 'Start Ramp',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                    ),
-                  ),
-                ),
-              ],
+            const SizedBox(width: 14),
+            TextButton(
+              style: TextButton.styleFrom(
+                backgroundColor: accent,
+                foregroundColor: Colors.black,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              onPressed: _busy ? null : _joinHost,
+              child: Text(
+                _busy ? '...' : 'Connect',
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+              ),
             ),
-          )
-        else
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: const Color(0xFF18181D),
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  'Enter Ramp Code',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Ask the host for their 6-digit Ramp code to play along.',
-                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 12.5),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: _codeController,
-                  keyboardType: TextInputType.number,
-                  maxLength: 6,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 6,
-                  ),
-                  decoration: InputDecoration(
-                    counterText: '',
-                    hintText: '000000',
-                    hintStyle: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.2),
-                      letterSpacing: 6,
-                    ),
-                    filled: true,
-                    fillColor: const Color(0xFF0A0A0C),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      borderSide: BorderSide(color: accent, width: 1.5),
-                    ),
-                  ),
-                  onSubmitted: (_) => _joinHost(),
-                ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  height: 46,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.white,
-                      foregroundColor: Colors.black,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    onPressed: _busy ? null : _joinHost,
-                    child: _busy
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.black,
-                            ),
-                          )
-                        : const Text(
-                            'Connect & Sync',
-                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                          ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-      ],
-    );
+          ],
+        ),
+      ),
+    ];
   }
 
-  Widget _buildActiveSessionBody(
+  List<Widget> _buildActiveRows(
     JamRole role,
     bool syncOn,
     String code,
@@ -821,265 +786,163 @@ class _ConnectDevicesSheetState extends State<_ConnectDevicesSheet> {
     final isHost = role == JamRole.host;
     final formattedCode =
         code.length == 6 ? '${code.substring(0, 3)} ${code.substring(3)}' : code;
+    final remainingSlots = (GroupJamService.maxDevices - members.length).clamp(0, 5);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Slim unified top control strip (compact, zero clutter)
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: const Color(0xFF18181D),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: syncOn
-                  ? accent.withValues(alpha: 0.42)
-                  : Colors.white.withValues(alpha: 0.08),
-            ),
-          ),
+    return [
+      const _RampSectionLabel('Session'),
+      InkWell(
+        onTap: () => _jam.setSyncEnabled(!syncOn),
+        splashColor: Colors.white10,
+        highlightColor: Colors.white.withValues(alpha: 0.04),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
           child: Row(
             children: [
-              RampLogoMark(size: 16, active: syncOn),
-              const SizedBox(width: 9),
+              const Icon(Icons.sync_rounded, color: Colors.white70, size: 21),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      syncOn ? 'Ramp Active' : 'Ramp Paused',
+                      syncOn ? 'Sync Active' : 'Sync Paused',
                       style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
                         color: Colors.white,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                    Text(
-                      '${members.length}/5 phones connected',
-                      style: const TextStyle(
-                        color: AppTheme.textSecondary,
-                        fontSize: 11,
-                      ),
+                    const SizedBox(height: 2),
+                    const Text(
+                      'Play exact same track & position together',
+                      style: TextStyle(fontSize: 12.5, color: Colors.white54),
                     ),
                   ],
                 ),
               ),
-              if (isHost && formattedCode.isNotEmpty) ...[
-                GestureDetector(
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: code));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Ramp code $code copied')),
-                    );
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0A0A0C),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          formattedCode,
-                          style: TextStyle(
-                            color: accent,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 1.4,
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        const Icon(Icons.copy_rounded, size: 13, color: Colors.white70),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-              ],
-              Transform.scale(
-                scale: 0.85,
-                child: Switch.adaptive(
-                  value: syncOn,
-                  activeThumbColor: accent,
-                  activeTrackColor: accent.withValues(alpha: 0.35),
-                  onChanged: (v) => _jam.setSyncEnabled(v),
-                ),
+              const SizedBox(width: 10),
+              Switch(
+                value: syncOn,
+                onChanged: (v) => _jam.setSyncEnabled(v),
+                activeThumbColor: Colors.white,
+                activeTrackColor: accent,
+                inactiveThumbColor: Colors.white,
+                inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
+                trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
             ],
           ),
         ),
+      ),
 
-        const SizedBox(height: 12),
-
-        Text(
-          'CONNECTED PHONES (${members.length}/5)',
-          style: const TextStyle(
-            color: AppTheme.textMuted,
-            fontSize: 11,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.8,
-          ),
-        ),
-        const SizedBox(height: 8),
-
-        ...List.generate(GroupJamService.maxDevices, (idx) {
-          if (idx < members.length) {
-            final m = members[idx];
-            final cleanName = RampStatusStrip._cleanLabel(m.name);
-            return Container(
-              margin: const EdgeInsets.only(bottom: 7),
-              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-              decoration: BoxDecoration(
-                color: const Color(0xFF18181D),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: m.isHost
-                      ? accent.withValues(alpha: 0.35)
-                      : Colors.white.withValues(alpha: 0.07),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF4ADE80),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      cleanName.isNotEmpty ? cleanName : m.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    m.isHost ? 'Host' : 'Connected',
-                    style: TextStyle(
-                      color: m.isHost ? accent : const Color(0xFF4ADE80),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  if (isHost && !m.isHost) ...[
-                    const SizedBox(width: 6),
-                    GestureDetector(
-                      onTap: () => _jam.kickMember(m.id),
-                      child: const Icon(
-                        Icons.close_rounded,
-                        size: 18,
-                        color: AppTheme.textMuted,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+      if (isHost && formattedCode.isNotEmpty) ...[
+        const _RampDivider(),
+        InkWell(
+          onTap: () {
+            Clipboard.setData(ClipboardData(text: code));
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('Ramp code $code copied')),
             );
-          }
-
-          return Container(
-            margin: const EdgeInsets.only(bottom: 7),
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.02),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-            ),
+          },
+          splashColor: Colors.white10,
+          highlightColor: Colors.white.withValues(alpha: 0.04),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 15),
             child: Row(
               children: [
-                Icon(
-                  Icons.phone_android_rounded,
-                  size: 15,
-                  color: Colors.white.withValues(alpha: 0.25),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  'Open slot ${idx + 1} of 5',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.3),
-                    fontSize: 12.5,
+                const Icon(Icons.pin_outlined, color: Colors.white70, size: 21),
+                const SizedBox(width: 14),
+                const Expanded(
+                  child: Text(
+                    'Room Code',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
+                Text(
+                  formattedCode,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.5,
+                    color: accent,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Icon(Icons.copy_rounded, size: 15, color: Colors.white54),
               ],
             ),
-          );
-        }),
+          ),
+        ),
+      ],
 
-        if (!isHost) ...[
-          const SizedBox(height: 6),
-          ValueListenableBuilder<int>(
-            valueListenable: _jam.manualOffsetMsNotifier,
-            builder: (_, offsetMs, __) {
-              final timingLabel = offsetMs == 0
-                  ? 'Balanced'
-                  : offsetMs < 0
-                      ? 'Earlier ${(offsetMs.abs() / 50).toStringAsFixed(1)}'
-                      : 'Later ${(offsetMs / 50).toStringAsFixed(1)}';
-              return Container(
-                padding: const EdgeInsets.fromLTRB(14, 9, 14, 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF141418),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.tune_rounded, size: 15, color: accent),
-                        const SizedBox(width: 7),
-                        const Expanded(
-                          child: Text(
-                            'Audio Timing',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          timingLabel,
+      if (!isHost) ...[
+        const _RampDivider(),
+        ValueListenableBuilder<int>(
+          valueListenable: _jam.manualOffsetMsNotifier,
+          builder: (_, offsetMs, __) {
+            final timingLabel = offsetMs == 0
+                ? 'Balanced'
+                : offsetMs < 0
+                    ? 'Earlier ${(offsetMs.abs() / 50).toStringAsFixed(1)}'
+                    : 'Later ${(offsetMs / 50).toStringAsFixed(1)}';
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.tune_rounded, color: Colors.white70, size: 21),
+                      const SizedBox(width: 14),
+                      const Expanded(
+                        child: Text(
+                          'Audio Timing',
                           style: TextStyle(
-                            color: accent,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w500,
+                            color: Colors.white,
                           ),
                         ),
-                        if (offsetMs != 0) ...[
-                          const SizedBox(width: 8),
-                          GestureDetector(
-                            onTap: () => _jam.setManualOffsetMs(0),
-                            child: const Text(
-                              'Reset',
-                              style: TextStyle(
-                                color: AppTheme.textSecondary,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                              ),
+                      ),
+                      Text(
+                        timingLabel,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: accent,
+                        ),
+                      ),
+                      if (offsetMs != 0) ...[
+                        const SizedBox(width: 10),
+                        GestureDetector(
+                          onTap: () => _jam.setManualOffsetMs(0),
+                          child: const Text(
+                            'Reset',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white54,
                             ),
                           ),
-                        ],
+                        ),
                       ],
-                    ),
-                    SliderTheme(
+                    ],
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 24),
+                    child: SliderTheme(
                       data: SliderTheme.of(context).copyWith(
+                        trackHeight: 2.8,
+                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
                         activeTrackColor: accent,
-                        inactiveTrackColor: Colors.white.withValues(alpha: 0.12),
-                        thumbColor: accent,
-                        trackHeight: 2.5,
-                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.5),
+                        inactiveTrackColor: Colors.white12,
+                        thumbColor: Colors.white,
                       ),
                       child: Slider(
                         value: offsetMs.toDouble(),
@@ -1089,62 +952,108 @@ class _ConnectDevicesSheetState extends State<_ConnectDevicesSheet> {
                         onChanged: (v) => _jam.setManualOffsetMs((v / 5).round() * 5),
                       ),
                     ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ],
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ],
 
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 44,
-          child: OutlinedButton(
-            style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFFF87171),
-              side: BorderSide(color: const Color(0xFFEF4444).withValues(alpha: 0.35)),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            ),
-            onPressed: () async {
-              await _jam.leaveSession();
-              if (mounted) setState(() {});
-            },
-            child: Text(
-              isHost ? 'End Ramp Session' : 'Disconnect',
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
+      const SizedBox(height: 14),
+      _RampSectionLabel('Connected Phones (${members.length}/5)'),
+
+      for (var i = 0; i < members.length; i++) ...[
+        if (i > 0) const _RampDivider(),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          child: Row(
+            children: [
+              Icon(
+                Icons.smartphone_rounded,
+                size: 20,
+                color: members[i].isHost ? accent : Colors.white70,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  RampStatusStrip._cleanLabel(members[i].name).isNotEmpty
+                      ? RampStatusStrip._cleanLabel(members[i].name)
+                      : members[i].name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              Text(
+                members[i].isHost ? 'Host' : 'Connected',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: members[i].isHost ? accent : Colors.white54,
+                ),
+              ),
+              if (isHost && !members[i].isHost) ...[
+                const SizedBox(width: 10),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _jam.kickMember(members[i].id),
+                  child: const Icon(Icons.close_rounded, size: 18, color: Colors.white38),
+                ),
+              ],
+            ],
           ),
         ),
       ],
-    );
-  }
 
-  Widget _tabPill({
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(vertical: 9),
-          decoration: BoxDecoration(
-            color: selected ? Colors.white : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
+      if (remainingSlots > 0)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(54, 6, 20, 4),
           child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: selected ? Colors.black : Colors.white70,
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-            ),
+            '$remainingSlots open ${remainingSlots == 1 ? 'slot' : 'slots'} available',
+            style: const TextStyle(fontSize: 12, color: Colors.white38),
           ),
         ),
+    ];
+  }
+}
+
+class _RampSectionLabel extends StatelessWidget {
+  final String text;
+  const _RampSectionLabel(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+      child: Text(
+        text.toUpperCase(),
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.8,
+          color: Colors.white38,
+        ),
       ),
+    );
+  }
+}
+
+class _RampDivider extends StatelessWidget {
+  const _RampDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Divider(
+      height: 0.6,
+      thickness: 0.6,
+      indent: 20,
+      endIndent: 20,
+      color: Colors.white.withValues(alpha: 0.08),
     );
   }
 }
