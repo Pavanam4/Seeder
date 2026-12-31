@@ -327,13 +327,22 @@ class UpdateService {
 
       String newestId = '';
       String newestTime = '';
+      final now = DateTime.now();
       for (final d in docs) {
         if (d is! Map) continue;
         final id = (d['name']?.toString() ?? '').split('/').last;
         final fields = d['fields'] as Map<String, dynamic>? ?? {};
+        final scheduledRaw = fields['scheduledAt']?['stringValue']?.toString() ?? '';
+        if (scheduledRaw.isNotEmpty) {
+          final scheduled = DateTime.tryParse(scheduledRaw);
+          if (scheduled != null && scheduled.isAfter(now)) {
+            continue;
+          }
+        }
         final created = fields['createdAt']?['stringValue']?.toString() ?? '';
-        if (created.compareTo(newestTime) > 0) {
-          newestTime = created;
+        final effective = scheduledRaw.isNotEmpty ? scheduledRaw : created;
+        if (effective.compareTo(newestTime) > 0) {
+          newestTime = effective;
           newestId = id;
         }
       }

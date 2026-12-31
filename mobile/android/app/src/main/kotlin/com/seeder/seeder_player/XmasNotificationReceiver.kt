@@ -20,6 +20,7 @@ class XmasNotificationReceiver : BroadcastReceiver() {
         private const val REQUEST_CODE = 2512
         private const val BG_CHECK_REQUEST_CODE = 4209
         private const val SECURITY_CHECK_REQUEST_CODE = 4215
+        private const val SCHEDULED_NOTIF_REQUEST_CODE = 4219
         private const val BG_CHECK_INTERVAL_MS = 5L * 60L * 1000L
         private const val SECURITY_CHECK_INTERVAL_MS = 20L * 1000L
         private const val NOTIF_ID = 5010
@@ -28,6 +29,32 @@ class XmasNotificationReceiver : BroadcastReceiver() {
 
         private const val KEY_SCHED_DATE = "xmas_schedule_date"
         private const val KEY_SCHED_TIME = "xmas_schedule_time"
+
+        fun scheduleNotificationCheckAt(context: Context, triggerAtMs: Long) {
+            if (triggerAtMs <= System.currentTimeMillis()) return
+            val appCtx = context.applicationContext
+            val alarmManager = appCtx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(appCtx, XmasNotificationReceiver::class.java).apply {
+                action = ACTION_BG_CHECK
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                appCtx,
+                SCHEDULED_NOTIF_REQUEST_CODE,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerAtMs,
+                        pendingIntent
+                    )
+                } else {
+                    alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+                }
+            } catch (_: Exception) {}
+        }
 
         fun schedulePeriodicBgAlarm(context: Context) {
             val appCtx = context.applicationContext

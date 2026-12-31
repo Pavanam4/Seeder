@@ -20,6 +20,7 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -774,34 +775,98 @@ private class SeederBackgroundCheckServiceRunner(private val context: Context) {
                 .apply()
         }
 
-        // 2. Check Admin Push Notifications in Firestore (fetch enough docs since REST lists by doc ID)
+        // 2. Check Admin Push Notifications in Firestore (immediate + scheduledAt send time)
         val notifsBody = httpGet("$FS_BASE/seeder_notifications?pageSize=100")
         if (notifsBody != null) {
             val docs = JSONObject(notifsBody).optJSONArray("documents")
             if (docs != null && docs.length() > 0) {
-                var newestId = ""
-                var newestTime = ""
-                var newestTitle = ""
-                var newestMsg = ""
+                val nowMs = System.currentTimeMillis()
+                val lastNotifId = prefs.getString("last_notif_id", "") ?: ""
+                val seenArr = try {
+                    JSONArray(prefs.getString("notified_admin_notif_ids", "[]") ?: "[]")
+                } catch (_: Exception) {
+                    JSONArray()
+                }
+                val seenSet = HashSet<String>().apply {
+                    if (lastNotifId.isNotEmpty()) add(lastNotifId)
+                    for (i in 0 until seenArr.length()) {
+                        val v = seenArr.optString(i)
+                        if (v.isNotEmpty()) add(v)
+                    }
+                }
+                val hadSeenBefore = seenSet.isNotEmpty()
+
+                var bestDueId = ""
+                var bestDueAtMs = 0L
+                var bestDueTitle = ""
+                var bestDueMsg = ""
+                var nearestFutureMs = Long.MAX_VALUE
+                val newlySeen = ArrayList<String>()
+
                 for (i in 0 until docs.length()) {
                     val doc = docs.optJSONObject(i) ?: continue
                     val id = doc.optString("name", "").substringAfterLast("/")
+                    if (id.isEmpty() || seenSet.contains(id)) continue
                     val fields = doc.optJSONObject("fields") ?: continue
-                    val created = fields.optJSONObject("createdAt")?.optString("stringValue") ?: ""
-                    if (created > newestTime) {
-                        newestTime = created
-                        newestId = id
-                        newestTitle = fields.optJSONObject("title")?.optString("stringValue") ?: "Seeder"
-                        newestMsg = fields.optJSONObject("body")?.optString("stringValue") ?: ""
+                    val msg = fields.optJSONObject("body")?.optString("stringValue") ?: ""
+                    if (msg.isBlank()) continue
+                    val title = fields.optJSONObject("title")?.optString("stringValue") ?: "Seeder"
+                    val createdAt = fields.optJSONObject("createdAt")?.optString("stringValue") ?: ""
+                    val scheduledAt = fields.optJSONObject("scheduledAt")?.optString("stringValue") ?: ""
+                    val createdMs = parseIsoMillis(createdAt)
+                    val scheduledMs = parseIsoMillis(scheduledAt)
+
+                    if (scheduledMs > nowMs) {
+                        if (scheduledMs < nearestFutureMs) {
+                            nearestFutureMs = scheduledMs
+                        }
+                        continue
+                    }
+
+                    val deliverAtMs = if (scheduledMs > 0L) scheduledMs else createdMs
+                    val isStale = deliverAtMs > 0L && (nowMs - deliverAtMs) > (48L * 3600L * 1000L)
+                    if (!hadSeenBefore && deliverAtMs > 0L && (nowMs - deliverAtMs) > (30L * 60L * 1000L)) {
+                        newlySeen.add(id)
+                        continue
+                    }
+                    if (isStale) {
+                        newlySeen.add(id)
+                        continue
+                    }
+
+                    newlySeen.add(id)
+                    if (deliverAtMs >= bestDueAtMs) {
+                        bestDueAtMs = deliverAtMs
+                        bestDueId = id
+                        bestDueTitle = title
+                        bestDueMsg = msg
                     }
                 }
-                val lastNotifId = prefs.getString("last_notif_id", "")
-                if (newestId.isNotEmpty() && newestId != lastNotifId && newestMsg.isNotEmpty()) {
-                    showNotification(context, 5002, newestTitle, newestMsg)
+
+                if (nearestFutureMs < Long.MAX_VALUE) {
+                    XmasNotificationReceiver.scheduleNotificationCheckAt(context, nearestFutureMs + 1500L)
+                }
+
+                if (bestDueId.isNotEmpty() && bestDueMsg.isNotEmpty()) {
+                    val notifId = 5002 + ((bestDueId.hashCode() and 0x7FFFFFFF) % 200)
+                    showNotification(context, notifId, bestDueTitle, bestDueMsg)
                     prefs.edit()
-                        .putString("last_notif_id", newestId)
-                        .putLong("last_any_notif_ms", System.currentTimeMillis())
+                        .putString("last_notif_id", bestDueId)
+                        .putLong("last_any_notif_ms", nowMs)
                         .apply()
+                }
+
+                if (newlySeen.isNotEmpty()) {
+                    val merged = JSONArray()
+                    for (id in newlySeen) merged.put(id)
+                    for (i in 0 until seenArr.length()) {
+                        if (merged.length() >= 50) break
+                        val existing = seenArr.optString(i)
+                        if (existing.isNotEmpty() && !newlySeen.contains(existing)) {
+                            merged.put(existing)
+                        }
+                    }
+                    prefs.edit().putString("notified_admin_notif_ids", merged.toString()).apply()
                 }
             }
         }
@@ -975,5 +1040,29 @@ private class SeederBackgroundCheckServiceRunner(private val context: Context) {
             .putString("notified_track_ids", updatedIds.toString())
             .putString("notified_title_keys", updatedKeys.toString())
             .apply()
+    }
+
+    private fun parseIsoMillis(raw: String): Long {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return 0L
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                return Instant.parse(clean).toEpochMilli()
+            } catch (_: Exception) {}
+        }
+        val patterns = arrayOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        )
+        for (p in patterns) {
+            try {
+                val fmt = SimpleDateFormat(p, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                val d = fmt.parse(clean)
+                if (d != null) return d.time
+            } catch (_: Exception) {}
+        }
+        return 0L
     }
 }
