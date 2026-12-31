@@ -81,6 +81,7 @@ class CloudSyncService {
 
   bool _initialized = false;
   bool _authListenerAttached = false;
+  Future<bool>? _inFlightPlaylistPush;
   static const String _refreshTokenKey = 'seeder_cloud_refresh_token_v1';
 
   Uri _userDocUri(String userId, {List<String>? updateFields}) {
@@ -899,6 +900,13 @@ class CloudSyncService {
     final userId = overrideUserId ?? userNotifier.value?.id;
     if (userId == null || userId.isEmpty) return false;
 
+    final pendingPush = _inFlightPlaylistPush;
+    if (pendingPush != null) {
+      try {
+        await pendingPush;
+      } catch (_) {}
+    }
+
     isSyncingNotifier.value = true;
     lastSyncErrorNotifier.value = null;
 
@@ -997,19 +1005,37 @@ class CloudSyncService {
       }
 
       final localPlaylists = await storage.getPlaylists();
+      final pendingDeletedIds = await storage.getPendingDeletedPlaylistIds();
+      final knownCloudIds = await storage.getKnownCloudPlaylistIds();
       final cloudPlaylistsRaw = decoded['playlists'] as List<dynamic>? ?? [];
       final cloudPlaylists = cloudPlaylistsRaw
           .whereType<Map<String, dynamic>>()
           .map(Playlist.fromJson)
           .toList();
 
-      final mergedPlaylists = <Playlist>[...cloudPlaylists];
+      // Strip playlists deleted locally while offline/in-flight so they never resurrect
+      final filteredCloudPlaylists = cloudPlaylists
+          .where((p) => !pendingDeletedIds.contains(p.id))
+          .toList();
+      final strippedDeletedFromCloud = filteredCloudPlaylists.length != cloudPlaylists.length;
+
+      final mergedPlaylists = <Playlist>[...filteredCloudPlaylists];
+      final localOnlyPlaylists = <Playlist>[];
       for (final local in localPlaylists) {
-        if (!mergedPlaylists.any((c) => c.id == local.id || c.name.toLowerCase() == local.name.toLowerCase())) {
-          mergedPlaylists.add(local);
+        if (pendingDeletedIds.contains(local.id)) continue;
+        final existsInCloud = mergedPlaylists.any((c) => c.id == local.id);
+        if (existsInCloud) continue;
+        // If this playlist previously existed in Cloud, another device deleted it — do not resurrect!
+        if (knownCloudIds.contains(local.id)) continue;
+        // Guard against duplicate name collision on genuinely new unsynced playlists
+        if (mergedPlaylists.any((c) => c.name.toLowerCase() == local.name.toLowerCase())) {
+          continue;
         }
+        mergedPlaylists.add(local);
+        localOnlyPlaylists.add(local);
       }
       await storage.savePlaylistsLocalOnly(mergedPlaylists);
+      await storage.saveKnownCloudPlaylistIds(filteredCloudPlaylists.map((p) => p.id));
 
       final localLikes = await storage.getLikedTracks();
       final cloudLikesRaw = decoded['likedTracks'] as List<dynamic>? ?? [];
@@ -1091,12 +1117,26 @@ class CloudSyncService {
       lastSyncedAtNotifier.value = DateTime.now();
       isSyncingNotifier.value = false;
 
-      if (mergedPlaylists.length > cloudPlaylists.length || mergedLikes.length > cloudLikes.length) {
-        pushToCloud(
-          playlists: mergedPlaylists,
-          likedTracks: mergedLikes,
+      final needsCloudPush =
+          strippedDeletedFromCloud ||
+          localOnlyPlaylists.isNotEmpty ||
+          mergedLikes.length > cloudLikes.length;
+
+      if (needsCloudPush) {
+        final pushed = await pushToCloud(
+          playlists: (strippedDeletedFromCloud || localOnlyPlaylists.isNotEmpty)
+              ? mergedPlaylists
+              : null,
+          likedTracks: mergedLikes.length > cloudLikes.length ? mergedLikes : null,
           recentTracks: mergedRecent.take(30).toList(),
         );
+        if (pushed && (strippedDeletedFromCloud || localOnlyPlaylists.isNotEmpty)) {
+          await storage.clearPendingDeletedPlaylistIds();
+          await storage.saveKnownCloudPlaylistIds(mergedPlaylists.map((p) => p.id));
+        }
+      } else if (pendingDeletedIds.isNotEmpty) {
+        // Cloud already removed every pending deleted ID
+        await storage.clearPendingDeletedPlaylistIds();
       }
 
       return true;
@@ -1161,7 +1201,14 @@ class CloudSyncService {
     }
 
     try {
-      final ok = await SupabaseService.upsertUser(userId, supaPayload);
+      final future = SupabaseService.upsertUser(userId, supaPayload);
+      if (playlists != null) {
+        _inFlightPlaylistPush = future;
+      }
+      final ok = await future;
+      if (playlists != null && identical(_inFlightPlaylistPush, future)) {
+        _inFlightPlaylistPush = null;
+      }
       if (ok) {
         lastSyncedAtNotifier.value = DateTime.now();
         lastSyncErrorNotifier.value = null;
@@ -1170,6 +1217,7 @@ class CloudSyncService {
       lastSyncErrorNotifier.value = 'Cloud sync failed';
       return false;
     } catch (_) {
+      _inFlightPlaylistPush = null;
       lastSyncErrorNotifier.value = 'Network error during sync';
       return false;
     }

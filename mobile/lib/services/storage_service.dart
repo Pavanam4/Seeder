@@ -9,6 +9,8 @@ import 'smart_notification_service.dart';
 class StorageService {
   static const String _likedTracksKey = 'seeder_liked_tracks';
   static const String _playlistsKey = 'seeder_playlists';
+  static const String _deletedPlaylistIdsKey = 'seeder_deleted_playlist_ids';
+  static const String _knownCloudPlaylistIdsKey = 'seeder_known_cloud_playlist_ids';
   static const String _recentTracksKey = 'seeder_recent_tracks';
   static const String _recentSearchesKey = 'seeder_recent_searches';
 
@@ -27,8 +29,71 @@ class StorageService {
 
   String get _scopedLikedKey => '${_likedTracksKey}_$_scopeSuffix';
   String get _scopedPlaylistsKey => '${_playlistsKey}_$_scopeSuffix';
+  String get _scopedDeletedPlaylistIdsKey => '${_deletedPlaylistIdsKey}_$_scopeSuffix';
+  String get _scopedKnownCloudPlaylistIdsKey => '${_knownCloudPlaylistIdsKey}_$_scopeSuffix';
   String get _scopedRecentTracksKey => '${_recentTracksKey}_$_scopeSuffix';
   String get _scopedRecentSearchesKey => '${_recentSearchesKey}_$_scopeSuffix';
+
+  Future<Set<String>> getPendingDeletedPlaylistIds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_scopedDeletedPlaylistIdsKey);
+      if (raw == null || raw.isEmpty) return <String>{};
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list.map((e) => e.toString()).where((e) => e.isNotEmpty).toSet();
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
+  Future<void> _savePendingDeletedPlaylistIds(Set<String> ids) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (ids.isEmpty) {
+        await prefs.remove(_scopedDeletedPlaylistIdsKey);
+      } else {
+        await prefs.setString(_scopedDeletedPlaylistIdsKey, jsonEncode(ids.toList()));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> addPendingDeletedPlaylistIds(Iterable<String> ids) async {
+    final next = await getPendingDeletedPlaylistIds();
+    next.addAll(ids.where((id) => id.isNotEmpty));
+    await _savePendingDeletedPlaylistIds(next);
+  }
+
+  Future<void> removePendingDeletedPlaylistIds(Iterable<String> ids) async {
+    final removeSet = ids.toSet();
+    if (removeSet.isEmpty) return;
+    final next = await getPendingDeletedPlaylistIds();
+    if (next.isEmpty) return;
+    next.removeAll(removeSet);
+    await _savePendingDeletedPlaylistIds(next);
+  }
+
+  Future<void> clearPendingDeletedPlaylistIds() async {
+    await _savePendingDeletedPlaylistIds(<String>{});
+  }
+
+  Future<Set<String>> getKnownCloudPlaylistIds() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_scopedKnownCloudPlaylistIdsKey);
+      if (raw == null || raw.isEmpty) return <String>{};
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list.map((e) => e.toString()).where((e) => e.isNotEmpty).toSet();
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
+  Future<void> saveKnownCloudPlaylistIds(Iterable<String> ids) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_scopedKnownCloudPlaylistIdsKey, jsonEncode(ids.toSet().toList()));
+    } catch (_) {}
+  }
 
   Future<void> reloadForActiveUser() async {
     likedTracksNotifier.value = const [];
@@ -198,8 +263,27 @@ class StorageService {
   }
 
   Future<void> savePlaylists(List<Playlist> playlists) async {
+    final previous = playlistsNotifier.value.isNotEmpty
+        ? playlistsNotifier.value
+        : await getPlaylists();
+    final nextIds = playlists.map((p) => p.id).toSet();
+    final removedIds = previous
+        .map((p) => p.id)
+        .where((id) => id.isNotEmpty && !nextIds.contains(id))
+        .toList();
+
+    final deletedSet = await getPendingDeletedPlaylistIds();
+    deletedSet.removeAll(nextIds);
+    deletedSet.addAll(removedIds);
+    await _savePendingDeletedPlaylistIds(deletedSet);
+
     await savePlaylistsLocalOnly(playlists);
-    CloudSyncService().pushToCloud(playlists: playlists);
+
+    final ok = await CloudSyncService().pushToCloud(playlists: playlists);
+    if (ok) {
+      await clearPendingDeletedPlaylistIds();
+      await saveKnownCloudPlaylistIds(nextIds);
+    }
   }
 
   Future<void> createPlaylist(String name, [MusicTrack? initialTrack]) async {
@@ -346,6 +430,7 @@ class StorageService {
   }
 
   Future<void> deletePlaylist(String playlistId) async {
+    await addPendingDeletedPlaylistIds([playlistId]);
     final current = playlistsNotifier.value.isNotEmpty
         ? playlistsNotifier.value
         : await getPlaylists();

@@ -26,6 +26,8 @@ import {
 } from './supabase';
 
 const PLAYLISTS_STORAGE_KEY = 'music_fetcher_playlists';
+const KNOWN_CLOUD_PLAYLIST_IDS_KEY = 'music_fetcher_known_cloud_playlist_ids';
+const PENDING_DELETED_PLAYLIST_IDS_KEY = 'music_fetcher_pending_deleted_playlist_ids';
 const LIKED_TRACKS_STORAGE_KEY = 'music_fetcher_liked_tracks';
 const THEME_STORAGE_KEY = 'music_fetcher_theme_v2';
 const VOLUME_STORAGE_KEY = 'music_fetcher_volume';
@@ -221,6 +223,53 @@ export function savePlaylists(playlists: Playlist[], userId?: string | null): vo
     localStorage.setItem(acKey, JSON.stringify(cleansed));
   } catch (err) {
     console.error('Failed to save playlists to localStorage', err);
+  }
+}
+
+export function loadKnownCloudPlaylistIds(userId?: string | null): Set<string> | null {
+  try {
+    const acKey = resolveAccountKey(KNOWN_CLOUD_PLAYLIST_IDS_KEY, userId);
+    const raw = localStorage.getItem(acKey);
+    if (raw === null) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return null;
+  }
+}
+
+export function saveKnownCloudPlaylistIds(ids: Iterable<string>, userId?: string | null): void {
+  try {
+    const acKey = resolveAccountKey(KNOWN_CLOUD_PLAYLIST_IDS_KEY, userId);
+    localStorage.setItem(acKey, JSON.stringify(Array.from(new Set(ids))));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadPendingDeletedPlaylistIds(userId?: string | null): Set<string> {
+  try {
+    const acKey = resolveAccountKey(PENDING_DELETED_PLAYLIST_IDS_KEY, userId);
+    const raw = localStorage.getItem(acKey);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function savePendingDeletedPlaylistIds(ids: Iterable<string>, userId?: string | null): void {
+  try {
+    const acKey = resolveAccountKey(PENDING_DELETED_PLAYLIST_IDS_KEY, userId);
+    const arr = Array.from(new Set(ids));
+    if (arr.length === 0) {
+      localStorage.removeItem(acKey);
+    } else {
+      localStorage.setItem(acKey, JSON.stringify(arr));
+    }
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -1488,19 +1537,19 @@ export async function syncUserDataFromCloud(userId: string): Promise<{
       if (fbData) {
         const localPl = loadPlaylists(userId);
         const localLikes = loadLikedTracks(userId);
+        const hasCloudPlaylists = Array.isArray(fbData.playlists);
 
-        const mergedPlaylists =
-          Array.isArray(fbData.playlists) && fbData.playlists.length > 0
-            ? fbData.playlists
-            : localPl;
+        // Preserve empty array [] from cloud when another device deleted all playlists;
+        // let App.tsx's tombstone/known-cloud merge reconcile offline local creations cleanly.
+        const cloudPlaylists = hasCloudPlaylists ? fbData.playlists : localPl;
 
         const mergedLikes =
           Array.isArray(fbData.likedTracks) && fbData.likedTracks.length > 0
             ? fbData.likedTracks
             : localLikes;
 
-        if (mergedPlaylists.length > 0) {
-          savePlaylists(mergedPlaylists, userId);
+        if (!hasCloudPlaylists && localPl.length > 0) {
+          savePlaylists(localPl, userId);
         }
         if (mergedLikes.length > 0) {
           saveLikedTracks(mergedLikes, userId);
@@ -1518,16 +1567,13 @@ export async function syncUserDataFromCloud(userId: string): Promise<{
           saveTheme(fbData.theme as ThemePalette);
         }
 
-        // If local had data but cloud was empty, persist back up to Firestore
-        if (
-          (localPl.length > 0 && (!fbData.playlists || fbData.playlists.length === 0)) ||
-          (localLikes.length > 0 && (!fbData.likedTracks || fbData.likedTracks.length === 0))
-        ) {
-          syncLibraryToFirestore(userId, mergedPlaylists, mergedLikes).catch(() => {});
+        // Only back-fill likes if cloud was missing likes; playlists are reconciled via App.tsx tombstones
+        if (localLikes.length > 0 && (!fbData.likedTracks || fbData.likedTracks.length === 0)) {
+          syncLibraryToFirestore(userId, cloudPlaylists, mergedLikes).catch(() => {});
         }
 
         return {
-          playlists: mergedPlaylists,
+          playlists: cloudPlaylists,
           likedTracks: mergedLikes,
           recentTracks: Array.isArray(fbData.recentTracks) ? fbData.recentTracks : loadRecentTracks(userId),
           pinnedPlaylistIds: fbData.pinnedPlaylistIds || [],

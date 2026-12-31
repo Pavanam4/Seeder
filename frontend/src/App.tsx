@@ -46,6 +46,10 @@ import {
 import {
   loadPlaylists,
   savePlaylists,
+  loadKnownCloudPlaylistIds,
+  saveKnownCloudPlaylistIds,
+  loadPendingDeletedPlaylistIds,
+  savePendingDeletedPlaylistIds,
   loadLikedTracks,
   saveLikedTracks,
   loadRecentTracks,
@@ -269,7 +273,7 @@ function DesktopWebApp() {
     setPinnedPlaylistIds(loadPinnedPlaylists(acId));
   }, [currentUser?.id]);
 
-  // Central Cloud Sync Dispatcher (Saves to Cloud Firestore + Central Backend DB simultaneously)
+  // Central Cloud Sync Dispatcher (Saves to Supabase DB)
   const syncAccountData = useCallback(
     (overrides?: {
       playlists?: Playlist[];
@@ -278,8 +282,8 @@ function DesktopWebApp() {
       pinnedPlaylistIds?: Set<string>;
       musicLanguage?: string;
       theme?: string;
-    }) => {
-      if (!currentUser?.id) return;
+    }): Promise<boolean> => {
+      if (!currentUser?.id) return Promise.resolve(false);
       const pl = overrides?.playlists ?? playlists;
       const lk = overrides?.likedTracks ?? likedTracks;
       const rec = overrides?.recentTracks ?? recentTracks;
@@ -287,14 +291,17 @@ function DesktopWebApp() {
       const lang = overrides?.musicLanguage ?? musicLanguage;
       const th = overrides?.theme ?? theme;
 
-      syncUserDataToCloud(currentUser.id, {
+      return syncUserDataToCloud(currentUser.id, {
         playlists: pl,
         likedTracks: lk,
         recentTracks: rec,
         pinnedPlaylistIds: Array.from(pinned),
         musicLanguage: lang,
         theme: th,
-      }).catch((err) => console.warn('[Sync] Cloud sync error:', err));
+      }).catch((err) => {
+        console.warn('[Sync] Cloud sync error:', err);
+        return false;
+      });
     },
     [currentUser?.id, playlists, likedTracks, recentTracks, pinnedPlaylistIds, musicLanguage, theme]
   );
@@ -310,30 +317,56 @@ function DesktopWebApp() {
           ...p,
           tracks: cleanseTrackList(p.tracks || []),
         }));
+        const pendingDeleted = loadPendingDeletedPlaylistIds(acId);
+        const knownCloud = loadKnownCloudPlaylistIds(acId);
+        const filteredCloud = cleansedPl.filter((p: Playlist) => !pendingDeleted.has(p.id));
+        const strippedDeletedFromCloud = filteredCloud.length !== cleansedPl.length;
+
         setPlaylists((prev) => {
-          // If cloud has 0 playlists, but we already have local playlists, preserve them and push to cloud!
-          if (cleansedPl.length === 0 && prev.length > 0) {
-            savePlaylists(prev, acId);
-            syncAccountData({ playlists: prev });
-            return prev;
-          }
+          const filteredCloudIds = new Set(filteredCloud.map((p: Playlist) => p.id));
+          // Keep ONLY local playlists that are neither deleted here nor previously known in cloud.
+          // If knownCloud is null (first load after upgrading an existing session) and cloud already has playlists,
+          // treat cloud as authoritative so previously deleted playlists aren't resurrected from stale browser cache.
+          const isInitialUpgradeWithCloudData = knownCloud === null && cleansedPl.length > 0;
+          const localOnly = isInitialUpgradeWithCloudData
+            ? []
+            : prev.filter(
+                (p: Playlist) =>
+                  !filteredCloudIds.has(p.id) &&
+                  !pendingDeleted.has(p.id) &&
+                  !(knownCloud && knownCloud.has(p.id))
+              );
+          const merged = [...filteredCloud, ...localOnly];
 
-          // Merge: Cloud playlists + any local playlists not present in cloud
-          const cloudIds = new Set(cleansedPl.map((p: Playlist) => p.id));
-          const localOnly = prev.filter((p: Playlist) => !cloudIds.has(p.id));
-          const merged = [...cleansedPl, ...localOnly];
+          saveKnownCloudPlaylistIds(filteredCloud.map((p: Playlist) => p.id), acId);
 
-          if (
+          const unchanged =
             prev.length === merged.length &&
-            prev.every((p, i) => p.id === merged[i]?.id && p.tracks?.length === merged[i]?.tracks?.length)
-          ) {
-            return prev;
+            prev.every(
+              (p, i) =>
+                p.id === merged[i]?.id &&
+                p.name === merged[i]?.name &&
+                (p.coverUrl || '') === (merged[i]?.coverUrl || '') &&
+                (p.tracks?.length || 0) === (merged[i]?.tracks?.length || 0) &&
+                (p.tracks || []).every((t, ti) => t.id === merged[i]?.tracks?.[ti]?.id)
+            );
+
+          if (!unchanged) {
+            savePlaylists(merged, acId);
           }
-          savePlaylists(merged, acId);
-          if (localOnly.length > 0) {
-            syncAccountData({ playlists: merged });
+
+          if (strippedDeletedFromCloud || localOnly.length > 0) {
+            syncAccountData({ playlists: merged }).then((ok) => {
+              if (ok) {
+                savePendingDeletedPlaylistIds([], acId);
+                saveKnownCloudPlaylistIds(merged.map((p: Playlist) => p.id), acId);
+              }
+            });
+          } else if (pendingDeleted.size > 0) {
+            savePendingDeletedPlaylistIds([], acId);
           }
-          return merged;
+
+          return unchanged ? prev : merged;
         });
       }
       if (Array.isArray(cloudData.likedTracks)) {
@@ -1001,7 +1034,17 @@ function DesktopWebApp() {
       });
     }
 
-    // 3. Focus & cross-tab sync fallback
+    // 3. Focus, visibility, periodic Supabase poll & cross-tab sync so mobile deletes reflect quickly
+    const refreshFromCloud = () => {
+      if (currentUser?.id && document.visibilityState === 'visible') {
+        syncUserDataFromCloud(currentUser.id).then((cloudData) => {
+          if (cloudData) {
+            applyHydratedCloudData(cloudData);
+          }
+        });
+      }
+    };
+
     const handleFocus = () => {
       if (currentUser?.id) {
         syncUserDataFromCloud(currentUser.id).then((cloudData) => {
@@ -1013,6 +1056,8 @@ function DesktopWebApp() {
     };
 
     window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', refreshFromCloud);
+    const supaPollTimer = window.setInterval(refreshFromCloud, 12000);
     const unsubscribeSync = listenToCrossTabSync(() => {
       const storedUser = loadCurrentUser();
       setCurrentUser(storedUser);
@@ -1028,6 +1073,8 @@ function DesktopWebApp() {
     return () => {
       if (unsubscribeFirestore) unsubscribeFirestore();
       window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', refreshFromCloud);
+      window.clearInterval(supaPollTimer);
       unsubscribeSync();
     };
   }, [currentUser?.id, applyHydratedCloudData]);
@@ -1442,11 +1489,23 @@ function DesktopWebApp() {
   };
 
   const handleDeletePlaylist = (playlistId: string) => {
+    const acId = currentUser?.id;
+    const pendingDeleted = loadPendingDeletedPlaylistIds(acId);
+    pendingDeleted.add(playlistId);
+    savePendingDeletedPlaylistIds(pendingDeleted, acId);
+
     const updated = playlists.filter((p) => p.id !== playlistId);
     setPlaylists(updated);
-    savePlaylists(updated, currentUser?.id);
-    if (currentUser?.id) {
-      syncAccountData({ playlists: updated });
+    savePlaylists(updated, acId);
+    if (acId) {
+      syncAccountData({ playlists: updated }).then((ok) => {
+        if (ok) {
+          const nextPending = loadPendingDeletedPlaylistIds(acId);
+          nextPending.delete(playlistId);
+          savePendingDeletedPlaylistIds(nextPending, acId);
+          saveKnownCloudPlaylistIds(updated.map((p) => p.id), acId);
+        }
+      });
     }
     setPinnedPlaylistIds((prev) => {
       if (!prev.has(playlistId)) return prev;
