@@ -283,43 +283,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  void _confirmDeleteAllPlaylists() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surfaceLight,
-        title: const Text('Delete All Playlists?', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-        content: const Text(
-          'This will delete all your playlists. Your permanent Downloaded playlist will remain safe.',
-          style: TextStyle(color: AppTheme.textSecondary),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: AppTheme.textMuted)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
-            onPressed: () async {
-              await _storageService.savePlaylists([]);
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-            child: const Text('Delete All', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
-    );
-  }
-
   static const MethodChannel _platformChannel =
       MethodChannel('com.seeder.seeder_player/updater');
-
-  String _formatDuration(Duration d) {
-    final secs = d.inSeconds < 0 ? 0 : d.inSeconds;
-    final mins = secs ~/ 60;
-    final rem = secs % 60;
-    return '$mins:${rem < 10 ? '0' : ''}$rem';
-  }
 
   Widget _buildPlaylistArtwork(
     String? coverUrl, {
@@ -696,15 +661,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   _confirmDeletePlaylist(playlist);
                 },
               ),
-              if (_playlists.length > 1)
-                ListTile(
-                  leading: const Icon(Icons.delete_sweep_rounded, color: Colors.redAccent),
-                  title: const Text('Delete All Playlists', style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w700)),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _confirmDeleteAllPlaylists();
-                  },
-                ),
             ],
           ),
         ),
@@ -746,49 +702,172 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _showDownloadsFolderInfo() async {
     final info = await _downloadService.getStorageInfo();
     if (!mounted) return;
-    showDialog(
+    bool copied = false;
+
+    showModalBottomSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.surfaceLight,
-        title: const Row(
-          children: [
-            Icon(Icons.folder_rounded, color: Color(0xFFFBBF24)),
-            SizedBox(width: 8),
-            Text('Offline Storage Folder', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 17)),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${info.fileCount} offline audio file${info.fileCount == 1 ? '' : 's'} • ${info.totalMb.toStringAsFixed(1)} MB',
-              style: const TextStyle(color: Color(0xFFFBBF24), fontWeight: FontWeight.w700, fontSize: 13),
+      backgroundColor: const Color(0xFF121215),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Container(
+          decoration: BoxDecoration(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            border: Border(
+              top: BorderSide(color: Colors.white.withValues(alpha: 0.07), width: 0.8),
             ),
-            const SizedBox(height: 10),
-            const Text('Stored inside app folder:', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
-            const SizedBox(height: 6),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: AppTheme.surface,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppTheme.border),
-              ),
-              child: SelectableText(
-                info.folderPath,
-                style: const TextStyle(color: Colors.white, fontSize: 11.5, fontFamily: 'monospace'),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close', style: TextStyle(color: AppTheme.accent, fontWeight: FontWeight.bold)),
           ),
-        ],
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            MediaQuery.of(ctx).padding.bottom + 18,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 16),
+                  decoration: BoxDecoration(
+                    color: Colors.white24,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFBBF24).withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: const Color(0xFFFBBF24).withValues(alpha: 0.28),
+                      ),
+                    ),
+                    child: const Icon(
+                      Icons.folder_outlined,
+                      color: Color(0xFFFBBF24),
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Offline Storage',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 18,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${info.fileCount} offline ${info.fileCount == 1 ? 'song' : 'songs'} • ${info.totalMb.toStringAsFixed(1)} MB used',
+                          style: const TextStyle(
+                            color: Color(0xFFFBBF24),
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'FILE PATH',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.0,
+                      color: Colors.white38,
+                    ),
+                  ),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      Clipboard.setData(ClipboardData(text: info.folderPath));
+                      setSheetState(() => copied = true);
+                    },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          copied ? Icons.check_rounded : Icons.copy_rounded,
+                          size: 13,
+                          color: copied ? const Color(0xFF4ADE80) : const Color(0xFFFBBF24),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          copied ? 'Copied' : 'Copy path',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: copied ? const Color(0xFF4ADE80) : const Color(0xFFFBBF24),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF18181D),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+                ),
+                child: SelectableText(
+                  info.folderPath,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12.5,
+                    height: 1.45,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.07),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text(
+                    'Done',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -808,10 +887,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: AppTheme.surface,
+      backgroundColor: const Color(0xFF121215),
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) => ValueListenableBuilder<List<Playlist>>(
@@ -853,69 +932,59 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
               final isLandscape = MediaQuery.of(ctx).orientation == Orientation.landscape;
               final kbInset = MediaQuery.of(ctx).viewInsets.bottom;
+              final headerArt = (playlist.coverUrl ?? '').trim().isNotEmpty
+                  ? playlist.coverUrl
+                  : (playlist.tracks.isNotEmpty ? playlist.tracks.first.thumbnailUrl : null);
 
               return Padding(
                 padding: EdgeInsets.only(bottom: kbInset),
                 child: DraggableScrollableSheet(
                   expand: false,
-                  initialChildSize: isLandscape ? 0.96 : 0.72,
+                  initialChildSize: isLandscape ? 0.96 : 0.78,
                   maxChildSize: isLandscape ? 0.98 : 0.94,
-                  minChildSize: 0.4,
-                  builder: (_, scrollController) => Padding(
-                    padding: EdgeInsets.fromLTRB(16, isLandscape ? 6 : 16, 16, isLandscape ? 6 : 16),
+                  minChildSize: 0.45,
+                  builder: (_, scrollController) => Container(
+                    decoration: BoxDecoration(
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                      border: Border(
+                        top: BorderSide(color: Colors.white.withValues(alpha: 0.07), width: 0.8),
+                      ),
+                    ),
+                    padding: EdgeInsets.fromLTRB(16, isLandscape ? 8 : 12, 16, isLandscape ? 8 : 12),
                     child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       // Sheet drag handle
                       Center(
                         child: Container(
-                          width: 40,
+                          width: 36,
                           height: 4,
-                          margin: EdgeInsets.only(bottom: isLandscape ? 6 : 12),
+                          margin: EdgeInsets.only(bottom: isLandscape ? 8 : 14),
                           decoration: BoxDecoration(
                             color: Colors.white24,
                             borderRadius: BorderRadius.circular(2),
                           ),
                         ),
                       ),
-                      // Row 1: Thumbnail + Full-width playlist title + Edit/Delete actions
+                      // Row 1: Clean Playlist Header (no delete button, no yellow badge dot)
                       Row(
                         children: [
                           GestureDetector(
                             onTap: (!isPermanentDownloaded && !isLikedSongs)
                                 ? () => _showEditPlaylistDialog(playlist)
                                 : null,
-                            child: Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                _buildPlaylistArtwork(
-                                  playlist.coverUrl,
-                                  size: isLandscape ? 42 : 50,
-                                  radius: 10,
-                                  fallbackIcon: isPermanentDownloaded
-                                      ? Icons.download_done_rounded
-                                      : isLikedSongs
-                                          ? Icons.favorite_rounded
-                                          : Icons.queue_music_rounded,
-                                ),
-                                if (!isPermanentDownloaded && !isLikedSongs)
-                                  Positioned(
-                                    right: -3,
-                                    bottom: -3,
-                                    child: Container(
-                                      padding: const EdgeInsets.all(3),
-                                      decoration: BoxDecoration(
-                                        color: AppTheme.accent,
-                                        shape: BoxShape.circle,
-                                        border: Border.all(color: AppTheme.surface, width: 1.5),
-                                      ),
-                                      child: const Icon(Icons.edit_rounded, size: 10, color: Colors.black),
-                                    ),
-                                  ),
-                              ],
+                            child: _buildPlaylistArtwork(
+                              headerArt,
+                              size: isLandscape ? 48 : 58,
+                              radius: 12,
+                              fallbackIcon: isPermanentDownloaded
+                                  ? Icons.download_done_rounded
+                                  : isLikedSongs
+                                      ? Icons.favorite_rounded
+                                      : Icons.queue_music_rounded,
                             ),
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 14),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -928,42 +997,33 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     fontSize: isLandscape ? 19 : 22,
                                     fontWeight: FontWeight.w800,
                                     color: Colors.white,
-                                    letterSpacing: -0.3,
+                                    letterSpacing: -0.4,
                                   ),
                                 ),
-                                const SizedBox(height: 2),
+                                const SizedBox(height: 3),
                                 Text(
                                   isEditing
-                                      ? '${playlist.tracks.length} tracks • Drag handles to reorder'
+                                      ? '${playlist.tracks.length} tracks • Drag to reorder'
                                       : isPermanentDownloaded
-                                          ? '${playlist.tracks.length} offline tracks • Saved on device'
-                                          : '${playlist.tracks.length} tracks',
+                                          ? '${playlist.tracks.length} offline songs'
+                                          : '${playlist.tracks.length} ${playlist.tracks.length == 1 ? 'song' : 'songs'}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+                                  style: const TextStyle(fontSize: 13, color: Colors.white54),
                                 ),
                               ],
                             ),
                           ),
-                          if (!isPermanentDownloaded && !isLikedSongs) ...[
+                          if (!isPermanentDownloaded && !isLikedSongs)
                             IconButton(
-                              tooltip: 'Edit name & thumbnail',
-                              icon: const Icon(Icons.edit_outlined, color: AppTheme.accent, size: 21),
+                              tooltip: 'Edit playlist',
+                              icon: const Icon(Icons.edit_outlined, color: Colors.white60, size: 20),
                               onPressed: () => _showEditPlaylistDialog(playlist),
                             ),
-                            IconButton(
-                              tooltip: 'Delete playlist',
-                              icon: const Icon(Icons.delete_outline_rounded, color: AppTheme.textMuted, size: 21),
-                              onPressed: () async {
-                                await _storageService.deletePlaylist(playlist.id);
-                                if (ctx.mounted) Navigator.pop(ctx);
-                              },
-                            ),
-                          ],
                         ],
                       ),
-                      SizedBox(height: isLandscape ? 6 : 12),
-                      // Row 2: Clean action pill bar (Play/Playing + Search + Download + Edit)
+                      SizedBox(height: isLandscape ? 10 : 14),
+                      // Row 2: Clean action bar (Crisp white Play/Playing pill + subtle circular controls)
                       Row(
                         children: [
                           if (visibleTracks.isNotEmpty)
@@ -977,8 +1037,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 final showPlaying = isPlayingNow && isFromThisList;
                                 return ElevatedButton.icon(
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor: showPlaying ? Colors.white : AppTheme.accent,
-                                    foregroundColor: showPlaying ? const Color(0xFF141316) : Colors.white,
+                                    backgroundColor: showPlaying
+                                        ? const Color(0xFFFBBF24)
+                                        : Colors.white,
+                                    foregroundColor: Colors.black,
                                     elevation: 0,
                                     shape: const StadiumBorder(),
                                     padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
@@ -988,7 +1050,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     size: 20,
                                   ),
                                   label: Text(
-                                    showPlaying ? 'Playing' : 'Play',
+                                    showPlaying ? 'Pause' : 'Play',
                                     style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
                                   ),
                                   onPressed: () {
@@ -1007,10 +1069,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           const Spacer(),
                           if (playlist.tracks.isNotEmpty)
                             _buildPlaylistActionPill(
-                              icon: showTrackSearch ? Icons.search_off_rounded : Icons.search_rounded,
-                              color: showTrackSearch ? AppTheme.accent : Colors.white,
+                              icon: showTrackSearch ? Icons.close_rounded : Icons.search_rounded,
+                              color: showTrackSearch ? const Color(0xFFFBBF24) : Colors.white70,
                               active: showTrackSearch,
-                              tooltip: 'Search songs in playlist',
+                              tooltip: 'Search songs',
                               onTap: () {
                                 setSheetState(() {
                                   showTrackSearch = !showTrackSearch;
@@ -1038,26 +1100,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       onTap: () => _downloadService.pausePlaylistDownload(playlist.id),
                                       child: Container(
                                         width: 38,
-                                        height: 36,
+                                        height: 38,
                                         decoration: BoxDecoration(
-                                          color: AppTheme.accent.withValues(alpha: 0.16),
-                                          borderRadius: BorderRadius.circular(18),
-                                          border: Border.all(color: AppTheme.accent.withValues(alpha: 0.48)),
+                                          color: const Color(0xFFFBBF24).withValues(alpha: 0.14),
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: const Color(0xFFFBBF24).withValues(alpha: 0.45),
+                                          ),
                                         ),
                                         child: Stack(
                                           alignment: Alignment.center,
                                           children: [
                                             SizedBox(
-                                              width: 24,
-                                              height: 24,
+                                              width: 22,
+                                              height: 22,
                                               child: CircularProgressIndicator(
                                                 value: batch!.fraction > 0 ? batch.fraction : null,
-                                                strokeWidth: 2.2,
+                                                strokeWidth: 2.0,
                                                 backgroundColor: Colors.white12,
-                                                valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.accent),
+                                                valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFFBBF24)),
                                               ),
                                             ),
-                                            const Icon(Icons.pause_rounded, size: 15, color: AppTheme.accent),
+                                            const Icon(Icons.pause_rounded, size: 14, color: Color(0xFFFBBF24)),
                                           ],
                                         ),
                                       ),
@@ -1067,12 +1131,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 return _buildPlaylistActionPill(
                                   icon: allDownloaded
                                       ? Icons.download_done_rounded
-                                      : Icons.download_for_offline_rounded,
-                                  color: allDownloaded ? const Color(0xFFFBBF24) : Colors.white,
+                                      : Icons.arrow_downward_rounded,
+                                  color: allDownloaded ? const Color(0xFFFBBF24) : Colors.white70,
                                   active: allDownloaded,
                                   tooltip: allDownloaded
-                                      ? 'All songs downloaded offline'
-                                      : 'Download full playlist offline',
+                                      ? 'Downloaded offline'
+                                      : 'Download playlist',
                                   onTap: () => _downloadService.downloadPlaylist(playlist),
                                 );
                               },
@@ -1082,8 +1146,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             const SizedBox(width: 8),
                             _buildPlaylistActionPill(
                               icon: Icons.folder_outlined,
-                              color: const Color(0xFFFBBF24),
-                              active: true,
+                              color: Colors.white70,
+                              active: false,
                               tooltip: 'View storage folder',
                               onTap: _showDownloadsFolderInfo,
                             ),
@@ -1092,7 +1156,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             const SizedBox(width: 8),
                             _buildPlaylistActionPill(
                               icon: isEditing ? Icons.check_rounded : Icons.swap_vert_rounded,
-                              color: isEditing ? AppTheme.accent : Colors.white,
+                              color: isEditing ? const Color(0xFFFBBF24) : Colors.white70,
                               active: isEditing,
                               tooltip: isEditing ? 'Done reordering' : 'Reorder tracks',
                               onTap: () => setSheetState(() => isEditing = !isEditing),
@@ -1101,27 +1165,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         ],
                       ),
                       AnimatedSize(
-                        duration: const Duration(milliseconds: 240),
+                        duration: const Duration(milliseconds: 220),
                         curve: Curves.easeOutCubic,
                         child: showTrackSearch
                             ? Padding(
                                 padding: EdgeInsets.only(
-                                  top: MediaQuery.of(ctx).orientation == Orientation.landscape ? 6 : 10,
-                                  bottom: MediaQuery.of(ctx).orientation == Orientation.landscape ? 4 : 0,
+                                  top: isLandscape ? 8 : 12,
+                                  bottom: isLandscape ? 4 : 2,
                                 ),
                                 child: SmoothSearchBar(
                                   controller: trackSearchController,
                                   autofocus: true,
                                   dense: true,
                                   hintText: 'Search songs in "${playlist.name}"...',
-                                  fillColor: AppTheme.surfaceLight,
-                                  borderRadius: BorderRadius.circular(12),
                                   onChanged: (val) => setSheetState(() => trackSearchQuery = val),
                                 ),
                               )
                             : const SizedBox.shrink(),
                       ),
-                      // Live "Next song" preview banner (playlists, Downloads & Liked)
                       if (visibleTracks.length > 1)
                         StreamBuilder<Duration>(
                           stream: widget.audioHandler.player.positionStream,
@@ -1136,34 +1197,71 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             final dur = widget.audioHandler.player.duration ?? Duration.zero;
                             final pos = posSnap.data ?? widget.audioHandler.player.position;
                             final remaining = (dur - pos).inSeconds;
-                            final showCountdown = dur.inSeconds > 0 && remaining >= 0 && remaining <= 25;
-                            return Container(
-                              margin: const EdgeInsets.only(top: 8),
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: AppTheme.accent.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: AppTheme.accent.withValues(alpha: 0.3)),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.skip_next_rounded, size: 16, color: AppTheme.accent),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      showCountdown
-                                          ? 'Next in ${remaining}s: ${next.title}'
-                                          : 'Up next: ${next.title}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: AppTheme.textPrimary,
+                            final showCountdown =
+                                dur.inSeconds > 0 && remaining >= 0 && remaining <= 20;
+                            return GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                HapticFeedback.lightImpact();
+                                widget.audioHandler.skipToNext();
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 10),
+                                child: Row(
+                                  children: [
+                                    if (next.thumbnailUrl.isNotEmpty)
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: Image.network(
+                                          next.thumbnailUrl,
+                                          width: 18,
+                                          height: 18,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, __, ___) => const Icon(
+                                            Icons.skip_next_rounded,
+                                            size: 14,
+                                            color: Colors.white54,
+                                          ),
+                                        ),
+                                      )
+                                    else
+                                      const Icon(
+                                        Icons.skip_next_rounded,
+                                        size: 14,
+                                        color: Colors.white54,
+                                      ),
+                                    const SizedBox(width: 7),
+                                    Text(
+                                      showCountdown ? 'Next in ${remaining}s' : 'Up next',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: showCountdown
+                                            ? const Color(0xFFFBBF24)
+                                            : Colors.white38,
                                       ),
                                     ),
-                                  ),
-                                ],
+                                    const Text(
+                                      ' • ',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: Colors.white24,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Text(
+                                        next.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white70,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             );
                           },
@@ -1175,12 +1273,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             return const SizedBox.shrink();
                           }
                           return Container(
-                            margin: const EdgeInsets.only(top: 10),
-                            padding: const EdgeInsets.all(10),
+                            margin: const EdgeInsets.only(top: 12),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                             decoration: BoxDecoration(
-                              color: AppTheme.surfaceLight,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: AppTheme.accent.withValues(alpha: 0.4)),
+                              color: const Color(0xFF1A1A1F),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1190,13 +1288,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        'Downloading offline (${batch.completed}/${batch.total}): ${batch.currentTitle}',
+                                        'Downloading (${batch.completed}/${batch.total}): ${batch.currentTitle}',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
                                           fontSize: 12,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppTheme.textPrimary,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white,
                                         ),
                                       ),
                                     ),
@@ -1205,8 +1303,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                       '${(batch.fraction * 100).round()}%',
                                       style: const TextStyle(
                                         fontSize: 12,
-                                        fontWeight: FontWeight.w800,
-                                        color: AppTheme.accent,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFFFBBF24),
                                       ),
                                     ),
                                   ],
@@ -1216,9 +1314,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   borderRadius: BorderRadius.circular(4),
                                   child: LinearProgressIndicator(
                                     value: batch.fraction,
-                                    minHeight: 5,
+                                    minHeight: 3.5,
                                     backgroundColor: Colors.white12,
-                                    valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.accent),
+                                    valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFFBBF24)),
                                   ),
                                 ),
                               ],
@@ -1227,24 +1325,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         },
                       ),
                       const SizedBox(height: 10),
-                      const Divider(color: Colors.white10),
+                      Divider(
+                        height: 1,
+                        thickness: 0.6,
+                        color: Colors.white.withValues(alpha: 0.07),
+                      ),
                       Expanded(
                         child: visibleTracks.isEmpty
                             ? Center(
                                 child: Text(
                                   playlist.tracks.isEmpty
                                       ? (isPermanentDownloaded
-                                          ? 'No offline songs yet. Long-press any song and tap Download!'
+                                          ? 'No offline songs yet.\nLong-press any song and tap Download.'
                                           : 'This playlist is empty.')
                                       : 'No songs match "$trackSearchQuery".',
                                   textAlign: TextAlign.center,
-                                  style: const TextStyle(color: AppTheme.textMuted, fontSize: 13),
+                                  style: const TextStyle(color: Colors.white54, fontSize: 13),
                                 ),
                               )
                             : (isEditing && !isPermanentDownloaded && q.isEmpty)
                                 ? ReorderableListView.builder(
                                     scrollController: scrollController,
                                     buildDefaultDragHandles: false,
+                                    padding: const EdgeInsets.only(top: 6),
                                     itemCount: playlist.tracks.length,
                                     onReorderItem: (oldIndex, newIndex) async {
                                       await _storageService.reorderPlaylistTracks(
@@ -1255,33 +1358,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     },
                                     itemBuilder: (_, index) {
                                       final track = playlist.tracks[index];
-                                      return Container(
+                                      return InkWell(
                                         key: ValueKey('${playlist.id}_${track.id}_$index'),
-                                        decoration: const BoxDecoration(
-                                          border: Border(
-                                            bottom: BorderSide(color: Colors.white10, width: 0.5),
-                                          ),
-                                        ),
-                                        child: ListTile(
-                                          contentPadding: const EdgeInsets.symmetric(vertical: 2),
-                                          leading: Row(
-                                            mainAxisSize: MainAxisSize.min,
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(vertical: 7),
+                                          child: Row(
                                             children: [
                                               ReorderableDragStartListener(
                                                 index: index,
                                                 child: const Padding(
-                                                  padding: EdgeInsets.only(right: 10),
+                                                  padding: EdgeInsets.only(right: 12),
                                                   child: Icon(
                                                     Icons.drag_handle_rounded,
-                                                    color: AppTheme.textSecondary,
+                                                    color: Colors.white54,
+                                                    size: 20,
                                                   ),
                                                 ),
                                               ),
                                               Container(
-                                                width: 44,
-                                                height: 44,
+                                                width: 46,
+                                                height: 46,
                                                 decoration: BoxDecoration(
-                                                  color: AppTheme.surfaceLight,
+                                                  color: const Color(0xFF1C1C21),
                                                   borderRadius: BorderRadius.circular(8),
                                                 ),
                                                 child: track.thumbnailUrl.isNotEmpty
@@ -1291,35 +1389,51 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                                           track.thumbnailUrl,
                                                           fit: BoxFit.cover,
                                                           errorBuilder: (_, __, ___) =>
-                                                              const Icon(Icons.music_note, color: AppTheme.accent),
+                                                              const Icon(Icons.music_note, color: Colors.white54),
                                                         ),
                                                       )
-                                                    : const Icon(Icons.music_note, color: AppTheme.accent),
+                                                    : const Icon(Icons.music_note, color: Colors.white54),
+                                              ),
+                                              const SizedBox(width: 12),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      track.title,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 14.5,
+                                                        fontWeight: FontWeight.w600,
+                                                        color: Colors.white,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(height: 2),
+                                                    Text(
+                                                      track.artist,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        fontSize: 12.5,
+                                                        color: Colors.white54,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              IconButton(
+                                                icon: const Icon(
+                                                  Icons.remove_circle_outline_rounded,
+                                                  color: Colors.redAccent,
+                                                  size: 20,
+                                                ),
+                                                onPressed: () => _storageService.removeTrackFromPlaylist(
+                                                  playlist.id,
+                                                  track.id,
+                                                ),
                                               ),
                                             ],
-                                          ),
-                                          title: Text(
-                                            track.title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                                          ),
-                                          subtitle: Text(
-                                            track.artist,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                                          ),
-                                          trailing: IconButton(
-                                            icon: const Icon(
-                                              Icons.remove_circle_outline_rounded,
-                                              color: Colors.redAccent,
-                                              size: 20,
-                                            ),
-                                            onPressed: () => _storageService.removeTrackFromPlaylist(
-                                              playlist.id,
-                                              track.id,
-                                            ),
                                           ),
                                         ),
                                       );
@@ -1329,207 +1443,171 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     valueListenable: _downloadService.downloadProgressNotifier,
                                     builder: (_, progressMap, __) => StreamBuilder(
                                       stream: widget.audioHandler.playbackState,
-                                      builder: (_, stateSnap) => StreamBuilder<Duration>(
-                                        stream: widget.audioHandler.player.positionStream,
-                                        builder: (_, posSnap) {
-                                          final currentPlayingId = widget.audioHandler.currentTrack?.id;
-                                          final isPlayingState = stateSnap.data?.playing ?? false;
-                                          final totalDur = widget.audioHandler.player.duration;
-                                          final curPos = posSnap.data ?? widget.audioHandler.player.position;
+                                      builder: (_, stateSnap) {
+                                        final currentPlayingId = widget.audioHandler.currentTrack?.id;
+                                        final isPlayingState = stateSnap.data?.playing ?? false;
 
-                                          return ListView.separated(
-                                            controller: scrollController,
-                                            itemCount: visibleTracks.length,
-                                            separatorBuilder: (_, __) => const Divider(color: Colors.white10, height: 1),
-                                            itemBuilder: (_, index) {
-                                              final track = visibleTracks[index];
-                                              final dlProgress = progressMap[track.id];
-                                              final isOffline = _downloadService.isDownloaded(track.id);
-                                              final isCurrentTrack = currentPlayingId == track.id;
+                                        return ListView.builder(
+                                          controller: scrollController,
+                                          padding: const EdgeInsets.only(top: 6, bottom: 16),
+                                          itemCount: visibleTracks.length,
+                                          itemBuilder: (_, index) {
+                                            final track = visibleTracks[index];
+                                            final dlProgress = progressMap[track.id];
+                                            final isOffline = _downloadService.isDownloaded(track.id);
+                                            final isCurrentTrack = currentPlayingId == track.id;
 
-                                              final durSec = (totalDur != null && totalDur.inMilliseconds > 0)
-                                                  ? totalDur.inMilliseconds
-                                                  : (track.durationSeconds * 1000);
-                                              final timelineVal = (durSec > 0)
-                                                  ? (curPos.inMilliseconds / durSec).clamp(0.0, 1.0)
-                                                  : 0.0;
-                                              final durDisplay = (totalDur != null && totalDur.inSeconds > 0)
-                                                  ? _formatDuration(totalDur)
-                                                  : track.duration;
-
-                                              return AnimatedContainer(
-                                                duration: const Duration(milliseconds: 220),
-                                                decoration: BoxDecoration(
-                                                  color: isCurrentTrack
-                                                      ? AppTheme.accent.withValues(alpha: 0.11)
-                                                      : Colors.transparent,
-                                                  borderRadius: BorderRadius.circular(12),
-                                                  border: isCurrentTrack
-                                                      ? Border.all(color: AppTheme.accent.withValues(alpha: 0.35))
-                                                      : null,
-                                                ),
-                                                child: ListTile(
-                                                  contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                                  leading: Stack(
-                                                    alignment: Alignment.center,
-                                                    children: [
-                                                      Container(
-                                                        width: 44,
-                                                        height: 44,
-                                                        decoration: BoxDecoration(
-                                                          color: AppTheme.surfaceLight,
-                                                          borderRadius: BorderRadius.circular(8),
-                                                        ),
-                                                        child: track.thumbnailUrl.isNotEmpty
-                                                            ? ClipRRect(
-                                                                borderRadius: BorderRadius.circular(8),
-                                                                child: Image.network(
-                                                                  track.thumbnailUrl,
-                                                                  fit: BoxFit.cover,
-                                                                  errorBuilder: (_, __, ___) =>
-                                                                      const Icon(Icons.music_note, color: AppTheme.accent),
-                                                                ),
-                                                              )
-                                                            : const Icon(Icons.music_note, color: AppTheme.accent),
-                                                      ),
-                                                      if (isCurrentTrack)
+                                            return InkWell(
+                                              borderRadius: BorderRadius.circular(10),
+                                              onTap: () {
+                                                if (isCurrentTrack) {
+                                                  if (isPlayingState) {
+                                                    widget.audioHandler.pause();
+                                                  } else {
+                                                    widget.audioHandler.play();
+                                                  }
+                                                } else {
+                                                  widget.audioHandler.playTrack(track, visibleTracks);
+                                                }
+                                              },
+                                              onLongPress: () => showAddToPlaylistSheet(context, track),
+                                              child: Padding(
+                                                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+                                                child: Row(
+                                                  children: [
+                                                    Stack(
+                                                      alignment: Alignment.center,
+                                                      children: [
                                                         Container(
-                                                          width: 44,
-                                                          height: 44,
+                                                          width: 48,
+                                                          height: 48,
                                                           decoration: BoxDecoration(
-                                                            color: Colors.black.withValues(alpha: 0.48),
+                                                            color: const Color(0xFF1C1C21),
                                                             borderRadius: BorderRadius.circular(8),
                                                           ),
-                                                          child: Icon(
-                                                            isPlayingState
-                                                                ? Icons.equalizer_rounded
-                                                                : Icons.pause_rounded,
-                                                            color: AppTheme.accent,
-                                                            size: 22,
-                                                          ),
+                                                          child: track.thumbnailUrl.isNotEmpty
+                                                              ? ClipRRect(
+                                                                  borderRadius: BorderRadius.circular(8),
+                                                                  child: Image.network(
+                                                                    track.thumbnailUrl,
+                                                                    fit: BoxFit.cover,
+                                                                    errorBuilder: (_, __, ___) =>
+                                                                        const Icon(Icons.music_note, color: Colors.white54),
+                                                                  ),
+                                                                )
+                                                              : const Icon(Icons.music_note, color: Colors.white54),
                                                         ),
-                                                    ],
-                                                  ),
-                                                  title: Text(
-                                                    track.title,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 14,
-                                                      fontWeight: isCurrentTrack ? FontWeight.w800 : FontWeight.w700,
-                                                      color: isCurrentTrack ? AppTheme.accent : Colors.white,
-                                                    ),
-                                                  ),
-                                                  subtitle: dlProgress != null
-                                                      ? Padding(
-                                                          padding: const EdgeInsets.only(top: 4),
-                                                          child: LinearProgressIndicator(
-                                                            value: dlProgress,
-                                                            minHeight: 4,
-                                                            backgroundColor: Colors.white12,
-                                                            valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.accent),
+                                                        if (isCurrentTrack)
+                                                          Container(
+                                                            width: 48,
+                                                            height: 48,
+                                                            decoration: BoxDecoration(
+                                                              color: Colors.black.withValues(alpha: 0.55),
+                                                              borderRadius: BorderRadius.circular(8),
+                                                            ),
+                                                            child: Icon(
+                                                              isPlayingState
+                                                                  ? Icons.equalizer_rounded
+                                                                  : Icons.pause_rounded,
+                                                              color: const Color(0xFFFBBF24),
+                                                              size: 20,
+                                                            ),
                                                           ),
-                                                        )
-                                                      : isCurrentTrack
-                                                          ? Column(
-                                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                                      ],
+                                                    ),
+                                                    const SizedBox(width: 12),
+                                                    Expanded(
+                                                      child: Column(
+                                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                                        children: [
+                                                          Text(
+                                                            track.title,
+                                                            maxLines: 1,
+                                                            overflow: TextOverflow.ellipsis,
+                                                            style: TextStyle(
+                                                              fontSize: 14.5,
+                                                              fontWeight: isCurrentTrack
+                                                                  ? FontWeight.w700
+                                                                  : FontWeight.w600,
+                                                              color: isCurrentTrack
+                                                                  ? const Color(0xFFFBBF24)
+                                                                  : Colors.white,
+                                                            ),
+                                                          ),
+                                                          const SizedBox(height: 3),
+                                                          if (dlProgress != null)
+                                                            Padding(
+                                                              padding: const EdgeInsets.only(top: 3),
+                                                              child: LinearProgressIndicator(
+                                                                value: dlProgress,
+                                                                minHeight: 3,
+                                                                backgroundColor: Colors.white12,
+                                                                valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFFBBF24)),
+                                                              ),
+                                                            )
+                                                          else
+                                                            Row(
                                                               children: [
-                                                                Text(
-                                                                  track.artist,
-                                                                  maxLines: 1,
-                                                                  overflow: TextOverflow.ellipsis,
-                                                                  style: const TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
-                                                                ),
-                                                                const SizedBox(height: 5),
-                                                                Row(
-                                                                  children: [
-                                                                    Text(
-                                                                      _formatDuration(curPos),
-                                                                      style: const TextStyle(
-                                                                        fontSize: 10,
-                                                                        fontWeight: FontWeight.w700,
-                                                                        color: AppTheme.accent,
-                                                                      ),
+                                                                if (isOffline) ...[
+                                                                  const Icon(
+                                                                    Icons.arrow_circle_down_rounded,
+                                                                    size: 13,
+                                                                    color: Color(0xFFFBBF24),
+                                                                  ),
+                                                                  const SizedBox(width: 5),
+                                                                ],
+                                                                Expanded(
+                                                                  child: Text(
+                                                                    track.artist,
+                                                                    maxLines: 1,
+                                                                    overflow: TextOverflow.ellipsis,
+                                                                    style: const TextStyle(
+                                                                      fontSize: 12.5,
+                                                                      color: Colors.white54,
                                                                     ),
-                                                                    const SizedBox(width: 6),
-                                                                    Expanded(
-                                                                      child: ClipRRect(
-                                                                        borderRadius: BorderRadius.circular(3),
-                                                                        child: LinearProgressIndicator(
-                                                                          value: timelineVal,
-                                                                          minHeight: 3.5,
-                                                                          backgroundColor: Colors.white12,
-                                                                          valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.accent),
-                                                                        ),
-                                                                      ),
-                                                                    ),
-                                                                    const SizedBox(width: 6),
-                                                                    Text(
-                                                                      durDisplay,
-                                                                      style: const TextStyle(
-                                                                        fontSize: 10,
-                                                                        color: AppTheme.textMuted,
-                                                                      ),
-                                                                    ),
-                                                                  ],
+                                                                  ),
                                                                 ),
                                                               ],
-                                                            )
-                                                          : Text(
-                                                              track.artist,
-                                                              maxLines: 1,
-                                                              overflow: TextOverflow.ellipsis,
-                                                              style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                                                             ),
-                                                  trailing: Row(
-                                                    mainAxisSize: MainAxisSize.min,
-                                                    children: [
-                                                      if (isOffline)
-                                                        const Padding(
-                                                          padding: EdgeInsets.only(right: 6),
-                                                          child: Icon(
-                                                            Icons.download_done_rounded,
-                                                            size: 18,
-                                                            color: Color(0xFFFBBF24),
-                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                    if (isPermanentDownloaded)
+                                                      IconButton(
+                                                        icon: const Icon(
+                                                          Icons.delete_outline_rounded,
+                                                          color: Colors.white38,
+                                                          size: 19,
                                                         ),
-                                                      if (isPermanentDownloaded)
-                                                        IconButton(
-                                                          icon: const Icon(Icons.delete_outline_rounded,
-                                                              color: AppTheme.textMuted, size: 20),
-                                                          onPressed: () => _downloadService.removeDownload(track.id),
-                                                        )
-                                                      else if (isLikedSongs)
-                                                        IconButton(
-                                                          icon: const Icon(Icons.favorite_rounded,
-                                                              color: Color(0xFFEF4444), size: 20),
-                                                          onPressed: () => _storageService.toggleLike(track),
-                                                        )
-                                                      else
-                                                        Text(
-                                                          track.duration,
-                                                          style: const TextStyle(fontSize: 12, color: AppTheme.textMuted),
+                                                        onPressed: () =>
+                                                            _downloadService.removeDownload(track.id),
+                                                      )
+                                                    else if (isLikedSongs)
+                                                      IconButton(
+                                                        icon: const Icon(
+                                                          Icons.favorite_rounded,
+                                                          color: Color(0xFFEF4444),
+                                                          size: 19,
                                                         ),
-                                                    ],
-                                                  ),
-                                                  onTap: () {
-                                                    if (isCurrentTrack) {
-                                                      if (isPlayingState) {
-                                                        widget.audioHandler.pause();
-                                                      } else {
-                                                        widget.audioHandler.play();
-                                                      }
-                                                    } else {
-                                                      widget.audioHandler.playTrack(track, visibleTracks);
-                                                    }
-                                                  },
-                                                  onLongPress: () => showAddToPlaylistSheet(context, track),
+                                                        onPressed: () =>
+                                                            _storageService.toggleLike(track),
+                                                      )
+                                                    else
+                                                      Text(
+                                                        track.duration,
+                                                        style: const TextStyle(
+                                                          fontSize: 12,
+                                                          color: Colors.white38,
+                                                        ),
+                                                      ),
+                                                  ],
                                                 ),
-                                              );
-                                            },
-                                          );
-                                        },
-                                      ),
+                                              ),
+                                            );
+                                          },
+                                        );
+                                      },
                                     ),
                                   ),
                       ),
@@ -1548,6 +1626,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final String q = _playlistSearchQuery.trim().toLowerCase();
+    final List<Playlist> filteredPlaylists = q.isEmpty
+        ? _playlists
+        : _playlists.where((p) => p.name.toLowerCase().contains(q)).toList();
+    final bool showPinnedLiked = q.isEmpty || 'liked songs'.contains(q);
+    final bool showPinnedDownloaded = q.isEmpty || 'downloaded'.contains(q);
+
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: SafeArea(
@@ -1559,382 +1644,357 @@ class _LibraryScreenState extends State<LibraryScreen> {
               parent: BouncingScrollPhysics(),
             ),
             slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                sliver: SliverList(
-                  delegate: SliverChildListDelegate([
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Your Library',
-                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
-                  ),
-                  Row(
-                    children: [
-                      ValueListenableBuilder<CloudUserProfile?>(
-                        valueListenable: CloudSyncService().userNotifier,
-                        builder: (_, user, __) => IconButton(
-                          tooltip: user != null ? 'Synced as ${user.displayName}' : 'Sign In & Sync',
-                          icon: Icon(
-                            user != null ? Icons.cloud_done_rounded : Icons.account_circle_outlined,
-                            size: 26,
-                            color: user != null ? const Color(0xFFFBBF24) : AppTheme.textSecondary,
-                          ),
-                          onPressed: () => showLoginSheet(context),
-                        ),
-                      ),
-                      Tooltip(
-                        message: 'Import from Spotify',
-                        child: GestureDetector(
-                          onTap: _showSpotifyImportDialog,
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF161619),
-                              borderRadius: BorderRadius.circular(11),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: 0.10),
+              // Clean Editorial Header (inline morph search, no + button)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeIn,
+                    child: _showPlaylistSearch
+                        ? Row(
+                            key: const ValueKey('lib_search_header'),
+                            children: [
+                              Expanded(
+                                child: SmoothSearchBar(
+                                  controller: _playlistSearchController,
+                                  autofocus: true,
+                                  dense: true,
+                                  hintText: 'Search your library...',
+                                  onChanged: (val) =>
+                                      setState(() => _playlistSearchQuery = val),
+                                ),
                               ),
-                            ),
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                CustomPaint(
-                                  size: const Size(19, 19),
-                                  painter: _SpotifyMarkPainter(
-                                    circleColor: Colors.white.withValues(alpha: 0.86),
-                                    waveColor: const Color(0xFF161619),
+                              TextButton(
+                                onPressed: () {
+                                  HapticFeedback.selectionClick();
+                                  setState(() {
+                                    _showPlaylistSearch = false;
+                                    _playlistSearchQuery = '';
+                                    _playlistSearchController.clear();
+                                  });
+                                },
+                                style: TextButton.styleFrom(
+                                  foregroundColor: Colors.white70,
+                                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                                ),
+                                child: const Text(
+                                  'Cancel',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                                Positioned(
-                                  right: 4,
-                                  bottom: 4,
+                              ),
+                            ],
+                          )
+                        : Row(
+                            key: const ValueKey('lib_title_header'),
+                            children: [
+                              ValueListenableBuilder<CloudUserProfile?>(
+                                valueListenable: CloudSyncService().userNotifier,
+                                builder: (_, user, __) => GestureDetector(
+                                  onTap: () {
+                                    HapticFeedback.lightImpact();
+                                    showLoginSheet(context);
+                                  },
                                   child: Container(
-                                    width: 11,
-                                    height: 11,
-                                    decoration: const BoxDecoration(
-                                      color: Color(0xFF161619),
+                                    width: 32,
+                                    height: 32,
+                                    margin: const EdgeInsets.only(right: 12),
+                                    decoration: BoxDecoration(
                                       shape: BoxShape.circle,
+                                      color: user != null
+                                          ? const Color(0xFFFBBF24).withValues(alpha: 0.16)
+                                          : Colors.white.withValues(alpha: 0.08),
                                     ),
-                                    child: const Icon(
-                                      Icons.arrow_downward_rounded,
-                                      size: 9,
-                                      color: AppTheme.accent,
+                                    child: Icon(
+                                      user != null
+                                          ? Icons.cloud_done_rounded
+                                          : Icons.person_outline_rounded,
+                                      size: 17,
+                                      color: user != null
+                                          ? const Color(0xFFFBBF24)
+                                          : Colors.white70,
                                     ),
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                              const Expanded(
+                                child: Text(
+                                  'Your Library',
+                                  style: TextStyle(
+                                    fontSize: 25,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.4,
+                                    color: AppTheme.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Search library',
+                                icon: const Icon(
+                                  Icons.search_rounded,
+                                  size: 24,
+                                  color: Colors.white70,
+                                ),
+                                onPressed: () {
+                                  HapticFeedback.selectionClick();
+                                  setState(() {
+                                    _showPlaylistSearch = true;
+                                    _isPlaylistReorderUnlocked = false;
+                                  });
+                                },
+                              ),
+                              IconButton(
+                                tooltip: 'Import from Spotify',
+                                onPressed: () {
+                                  HapticFeedback.lightImpact();
+                                  _showSpotifyImportDialog();
+                                },
+                                icon: const CustomPaint(
+                                  size: Size(21, 21),
+                                  painter: _SpotifyMarkPainter(
+                                    circleColor: Color(0xFF1DB954),
+                                    waveColor: Color(0xFF0A0A0C),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-
-              // Liked Songs Hero Card (tap card to open Liked Songs sheet; tap play button to play immediately)
-              GestureDetector(
-                onTap: () => _showPlaylistDetails(
-                  Playlist(
-                    id: 'seeder_liked_songs',
-                    name: 'Liked Songs',
-                    description: 'Your favorite tracks',
-                    createdAt: '',
-                    tracks: _likedTracks,
-                  ),
-                  isLikedSongs: true,
-                ),
-                child: Container(
-                  height: 130,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [Color(0xFF450af5), Color(0xFF8e8ee5), Color(0xFFf59e0b)],
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF450af5).withValues(alpha: 0.35),
-                        blurRadius: 18,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 58,
-                        height: 58,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.2),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.favorite_rounded, size: 32, color: Colors.white),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Text(
-                              'Liked Songs',
-                              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Colors.white),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${_likedTracks.length} tracks saved • Tap to open',
-                              style: const TextStyle(fontSize: 13, color: Colors.white70),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (_likedTracks.isNotEmpty)
-                        GestureDetector(
-                          onTap: () => widget.audioHandler.playTrack(_likedTracks[0], _likedTracks),
-                          child: Container(
-                            width: 44,
-                            height: 44,
-                            decoration: const BoxDecoration(
-                              color: Colors.white,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(Icons.play_arrow_rounded, color: Colors.black, size: 28),
-                          ),
-                        ),
-                    ],
                   ),
                 ),
               ),
 
-              const SizedBox(height: 24),
+              // Unified Borderless List (Pinned Liked & Downloaded + Playlists)
+              SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (showPinnedLiked)
+                      _buildEditorialLibraryRow(
+                        artwork: Container(
+                          width: 58,
+                          height: 58,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            gradient: const LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [Color(0xFF5B21B6), Color(0xFFBE185D)],
+                            ),
+                          ),
+                          child: const Icon(
+                            Icons.favorite_rounded,
+                            color: Colors.white,
+                            size: 26,
+                          ),
+                        ),
+                        title: 'Liked Songs',
+                        subtitle:
+                            '${_likedTracks.length} ${_likedTracks.length == 1 ? 'song' : 'songs'}',
+                        pinned: true,
+                        trailing: _likedTracks.isNotEmpty
+                            ? IconButton(
+                                tooltip: 'Play Liked Songs',
+                                icon: const Icon(
+                                  Icons.play_circle_fill_rounded,
+                                  size: 32,
+                                  color: Colors.white,
+                                ),
+                                onPressed: () {
+                                  HapticFeedback.lightImpact();
+                                  widget.audioHandler.playTrack(
+                                    _likedTracks[0],
+                                    _likedTracks,
+                                  );
+                                },
+                              )
+                            : null,
+                        onTap: () => _showPlaylistDetails(
+                          Playlist(
+                            id: 'seeder_liked_songs',
+                            name: 'Liked Songs',
+                            description: 'Your favorite tracks',
+                            createdAt: '',
+                            tracks: _likedTracks,
+                          ),
+                          isLikedSongs: true,
+                        ),
+                      ),
 
-              // Playlists Header with Reorder Lock (pencil) & Search Button
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Playlists',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_playlists.length > 1)
-                        IconButton(
-                          tooltip: _isPlaylistReorderUnlocked
-                              ? 'Lock playlist order'
-                              : 'Reorder playlists',
-                          icon: Icon(
-                            _isPlaylistReorderUnlocked
-                                ? Icons.check_rounded
-                                : Icons.edit_outlined,
+                    if (showPinnedDownloaded)
+                      _buildEditorialLibraryRow(
+                        artwork: Container(
+                          width: 58,
+                          height: 58,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(10),
+                            color: const Color(0xFF231D10),
+                          ),
+                          child: const Icon(
+                            Icons.download_done_rounded,
+                            color: Color(0xFFFBBF24),
+                            size: 26,
+                          ),
+                        ),
+                        title: 'Downloaded',
+                        subtitle: '${_downloadedTracks.length} offline',
+                        pinned: true,
+                        trailing: IconButton(
+                          tooltip: 'Storage folder',
+                          icon: const Icon(
+                            Icons.folder_outlined,
                             size: 20,
-                            color: _isPlaylistReorderUnlocked
-                                ? AppTheme.accent
-                                : AppTheme.textSecondary,
+                            color: Colors.white38,
                           ),
                           onPressed: () {
-                            HapticFeedback.selectionClick();
-                            setState(() {
-                              _isPlaylistReorderUnlocked = !_isPlaylistReorderUnlocked;
-                              if (_isPlaylistReorderUnlocked && _showPlaylistSearch) {
-                                _showPlaylistSearch = false;
-                                _playlistSearchQuery = '';
-                                _playlistSearchController.clear();
-                              }
-                            });
+                            HapticFeedback.lightImpact();
+                            _showDownloadsFolderInfo();
                           },
                         ),
-                      IconButton(
-                        tooltip: 'Search playlists',
-                        icon: Icon(
-                          _showPlaylistSearch ? Icons.search_off_rounded : Icons.search_rounded,
-                          color: _showPlaylistSearch ? AppTheme.accent : AppTheme.textSecondary,
+                        onTap: () => _showPlaylistDetails(
+                          Playlist(
+                            id: DownloadService.downloadedPlaylistId,
+                            name: 'Downloaded',
+                            description: 'Offline songs',
+                            createdAt: '',
+                            tracks: _downloadedTracks,
+                          ),
+                          isPermanentDownloaded: true,
                         ),
-                        onPressed: () {
-                          setState(() {
-                            _showPlaylistSearch = !_showPlaylistSearch;
-                            if (_showPlaylistSearch) {
-                              _isPlaylistReorderUnlocked = false;
-                            } else {
-                              _playlistSearchQuery = '';
-                              _playlistSearchController.clear();
-                            }
-                          });
-                        },
                       ),
-                    ],
-                  ),
-                ],
-              ),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutCubic,
-                child: _showPlaylistSearch
-                    ? Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: SmoothSearchBar(
-                          controller: _playlistSearchController,
-                          autofocus: true,
-                          dense: true,
-                          hintText: 'Search your playlists...',
-                          fillColor: AppTheme.surface,
-                          borderRadius: BorderRadius.circular(12),
-                          onChanged: (val) => setState(() => _playlistSearchQuery = val),
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ),
-              const SizedBox(height: 12),
 
-              // Permanent Downloaded Playlist (always visible, cannot be deleted)
-              if (_playlistSearchQuery.trim().isEmpty ||
-                  'downloaded'.contains(_playlistSearchQuery.trim().toLowerCase()))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      side: BorderSide(color: const Color(0xFFFBBF24).withValues(alpha: 0.45)),
-                    ),
-                    tileColor: AppTheme.surface,
-                    leading: Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFFFBBF24), Color(0xFF0E7A38)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Icon(Icons.download_done_rounded, color: Colors.white, size: 26),
-                    ),
-                    title: const Text(
-                      'Downloaded',
-                      style: TextStyle(fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
-                    ),
-                    subtitle: Text(
-                      '${_downloadedTracks.length} offline songs • Permanent',
-                      style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'Storage folder',
-                          icon: const Icon(Icons.folder_outlined, color: Color(0xFFFBBF24), size: 20),
-                          onPressed: _showDownloadsFolderInfo,
-                        ),
-                        const Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
-                      ],
-                    ),
-                    onTap: () => _showPlaylistDetails(
-                      Playlist(
-                        id: DownloadService.downloadedPlaylistId,
-                        name: 'Downloaded',
-                        description: 'Offline songs',
-                        createdAt: '',
-                        tracks: _downloadedTracks,
-                      ),
-                      isPermanentDownloaded: true,
-                    ),
-                  ),
-                ),
-
-              if (_playlists.isEmpty)
-                Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: AppTheme.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.border),
-                  ),
-                  child: Center(
-                    child: Column(
-                      children: [
-                        const Icon(Icons.queue_music_rounded, size: 40, color: AppTheme.textMuted),
-                        const SizedBox(height: 8),
-                        const Text('Create or import a playlist', style: TextStyle(fontWeight: FontWeight.bold)),
-                        const SizedBox(height: 4),
-                        const Text('Tap + to create or Spotify to import.', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
-                        const SizedBox(height: 12),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accent),
-                              icon: const Icon(Icons.add, color: Colors.black, size: 18),
-                              label: const Text('Create', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
-                              onPressed: _showCreatePlaylistDialog,
+                    // Subtle Playlists subheader + reorder toggle
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            _playlists.isEmpty
+                                ? 'PLAYLISTS'
+                                : 'PLAYLISTS · ${_playlists.length}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.1,
+                              color: Colors.white38,
                             ),
-                            const SizedBox(width: 10),
-                            Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(20),
-                                gradient: const LinearGradient(
-                                  begin: Alignment.centerLeft,
-                                  end: Alignment.centerRight,
-                                  colors: [Color(0xFF4ADE80), Color(0xFFFBBF24)],
+                          ),
+                          if (_playlists.length > 1 && q.isEmpty)
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                setState(() {
+                                  _isPlaylistReorderUnlocked =
+                                      !_isPlaylistReorderUnlocked;
+                                });
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 4),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _isPlaylistReorderUnlocked
+                                          ? Icons.check_rounded
+                                          : Icons.edit_outlined,
+                                      size: 14,
+                                      color: _isPlaylistReorderUnlocked
+                                          ? const Color(0xFFFBBF24)
+                                          : Colors.white54,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      _isPlaylistReorderUnlocked ? 'Done' : 'Edit order',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: _isPlaylistReorderUnlocked
+                                            ? const Color(0xFFFBBF24)
+                                            : Colors.white54,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              child: ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: Colors.transparent,
-                                  shadowColor: Colors.transparent,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                            ),
+                        ],
+                      ),
+                    ),
+
+                    if (_playlists.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                        child: Column(
+                          children: [
+                            _buildEditorialLibraryRow(
+                              artwork: Container(
+                                width: 58,
+                                height: 58,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(10),
+                                  color: const Color(0xFF18181C),
                                 ),
-                                icon: const Icon(Icons.download_rounded, color: Colors.black, size: 18),
-                                label: const Text('Spotify Import', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
-                                onPressed: _showSpotifyImportDialog,
+                                child: const Icon(
+                                  Icons.add_rounded,
+                                  size: 28,
+                                  color: Colors.white70,
+                                ),
                               ),
+                              title: 'Create a playlist',
+                              subtitle: 'Tap + to add your first mix',
+                              onTap: _showCreatePlaylistDialog,
+                            ),
+                            _buildEditorialLibraryRow(
+                              artwork: Container(
+                                width: 58,
+                                height: 58,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(10),
+                                  color: const Color(0xFF18181C),
+                                ),
+                                child: const Center(
+                                  child: CustomPaint(
+                                    size: Size(24, 24),
+                                    painter: _SpotifyMarkPainter(
+                                      circleColor: Color(0xFF1DB954),
+                                      waveColor: Color(0xFF18181C),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              title: 'Import from Spotify',
+                              subtitle: 'Paste a public playlist link',
+                              onTap: _showSpotifyImportDialog,
                             ),
                           ],
                         ),
-                      ],
-                    ),
-                  ),
-                )
-              else
-                Builder(
-                  builder: (context) {
-                    final q = _playlistSearchQuery.trim().toLowerCase();
-                    final filteredPlaylists = q.isEmpty
-                        ? _playlists
-                        : _playlists.where((p) => p.name.toLowerCase().contains(q)).toList();
-
-                    if (filteredPlaylists.isEmpty) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 20),
+                      )
+                    else if (filteredPlaylists.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
                         child: Center(
                           child: Text(
                             'No playlists match "$_playlistSearchQuery"',
-                            style: const TextStyle(color: AppTheme.textMuted, fontSize: 13),
+                            style: const TextStyle(color: Colors.white54, fontSize: 13),
                           ),
                         ),
-                      );
-                    }
-
-                    if (_isPlaylistReorderUnlocked && q.isEmpty) {
-                      return ReorderableListView.builder(
+                      )
+                    else if (_isPlaylistReorderUnlocked && q.isEmpty)
+                      ReorderableListView.builder(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
                         buildDefaultDragHandles: false,
                         itemCount: _playlists.length,
                         proxyDecorator: (child, index, animation) {
                           return Material(
-                            color: Colors.transparent,
+                            color: const Color(0xFF18181C),
                             elevation: 6,
-                            shadowColor: Colors.black54,
+                            shadowColor: Colors.black87,
                             child: child,
                           );
                         },
@@ -1950,29 +2010,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         },
                         itemBuilder: (context, index) {
                           final playlist = _playlists[index];
-                          return Padding(
+                          final art = (playlist.coverUrl ?? '').trim().isNotEmpty
+                              ? playlist.coverUrl
+                              : (playlist.tracks.isNotEmpty
+                                  ? playlist.tracks.first.thumbnailUrl
+                                  : null);
+                          return Container(
                             key: ValueKey('pl_order_${playlist.id}'),
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: ListTile(
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                side: BorderSide(color: AppTheme.accent.withValues(alpha: 0.35)),
-                              ),
-                              tileColor: AppTheme.surface,
-                              leading: _buildPlaylistArtwork(playlist.coverUrl, size: 48, radius: 8),
-                              title: Text(playlist.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                              subtitle: Text(
-                                '${playlist.tracks.length} tracks • Drag to reorder',
-                                style: const TextStyle(color: AppTheme.accent, fontSize: 12),
-                              ),
+                            child: _buildEditorialLibraryRow(
+                              artwork: _buildPlaylistArtwork(art, size: 58, radius: 10),
+                              title: playlist.name,
+                              subtitle:
+                                  '${playlist.tracks.length} ${playlist.tracks.length == 1 ? 'song' : 'songs'}',
                               trailing: ReorderableDragStartListener(
                                 index: index,
                                 child: const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                                   child: Icon(
-                                    Icons.drag_indicator_rounded,
-                                    color: AppTheme.accent,
+                                    Icons.drag_handle_rounded,
+                                    color: Color(0xFFFBBF24),
                                     size: 22,
                                   ),
                                 ),
@@ -1982,35 +2038,38 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             ),
                           );
                         },
-                      );
-                    }
-
-                    return ListView.separated(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      itemCount: filteredPlaylists.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 8),
-                      itemBuilder: (context, index) {
-                        final playlist = filteredPlaylists[index];
-                        return ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                            side: const BorderSide(color: AppTheme.border),
+                      )
+                    else
+                      for (final playlist in filteredPlaylists)
+                        _buildEditorialLibraryRow(
+                          artwork: _buildPlaylistArtwork(
+                            (playlist.coverUrl ?? '').trim().isNotEmpty
+                                ? playlist.coverUrl
+                                : (playlist.tracks.isNotEmpty
+                                    ? playlist.tracks.first.thumbnailUrl
+                                    : null),
+                            size: 58,
+                            radius: 10,
                           ),
-                          tileColor: AppTheme.surface,
-                          leading: _buildPlaylistArtwork(playlist.coverUrl, size: 48, radius: 8),
-                          title: Text(playlist.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                          subtitle: Text('${playlist.tracks.length} tracks • Hold for options', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
-                          trailing: const Icon(Icons.chevron_right_rounded, color: AppTheme.textMuted),
+                          title: playlist.name,
+                          subtitle:
+                              'Playlist • ${playlist.tracks.length} ${playlist.tracks.length == 1 ? 'song' : 'songs'}',
+                          trailing: IconButton(
+                            tooltip: 'Playlist options',
+                            icon: const Icon(
+                              Icons.more_vert_rounded,
+                              size: 20,
+                              color: Colors.white38,
+                            ),
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              _showPlaylistLongPressActions(playlist);
+                            },
+                          ),
                           onTap: () => _showPlaylistDetails(playlist),
                           onLongPress: () => _showPlaylistLongPressActions(playlist),
-                        );
-                      },
-                    );
-                  },
-                ),
-                  ]),
+                        ),
+                  ],
                 ),
               ),
               const SliverFillRemaining(
@@ -2022,6 +2081,73 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEditorialLibraryRow({
+    required Widget artwork,
+    required String title,
+    required String subtitle,
+    bool pinned = false,
+    Widget? trailing,
+    required VoidCallback onTap,
+    VoidCallback? onLongPress,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(
+          children: [
+            artwork,
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Row(
+                    children: [
+                      if (pinned) ...[
+                        const Icon(
+                          Icons.push_pin_rounded,
+                          size: 12,
+                          color: Color(0xFFFBBF24),
+                        ),
+                        const SizedBox(width: 5),
+                      ],
+                      Expanded(
+                        child: Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w400,
+                            color: Colors.white54,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (trailing != null) trailing,
+          ],
         ),
       ),
     );

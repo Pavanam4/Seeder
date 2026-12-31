@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import '../theme/app_theme.dart';
 import '../models/track.dart';
@@ -41,13 +42,13 @@ class _SearchScreenState extends State<SearchScreen> {
   Timer? _debounce;
 
   static const List<Map<String, dynamic>> _moods = [
-    {'key': 'chill', 'label': 'Chill', 'color': Color(0xFF4F46E5)},
-    {'key': 'happy', 'label': 'Happy', 'color': Color(0xFFFBBF24)},
-    {'key': 'romantic', 'label': 'Romantic', 'color': Color(0xFFE11D48)},
-    {'key': 'sad', 'label': 'Sad', 'color': Color(0xFF0284C7)},
-    {'key': 'party', 'label': 'Party', 'color': Color(0xFFD97706)},
-    {'key': 'workout', 'label': 'Workout', 'color': Color(0xFFDC2626)},
-    {'key': 'focus', 'label': 'Focus', 'color': Color(0xFF059669)},
+    {'key': 'chill', 'label': 'Chill', 'color': Color(0xFF818CF8), 'icon': Icons.nights_stay_rounded},
+    {'key': 'happy', 'label': 'Happy', 'color': Color(0xFFFBBF24), 'icon': Icons.wb_sunny_rounded},
+    {'key': 'romantic', 'label': 'Romantic', 'color': Color(0xFFFB7185), 'icon': Icons.favorite_rounded},
+    {'key': 'sad', 'label': 'Sad', 'color': Color(0xFF38BDF8), 'icon': Icons.water_drop_rounded},
+    {'key': 'party', 'label': 'Party', 'color': Color(0xFFF59E0B), 'icon': Icons.celebration_rounded},
+    {'key': 'workout', 'label': 'Workout', 'color': Color(0xFFF87171), 'icon': Icons.bolt_rounded},
+    {'key': 'focus', 'label': 'Focus', 'color': Color(0xFF34D399), 'icon': Icons.headphones_rounded},
   ];
 
   static const List<Map<String, String>> _languages = [
@@ -334,34 +335,66 @@ class _SearchScreenState extends State<SearchScreen> {
               delegate: SliverChildListDelegate([
           if (_recentSearches.isNotEmpty) ...[
             const Text(
-              'Recent Searches',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+              'RECENT SEARCHES',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.0,
+                color: Colors.white38,
+              ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: _recentSearches.take(6).map((q) {
-                return ActionChip(
-                  avatar: const Icon(Icons.history_rounded, size: 15, color: AppTheme.accent),
-                  label: Text(q, style: const TextStyle(fontSize: 12, color: AppTheme.textPrimary)),
-                  backgroundColor: AppTheme.surfaceLight,
-                  side: const BorderSide(color: AppTheme.border),
-                  onPressed: () => _performSearch(q),
+                return GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    _performSearch(q);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF16161A),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.history_rounded, size: 14, color: Colors.white38),
+                        const SizedBox(width: 6),
+                        Text(
+                          q,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: Colors.white70,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 );
               }).toList(),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 20),
           ],
 
-          // Mood-Based Chips
+          // Moods Section (minimalist pill cards with subtle tinted icon badges)
           const Text(
-            'Moods',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+            'MOODS',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.0,
+              color: Colors.white38,
+            ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           SizedBox(
-            height: 38,
+            height: 42,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: _moods.length,
@@ -370,38 +403,74 @@ class _SearchScreenState extends State<SearchScreen> {
                 final mood = _moods[index];
                 final key = mood['key'] as String;
                 final color = mood['color'] as Color;
+                final icon = mood['icon'] as IconData;
                 final isSelected = _selectedMood == key;
-                return ChoiceChip(
-                  label: Text(mood['label'] as String),
-                  selected: isSelected,
-                  selectedColor: color,
-                  backgroundColor: color.withValues(alpha: 0.14),
-                  side: BorderSide(color: color.withValues(alpha: isSelected ? 1.0 : 0.4)),
-                  labelStyle: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: isSelected ? Colors.white : AppTheme.textPrimary,
-                  ),
-                  onSelected: (selected) {
+                return GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
                     setState(() {
-                      _selectedMood = selected ? key : '';
+                      _selectedMood = isSelected ? '' : key;
                     });
                     _loadRecommendations();
                   },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    padding: const EdgeInsets.fromLTRB(7, 6, 13, 6),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? color.withValues(alpha: 0.16)
+                          : const Color(0xFF151519),
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: isSelected
+                            ? color.withValues(alpha: 0.65)
+                            : Colors.white.withValues(alpha: 0.07),
+                        width: isSelected ? 1.1 : 0.8,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: color.withValues(alpha: isSelected ? 0.28 : 0.14),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(icon, size: 15, color: color),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          mood['label'] as String,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                            color: isSelected ? Colors.white : Colors.white70,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 );
               },
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 18),
 
-          // Language-Based Chips
+          // Languages & Trending Selector
           const Text(
-            'Languages & Trending',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+            'LANGUAGES & TRENDING',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.0,
+              color: Colors.white38,
+            ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           SizedBox(
-            height: 38,
+            height: 36,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: _languages.length,
@@ -410,19 +479,10 @@ class _SearchScreenState extends State<SearchScreen> {
                 final lang = _languages[index];
                 final key = lang['key']!;
                 final isSelected = _selectedMood.isEmpty && _selectedLanguage == key;
-                return ChoiceChip(
-                  label: Text(lang['label']!),
-                  selected: isSelected,
-                  selectedColor: AppTheme.accent,
-                  backgroundColor: AppTheme.surfaceLight,
-                  side: const BorderSide(color: AppTheme.border),
-                  labelStyle: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: isSelected ? Colors.white : AppTheme.textSecondary,
-                  ),
-                  onSelected: (selected) {
-                    if (selected) {
+                return GestureDetector(
+                  onTap: () {
+                    if (!isSelected) {
+                      HapticFeedback.selectionClick();
                       setState(() {
                         _selectedMood = '';
                         _selectedLanguage = key;
@@ -430,18 +490,40 @@ class _SearchScreenState extends State<SearchScreen> {
                       _loadRecommendations();
                     }
                   },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: 15),
+                    decoration: BoxDecoration(
+                      color: isSelected ? Colors.white : const Color(0xFF151519),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: isSelected
+                            ? Colors.white
+                            : Colors.white.withValues(alpha: 0.07),
+                      ),
+                    ),
+                    child: Text(
+                      lang['label']!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                        color: isSelected ? Colors.black : Colors.white60,
+                      ),
+                    ),
+                  ),
                 );
               },
             ),
           ),
 
           if (_searchBasedTracks.isNotEmpty) ...[
-            const SizedBox(height: 20),
+            const SizedBox(height: 22),
             const Text(
               'Based on Your Searches',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+              style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             SizedBox(
               height: 175,
               child: ListView.separated(
@@ -459,7 +541,7 @@ class _SearchScreenState extends State<SearchScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(12),
                             child: CachedNetworkImage(
                               imageUrl: track.thumbnailUrl,
                               width: 124,
@@ -473,13 +555,13 @@ class _SearchScreenState extends State<SearchScreen> {
                             track.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                           ),
                           Text(
                             track.artist,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                            style: const TextStyle(fontSize: 11, color: Colors.white54),
                           ),
                         ],
                       ),
@@ -490,12 +572,44 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
           ],
 
-          const SizedBox(height: 20),
-          Text(
-            _selectedMood.isNotEmpty
-                ? '${_moods.firstWhere((m) => m['key'] == _selectedMood)['label']} Recommendations'
-                : '${_languages.firstWhere((l) => l['key'] == _selectedLanguage)['label']} Picks',
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: AppTheme.textPrimary),
+          const SizedBox(height: 22),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                _selectedMood.isNotEmpty
+                    ? '${_moods.firstWhere((m) => m['key'] == _selectedMood)['label']} Mix'
+                    : '${_languages.firstWhere((l) => l['key'] == _selectedLanguage)['label']}',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.2,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+              if (_recommendations.isNotEmpty && !_isLoadingRecommendations)
+                GestureDetector(
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    widget.audioHandler.playTrack(_recommendations[0], _recommendations);
+                  },
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.play_arrow_rounded, size: 17, color: Color(0xFFFBBF24)),
+                      SizedBox(width: 2),
+                      Text(
+                        'Play all',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFFBBF24),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           ),
           const SizedBox(height: 8),
           if (_isLoadingRecommendations)
@@ -509,12 +623,18 @@ class _SearchScreenState extends State<SearchScreen> {
               child: Center(
                 child: Text(
                   'Pull down to load recommendations',
-                  style: TextStyle(fontSize: 13, color: AppTheme.textMuted),
+                  style: TextStyle(fontSize: 13, color: Colors.white54),
                 ),
               ),
             )
           else
-            ..._recommendations.map((track) => _buildTrackTile(track, _recommendations)),
+            ..._recommendations.asMap().entries.map(
+                  (entry) => _buildTrackTile(
+                    entry.value,
+                    _recommendations,
+                    rank: entry.key + 1,
+                  ),
+                ),
               ]),
             ),
           ),
@@ -553,57 +673,92 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _buildTrackTile(MusicTrack track, List<MusicTrack> queue) {
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(vertical: 4),
-      leading: ClipRRect(
-        borderRadius: BorderRadius.circular(8),
-        child: CachedNetworkImage(
-          imageUrl: track.thumbnailUrl,
-          width: 48,
-          height: 48,
-          fit: BoxFit.cover,
-          errorWidget: (_, __, ___) => Container(width: 48, height: 48, color: AppTheme.surface),
-        ),
-      ),
-      title: Text(
-        track.title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-      ),
-      subtitle: Text(
-        track.artist,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            icon: const Icon(Icons.playlist_add_rounded, size: 20, color: AppTheme.textMuted),
-            onPressed: () => showAddToPlaylistSheet(context, track),
-          ),
-          ValueListenableBuilder<List<MusicTrack>>(
-            valueListenable: _storageService.likedTracksNotifier,
-            builder: (context, likedTracks, _) {
-              final isLiked = likedTracks.any((t) => t.id == track.id);
-              return IconButton(
-                icon: Icon(
-                  isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                  size: 20,
-                  color: isLiked ? const Color(0xFFEF4444) : AppTheme.textMuted,
-                ),
-                onPressed: () => _storageService.toggleLike(track),
-              );
-            },
-          ),
-          Text(track.duration, style: const TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-        ],
-      ),
+  Widget _buildTrackTile(MusicTrack track, List<MusicTrack> queue, {int? rank}) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
       onTap: () => widget.audioHandler.playTrack(track, queue),
       onLongPress: () => showAddToPlaylistSheet(context, track),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          children: [
+            if (rank != null) ...[
+              SizedBox(
+                width: 24,
+                child: Text(
+                  '$rank',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: rank <= 3 ? const Color(0xFFFBBF24) : Colors.white38,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: CachedNetworkImage(
+                imageUrl: track.thumbnailUrl,
+                width: 48,
+                height: 48,
+                fit: BoxFit.cover,
+                errorWidget: (_, __, ___) =>
+                    Container(width: 48, height: 48, color: const Color(0xFF1A1A1F)),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    track.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    track.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      color: Colors.white54,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.playlist_add_rounded, size: 19, color: Colors.white38),
+              onPressed: () => showAddToPlaylistSheet(context, track),
+            ),
+            ValueListenableBuilder<List<MusicTrack>>(
+              valueListenable: _storageService.likedTracksNotifier,
+              builder: (context, likedTracks, _) {
+                final isLiked = likedTracks.any((t) => t.id == track.id);
+                return IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                    size: 18,
+                    color: isLiked ? const Color(0xFFEF4444) : Colors.white38,
+                  ),
+                  onPressed: () => _storageService.toggleLike(track),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -69,92 +69,95 @@ class _SmoothSearchBarState extends State<SmoothSearchBar> {
 
   @override
   Widget build(BuildContext context) {
-    final radius = widget.borderRadius ?? BorderRadius.circular(14);
-    final baseFill = widget.fillColor ?? AppTheme.surfaceLight;
-    final liveAccent = AppTheme.liveAccent(context);
+    final radius = widget.borderRadius ?? BorderRadius.circular(24);
+    final baseFill = widget.fillColor ?? const Color(0xFF17171B);
 
-    return AnimatedScale(
-      scale: _focused ? 1.01 : 1.0,
-      duration: const Duration(milliseconds: 240),
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
       curve: Curves.easeOutCubic,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          color: _focused ? const Color(0xFF19171B) : baseFill,
-          borderRadius: radius,
-          border: Border.all(
-            color: _focused
-                ? liveAccent.withValues(alpha: 0.48)
-                : const Color(0xFF050507),
-            width: _focused ? 1.4 : 1.2,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: _focused
-                  ? liveAccent.withValues(alpha: 0.14)
-                  : Colors.black.withValues(alpha: 0.25),
-              blurRadius: _focused ? 16 : 6,
-              offset: const Offset(0, 4),
-            ),
-          ],
+      decoration: BoxDecoration(
+        color: _focused ? const Color(0xFF1E1E24) : baseFill,
+        borderRadius: radius,
+        border: Border.all(
+          color: _focused
+              ? Colors.white.withValues(alpha: 0.16)
+              : Colors.white.withValues(alpha: 0.06),
+          width: 0.9,
         ),
-        child: TextField(
-          controller: widget.controller,
-          focusNode: _focusNode,
-          autofocus: widget.autofocus,
-          textInputAction: TextInputAction.search,
-          onChanged: widget.onChanged,
-          onSubmitted: widget.onSubmitted,
-          style: TextStyle(
-            color: Colors.white,
+      ),
+      child: TextField(
+        controller: widget.controller,
+        focusNode: _focusNode,
+        autofocus: widget.autofocus,
+        textInputAction: TextInputAction.search,
+        cursorColor: AppTheme.liveAccent(context),
+        onChanged: widget.onChanged,
+        onSubmitted: widget.onSubmitted,
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: widget.dense ? 14 : 15,
+          fontWeight: FontWeight.w500,
+        ),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: widget.hintText,
+          hintStyle: TextStyle(
+            color: Colors.white.withValues(alpha: 0.40),
             fontSize: widget.dense ? 13.5 : 14.5,
+            fontWeight: FontWeight.w400,
           ),
-          decoration: InputDecoration(
-            isDense: widget.dense,
-            hintText: widget.hintText,
-            hintStyle: const TextStyle(color: AppTheme.textMuted, fontSize: 13.5),
-            prefixIcon: AnimatedScale(
-              scale: _focused ? 1.12 : 1.0,
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutBack,
-              child: Icon(
-                Icons.search_rounded,
-                size: widget.dense ? 20 : 22,
-                color: _focused ? liveAccent : liveAccent.withValues(alpha: 0.85),
+          prefixIconConstraints: BoxConstraints(
+            minWidth: widget.dense ? 38 : 42,
+            minHeight: widget.dense ? 36 : 42,
+          ),
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            size: widget.dense ? 19 : 20,
+            color: _focused ? Colors.white : Colors.white54,
+          ),
+          suffixIconConstraints: const BoxConstraints(minHeight: 36),
+          suffixIcon: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 160),
+                child: _hasText
+                    ? GestureDetector(
+                        key: const ValueKey('clear_btn'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          widget.controller.clear();
+                          widget.onChanged?.call('');
+                          widget.onClear?.call();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          child: Container(
+                            width: 18,
+                            height: 18,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.16),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.close_rounded,
+                              color: Colors.white,
+                              size: 12,
+                            ),
+                          ),
+                        ),
+                      )
+                    : const SizedBox(key: ValueKey('empty_suffix'), width: 0, height: 0),
               ),
-            ),
-            suffixIcon: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  switchInCurve: Curves.easeOutBack,
-                  switchOutCurve: Curves.easeIn,
-                  transitionBuilder: (child, anim) => FadeTransition(
-                    opacity: anim,
-                    child: ScaleTransition(scale: anim, child: child),
-                  ),
-                  child: _hasText
-                      ? IconButton(
-                          key: const ValueKey('clear_btn'),
-                          icon: const Icon(Icons.close_rounded, color: AppTheme.textMuted, size: 18),
-                          onPressed: () {
-                            widget.controller.clear();
-                            widget.onChanged?.call('');
-                            widget.onClear?.call();
-                          },
-                        )
-                      : const SizedBox(key: ValueKey('empty_suffix'), width: 0, height: 0),
-                ),
-                if (widget.trailingAction != null) widget.trailingAction!,
-              ],
-            ),
-            border: InputBorder.none,
-            contentPadding: EdgeInsets.symmetric(
-              horizontal: 12,
-              vertical: widget.dense ? 9 : 13,
-            ),
+              if (widget.trailingAction != null) widget.trailingAction!,
+            ],
+          ),
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          contentPadding: EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: widget.dense ? 9 : 12,
           ),
         ),
       ),

@@ -1015,11 +1015,6 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
                                     ),
                                   ),
 
-                                  // Slim edge-to-edge strip when connected through Ramp
-                                  const RampStatusStrip(
-                                    margin: EdgeInsets.only(bottom: 4),
-                                  ),
-
                                   // Open edge-to-edge Hero Zone above controls
                                   const Spacer(),
 
@@ -1495,9 +1490,6 @@ class _NowPlayingTheaterState extends State<NowPlayingTheater> {
                             ),
                             const ConnectDevicesButton(compact: true),
                           ],
-                        ),
-                        const RampStatusStrip(
-                          margin: EdgeInsets.only(bottom: 2),
                         ),
                         _buildModeSwitcher(mediaItem, compact: true),
                         const SizedBox(height: 8),

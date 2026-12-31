@@ -11,6 +11,7 @@ import '../theme/app_theme.dart';
 import '../widgets/earbuds_status_banner.dart';
 import 'login_screen.dart';
 import 'logout_key_screen.dart';
+import 'privacy_policy_screen.dart';
 import 'updates_screen.dart';
 import 'user_security_screen.dart';
 
@@ -686,6 +687,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   },
                 ),
               ],
+            );
+          },
+        ),
+        const SizedBox(height: 14),
+        const _SheetSectionLabel('Privacy & Legal'),
+        _SheetActionRow(
+          icon: Icons.privacy_tip_outlined,
+          title: 'Privacy Policy',
+          onTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const PrivacyPolicyScreen(initialTab: 0),
+              ),
+            );
+          },
+        ),
+        const _SheetDivider(),
+        _SheetActionRow(
+          icon: Icons.description_outlined,
+          title: 'Terms of Use',
+          onTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => const PrivacyPolicyScreen(initialTab: 1),
+              ),
             );
           },
         ),

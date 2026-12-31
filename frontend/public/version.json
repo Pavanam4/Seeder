@@ -1,35 +1,43 @@
 {
-  "version": "1.7.9",
-  "buildNumber": 21,
+  "version": "1.7.10",
+  "buildNumber": 22,
   "sizeMB": "82.2 MB",
   "apkUrl": "https://github.com/Pavanam4/Seeder/releases/latest/download/seeder-release.apk",
-  "notes": "Smart delta OTA patching, Settings & Earbuds controls, Left/Right player dock, drag-to-reorder playlists with edit lock, mini-player scrub bar, and security hardening.",
+  "notes": "Playlist deletion sync fix, Library & Search UI refresh, Privacy & Legal section in Settings, clean Now Playing without Ramp strip, and ultra-small delta OTA patches.",
   "abiUrls": {
-    "arm64-v8a": "https://github.com/Pavanam4/Seeder/releases/download/v1.7.9/seeder-arm64-v8a.apk",
-    "armeabi-v7a": "https://github.com/Pavanam4/Seeder/releases/download/v1.7.9/seeder-armeabi-v7a.apk",
-    "x86_64": "https://github.com/Pavanam4/Seeder/releases/download/v1.7.9/seeder-x86_64.apk"
+    "arm64-v8a": "https://github.com/Pavanam4/Seeder/releases/download/v1.7.10/seeder-arm64-v8a.apk",
+    "armeabi-v7a": "https://github.com/Pavanam4/Seeder/releases/download/v1.7.10/seeder-armeabi-v7a.apk",
+    "x86_64": "https://github.com/Pavanam4/Seeder/releases/download/v1.7.10/seeder-x86_64.apk"
   },
   "abiSizes": {
     "arm64-v8a": "33.7 MB",
-    "armeabi-v7a": "29.9 MB",
+    "armeabi-v7a": "30.0 MB",
     "x86_64": "36.1 MB"
   },
   "patches": [
     {
-      "fromBuild": 20,
-      "fromSha256": "e3f985dbeabc6a327ad0094833fb6611981c20cd6b5f1bbdfcaeeaf4172fed58",
-      "abi": "",
-      "patchUrl": "https://github.com/Pavanam4/Seeder/releases/download/v1.7.9/seeder-patch-b20dev-v1.7.9.sdp",
-      "sizeMB": "11.1 MB",
-      "targetSha256": "b4ec42bb91316327586bb3be58e8e9de434e87b472d991864189e3d8426f1b48"
+      "fromBuild": 21,
+      "fromSha256": "2bf56bb472b3e53b2962a14a7e858e52767fac69256211cef1cf2f9181eb2ea2",
+      "abi": "arm64-v8a",
+      "patchUrl": "https://github.com/Pavanam4/Seeder/releases/download/v1.7.10/seeder-patch-b21arm64-v1.7.10.sdp",
+      "sizeMB": "4.6 MB",
+      "targetSha256": "058d80c472e4e9763b6540a31d1cea41ee0fe003760a76f4716e851a95c35215"
     },
     {
-      "fromBuild": 20,
-      "fromSha256": "1d91b7eebf58fafe3d412988db1dbdd6b63a5ff55fca73bc2b3b1841ddb978eb",
-      "abi": "",
-      "patchUrl": "https://github.com/Pavanam4/Seeder/releases/download/v1.7.9/seeder-patch-b20pub-v1.7.9.sdp",
-      "sizeMB": "19.4 MB",
-      "targetSha256": "b4ec42bb91316327586bb3be58e8e9de434e87b472d991864189e3d8426f1b48"
+      "fromBuild": 21,
+      "fromSha256": "b4ec42bb91316327586bb3be58e8e9de434e87b472d991864189e3d8426f1b48",
+      "abi": "arm64-v8a",
+      "patchUrl": "https://github.com/Pavanam4/Seeder/releases/download/v1.7.10/seeder-patch-b21uni2arm64-v1.7.10.sdp",
+      "sizeMB": "9.2 MB",
+      "targetSha256": "058d80c472e4e9763b6540a31d1cea41ee0fe003760a76f4716e851a95c35215"
+    },
+    {
+      "fromBuild": 21,
+      "fromSha256": "2d6ff1091cdca26b9d5507fc2f2bf30452816efe84a5419ed208e4d5df6dd152",
+      "abi": "armeabi-v7a",
+      "patchUrl": "https://github.com/Pavanam4/Seeder/releases/download/v1.7.10/seeder-patch-b21armv7-v1.7.10.sdp",
+      "sizeMB": "15.8 MB",
+      "targetSha256": "9ee87f402ae752bbad38a0ebcfd50c1e6868f2f455d2970f808f399b1c8a24dd"
     }
   ]
 }
