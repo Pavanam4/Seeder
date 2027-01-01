@@ -292,6 +292,12 @@ class UpdateService {
     }
   }
 
+  Future<void> triggerBackgroundCheckNow() async {
+    try {
+      await _channel.invokeMethod('runBackgroundCheckNow');
+    } catch (_) {}
+  }
+
   Future<void> checkOnStartup() async {
     _ensureLifecycleObserver();
     if (_silentChecked) return;

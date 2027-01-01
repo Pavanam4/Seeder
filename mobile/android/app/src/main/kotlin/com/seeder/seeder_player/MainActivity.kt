@@ -538,13 +538,13 @@ class MainActivity : AudioServiceActivity() {
                     }
                     "rescheduleBackgroundServices" -> {
                         SeederBackgroundCheckService.schedule(this)
-                        XmasNotificationReceiver.schedulePeriodicBgAlarm(this)
+                        XmasNotificationReceiver.schedulePeriodicBgAlarm(this, forceReschedule = true)
                         XmasNotificationReceiver.scheduleSecurityCheckAlarm(this)
-                        Thread {
-                            try {
-                                SeederBackgroundCheckService.runBackgroundCheckSync(this)
-                            } catch (_: Exception) {}
-                        }.start()
+                        triggerImmediateAlertCheck(force = true)
+                        result.success(true)
+                    }
+                    "runBackgroundCheckNow" -> {
+                        triggerImmediateAlertCheck(force = false)
                         result.success(true)
                     }
                     "updateWidget" -> {
@@ -1272,6 +1272,25 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    private var lastBgCheckTriggeredAtMs: Long = 0L
+
+    private fun triggerImmediateAlertCheck(force: Boolean = false) {
+        val nowMs = System.currentTimeMillis()
+        if (!force && nowMs - lastBgCheckTriggeredAtMs < 15_000L) return
+        lastBgCheckTriggeredAtMs = nowMs
+        val appCtx = applicationContext
+        Thread {
+            try {
+                SeederBackgroundCheckService.runBackgroundCheckSync(appCtx)
+            } catch (_: Exception) {}
+        }.start()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        triggerImmediateAlertCheck(force = false)
+    }
+
     override fun onStop() {
         super.onStop()
         SeederBackgroundCheckService.schedule(this)
@@ -1283,6 +1302,7 @@ class MainActivity : AudioServiceActivity() {
         SeederBackgroundCheckService.ensureChannel(this)
         SeederBackgroundCheckService.schedule(this)
         XmasNotificationReceiver.scheduleMidnightAlarm(this)
+        triggerImmediateAlertCheck(force = true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED

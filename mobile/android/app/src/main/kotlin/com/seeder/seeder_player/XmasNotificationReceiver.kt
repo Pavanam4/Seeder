@@ -21,7 +21,7 @@ class XmasNotificationReceiver : BroadcastReceiver() {
         private const val BG_CHECK_REQUEST_CODE = 4209
         private const val SECURITY_CHECK_REQUEST_CODE = 4215
         private const val SCHEDULED_NOTIF_REQUEST_CODE = 4219
-        private const val BG_CHECK_INTERVAL_MS = 5L * 60L * 1000L
+        private const val BG_CHECK_INTERVAL_MS = 3L * 60L * 1000L
         private const val SECURITY_CHECK_INTERVAL_MS = 20L * 1000L
         private const val NOTIF_ID = 5010
         private const val FS_THEME_URL =
@@ -56,11 +56,20 @@ class XmasNotificationReceiver : BroadcastReceiver() {
             } catch (_: Exception) {}
         }
 
-        fun schedulePeriodicBgAlarm(context: Context) {
+        fun schedulePeriodicBgAlarm(context: Context, forceReschedule: Boolean = false) {
             val appCtx = context.applicationContext
             val alarmManager = appCtx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val intent = Intent(appCtx, XmasNotificationReceiver::class.java).apply {
                 action = ACTION_BG_CHECK
+            }
+            if (!forceReschedule) {
+                val existing = PendingIntent.getBroadcast(
+                    appCtx,
+                    BG_CHECK_REQUEST_CODE,
+                    intent,
+                    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+                )
+                if (existing != null) return
             }
             val pendingIntent = PendingIntent.getBroadcast(
                 appCtx,
@@ -254,7 +263,7 @@ class XmasNotificationReceiver : BroadcastReceiver() {
                     SeederBackgroundCheckService.runBackgroundCheckSync(context)
                 } catch (_: Exception) {
                 } finally {
-                    schedulePeriodicBgAlarm(context)
+                    schedulePeriodicBgAlarm(context, forceReschedule = true)
                     try {
                         if (wl.isHeld) wl.release()
                     } catch (_: Exception) {}

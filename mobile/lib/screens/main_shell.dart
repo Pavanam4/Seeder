@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../services/audio_player_handler.dart';
@@ -31,6 +32,7 @@ class _MainShellState extends State<MainShell> {
   final GlobalKey _portraitIslandKey = GlobalKey();
   final GlobalKey _landscapeRailKey = GlobalKey();
   final SnowTouchController _snowTouchController = SnowTouchController();
+  Timer? _bgAlertPollTimer;
 
   late final List<Widget> _pages;
 
@@ -46,6 +48,10 @@ class _MainShellState extends State<MainShell> {
     EarbudsService().init();
     EarbudsService().attachAudioHandler(widget.audioHandler);
     UpdateService().checkOnStartup();
+    UpdateService().triggerBackgroundCheckNow();
+    _bgAlertPollTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      UpdateService().triggerBackgroundCheckNow();
+    });
     UpdateService().availableUpdateNotifier.addListener(_onUpdateAvailable);
     SmartNotificationService().pendingTappedTrackNotifier.addListener(_onNotificationTrackTapped);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -56,6 +62,7 @@ class _MainShellState extends State<MainShell> {
 
   @override
   void dispose() {
+    _bgAlertPollTimer?.cancel();
     widget.audioHandler.statusNotifier.removeListener(_onAudioStatusChanged);
     UpdateService().availableUpdateNotifier.removeListener(_onUpdateAvailable);
     SmartNotificationService().pendingTappedTrackNotifier.removeListener(_onNotificationTrackTapped);
