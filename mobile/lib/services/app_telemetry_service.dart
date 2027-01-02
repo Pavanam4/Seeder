@@ -79,7 +79,18 @@ class AppTelemetryService {
       });
 
       await _pushTelemetry(incrementOpen: true, countUniqueDevice: isFirstInstall);
+      _ensureHeartbeatTimer();
     } catch (_) {}
+  }
+
+  void _ensureHeartbeatTimer() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      final isPlaying = _audioHandler?.player.playing ?? false;
+      if (_isOnline || isPlaying) {
+        _pushTelemetry(incrementOpen: false);
+      }
+    });
   }
 
   void attachAudioHandler(AudioPlayerHandler handler) {
@@ -174,6 +185,7 @@ class AppTelemetryService {
 
     final track = _audioHandler?.currentTrack;
     final isPlaying = _audioHandler?.player.playing ?? false;
+    final effectiveOnline = _isOnline || isPlaying;
 
     final devicePayload = <String, dynamic>{
       'deviceId': deviceId,
@@ -194,7 +206,7 @@ class AppTelemetryService {
       'userName': user?.displayName ?? (skipped ? 'Guest Listener' : 'Login Screen'),
       'userEmail': user?.email ?? '',
       'provider': user?.provider ?? 'none',
-      'isOnline': _isOnline,
+      'isOnline': effectiveOnline,
       'isPlaying': isPlaying,
       'currentTrackTitle': track?.title ?? '',
       'currentTrackArtist': track?.artist ?? '',

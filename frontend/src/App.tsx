@@ -2319,15 +2319,15 @@ export function App() {
     trackWebsiteOpen(activePageView);
 
     const onVisibilityChange = () => {
-      sendWebPresenceHeartbeat(document.visibilityState === 'visible', document.visibilityState !== 'visible');
+      if (document.visibilityState === 'visible') {
+        sendWebPresenceHeartbeat(true);
+      }
     };
     const onPageHide = () => {
       sendWebPresenceHeartbeat(false, true);
     };
     const hb = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        sendWebPresenceHeartbeat(true);
-      }
+      sendWebPresenceHeartbeat(true);
     }, 30000);
 
     document.addEventListener('visibilitychange', onVisibilityChange);
