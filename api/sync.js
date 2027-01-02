@@ -61,7 +61,7 @@ module.exports = async (req, res) => {
         {
           headers: {
             apikey: key,
-            Authorization: `Bearer ${key}`,
+            ...(key.startsWith('eyJ') ? { Authorization: `Bearer ${key}` } : {}),
             'Content-Type': 'application/json',
           },
         }
@@ -137,7 +137,7 @@ module.exports = async (req, res) => {
         method: 'POST',
         headers: {
           apikey: key,
-          Authorization: `Bearer ${key}`,
+          ...(key.startsWith('eyJ') ? { Authorization: `Bearer ${key}` } : {}),
           'Content-Type': 'application/json',
           Prefer: 'resolution=merge-duplicates,return=minimal',
         },
