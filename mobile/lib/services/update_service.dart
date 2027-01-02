@@ -399,8 +399,10 @@ class UpdateService {
 
     try {
       AppUpdateInfo? info;
+      AppUpdateInfo? fsInfo;
+      AppUpdateInfo? manifestInfo;
 
-      // 1. Prefer live update config published from Seeder Admin Panel (Firestore)
+      // 1. Live update config from Seeder Admin Panel (Firestore)
       try {
         final fsRes = await http
             .get(Uri.parse('$_firestoreBase/seeder_config/update'))
@@ -409,27 +411,34 @@ class UpdateService {
           final fsData = jsonDecode(fsRes.body) as Map<String, dynamic>;
           final fields = fsData['fields'] as Map<String, dynamic>?;
           if (fields != null && fields.isNotEmpty) {
-            info = AppUpdateInfo.fromFirestoreFields(fields);
+            fsInfo = AppUpdateInfo.fromFirestoreFields(fields);
           }
         }
       } catch (_) {}
 
-      // 2. Fallback to hosted version.json manifest
-      if (info == null || info.apkUrl.isEmpty) {
+      // 2. Hosted version.json manifest (always check and pick whichever build is newer)
+      try {
         final res = await http
             .get(
               Uri.parse('$_manifestUrl?t=${DateTime.now().millisecondsSinceEpoch}'),
               headers: const {'Cache-Control': 'no-cache'},
             )
             .timeout(const Duration(seconds: 6));
-
-        if (res.statusCode != 200) {
-          if (!silent) statusMessageNotifier.value = 'Could not check updates right now.';
-          return null;
+        if (res.statusCode == 200) {
+          final data = jsonDecode(res.body) as Map<String, dynamic>;
+          manifestInfo = AppUpdateInfo.fromJson(data);
         }
+      } catch (_) {}
 
-        final data = jsonDecode(res.body) as Map<String, dynamic>;
-        info = AppUpdateInfo.fromJson(data);
+      if (fsInfo != null && manifestInfo != null) {
+        info = manifestInfo.buildNumber >= fsInfo.buildNumber ? manifestInfo : fsInfo;
+      } else {
+        info = manifestInfo ?? fsInfo;
+      }
+
+      if (info == null || info.apkUrl.isEmpty) {
+        if (!silent) statusMessageNotifier.value = 'Could not check updates right now.';
+        return null;
       }
 
       lastCheckedAtNotifier.value = DateTime.now();
