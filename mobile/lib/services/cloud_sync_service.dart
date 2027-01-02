@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -68,6 +69,7 @@ class CloudSyncService {
   CloudSyncService._internal();
 
   final GoogleSignIn _googleSignIn = GoogleSignIn(scopes: ['email', 'profile']);
+  final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
   String? _cachedIdToken;
   final ValueNotifier<CloudUserProfile?> userNotifier = ValueNotifier<CloudUserProfile?>(null);
   final ValueNotifier<bool> isSyncingNotifier = ValueNotifier<bool>(false);
@@ -83,6 +85,26 @@ class CloudSyncService {
   bool _authListenerAttached = false;
   Future<bool>? _inFlightPlaylistPush;
   static const String _refreshTokenKey = 'seeder_cloud_refresh_token_v1';
+
+  Future<void> _saveAuthTokens(String? idToken, String? refreshToken) async {
+    try {
+      if (idToken != null && idToken.isNotEmpty) {
+        _cachedIdToken = idToken;
+        await _secureStorage.write(key: _idTokenKey, value: idToken);
+      }
+      if (refreshToken != null && refreshToken.isNotEmpty) {
+        await _secureStorage.write(key: _refreshTokenKey, value: refreshToken);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _clearAuthTokens() async {
+    _cachedIdToken = null;
+    try {
+      await _secureStorage.delete(key: _idTokenKey);
+      await _secureStorage.delete(key: _refreshTokenKey);
+    } catch (_) {}
+  }
 
   Uri _userDocUri(String userId, {List<String>? updateFields}) {
     final encodedId = Uri.encodeComponent(userId);
@@ -152,7 +174,19 @@ class CloudSyncService {
 
       hasSkippedLoginNotifier.value = prefs.getBool(_guestSkippedKey) ?? false;
       hasSelectedLanguageNotifier.value = prefs.getBool(_languageSelectedKey) ?? false;
-      _cachedIdToken = prefs.getString(_idTokenKey);
+      _cachedIdToken = await _secureStorage.read(key: _idTokenKey);
+      // One-time migration from plaintext SharedPreferences to encrypted FlutterSecureStorage
+      final legacyIdToken = prefs.getString(_idTokenKey);
+      final legacyRefreshToken = prefs.getString(_refreshTokenKey);
+      if ((legacyIdToken != null && legacyIdToken.isNotEmpty) ||
+          (legacyRefreshToken != null && legacyRefreshToken.isNotEmpty)) {
+        await _saveAuthTokens(
+          _cachedIdToken ?? legacyIdToken,
+          legacyRefreshToken,
+        );
+        await prefs.remove(_idTokenKey);
+        await prefs.remove(_refreshTokenKey);
+      }
 
       final savedLang = prefs.getString(_musicLanguageKey);
       if (savedLang != null && savedLang.isNotEmpty) {
@@ -237,11 +271,16 @@ class CloudSyncService {
       } catch (_) {}
     }
 
-    // 4. Fallback: recover persistent hardware device binding from Firestore
-    //    if local app data was cleared without an authorized in-app signOut.
+    // 4. Fallback: recover persistent hardware device binding ONLY when backed by
+    //    an existing Firebase session or stored secure token proof (prevents hw_id spoofing).
     if (restoredUser == null) {
       try {
-        final binding = await DeviceSessionService().restorePersistentDeviceBinding();
+        final hasAuthProof = FirebaseAuth.instance.currentUser != null ||
+            (_cachedIdToken != null && _cachedIdToken!.isNotEmpty) ||
+            ((await _secureStorage.read(key: _refreshTokenKey))?.isNotEmpty == true);
+        final binding = hasAuthProof
+            ? await DeviceSessionService().restorePersistentDeviceBinding()
+            : null;
         if (binding != null) {
           restoredUser = binding.profile;
           userNotifier.value = binding.profile;
@@ -543,14 +582,7 @@ class CloudSyncService {
 
       final idToken = data['idToken']?.toString();
       final refreshToken = data['refreshToken']?.toString();
-      if (idToken != null && idToken.isNotEmpty) {
-        _cachedIdToken = idToken;
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_idTokenKey, idToken);
-        if (refreshToken != null && refreshToken.isNotEmpty) {
-          await prefs.setString(_refreshTokenKey, refreshToken);
-        }
-      }
+      await _saveAuthTokens(idToken, refreshToken);
 
       if (isSignUp && displayName != null && displayName.trim().isNotEmpty && idToken != null) {
         http.post(
@@ -805,14 +837,7 @@ class CloudSyncService {
 
       final nextToken = updateData['idToken']?.toString();
       final nextRefresh = updateData['refreshToken']?.toString();
-      if (nextToken != null && nextToken.isNotEmpty) {
-        _cachedIdToken = nextToken;
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_idTokenKey, nextToken);
-        if (nextRefresh != null && nextRefresh.isNotEmpty) {
-          await prefs.setString(_refreshTokenKey, nextRefresh);
-        }
-      }
+      await _saveAuthTokens(nextToken, nextRefresh);
       return (success: true, error: null);
     } catch (e) {
       return (success: false, error: _friendlyAuthError(e));
@@ -870,6 +895,7 @@ class CloudSyncService {
     hasSelectedLanguageNotifier.value = false;
     lastPlaybackNotifier.value = null;
     _cachedIdToken = null;
+    await _clearAuthTokens();
     lastSyncedAtNotifier.value = null;
     lastSyncErrorNotifier.value = null;
     try {

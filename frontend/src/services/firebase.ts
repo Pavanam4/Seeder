@@ -160,6 +160,16 @@ export function getFirebaseServices(): {
   return { app: firebaseApp, auth: firebaseAuth, db: firebaseDb };
 }
 
+export async function getCurrentFirebaseIdToken(): Promise<string | null> {
+  try {
+    const { auth } = getFirebaseServices();
+    if (!auth?.currentUser) return null;
+    return await auth.currentUser.getIdToken();
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Sanitize object for Firestore to avoid "Unsupported field value: undefined" errors
  */

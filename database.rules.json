@@ -1,0 +1,54 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "seeder_qr_sessions": {
+      ".read": false,
+      ".write": false,
+      "$sessionId": {
+        ".read": "auth != null",
+        ".write": "auth != null && (!data.exists() || data.child('status').val() != 'consumed')",
+        ".validate": "newData.hasChildren(['status', 'expiresAt']) && (newData.child('status').val() == 'pending' || newData.child('status').val() == 'approved' || newData.child('status').val() == 'consumed')"
+      }
+    },
+
+    "seeder_email_otps": {
+      ".read": false,
+      ".write": false
+    },
+
+    "seeder_jams": {
+      ".read": false,
+      ".write": false,
+      "$roomCode": {
+        ".read": "$roomCode.matches(/^[A-Z0-9]{4,10}$/)",
+        ".write": "$roomCode.matches(/^[A-Z0-9]{4,10}$/)",
+        ".validate": "newData.hasChildren(['hostId']) || newData.val() == null"
+      }
+    },
+
+    "seeder_analytics": {
+      ".read": "auth != null && auth.token.admin == true",
+      "website_loads": {
+        ".write": true
+      },
+      "downloads": {
+        ".write": true
+      },
+      "daily_new_users": {
+        ".write": true
+      },
+      "app_devices": {
+        "$deviceId": {
+          ".write": "$deviceId.matches(/^[A-Za-z0-9_-]{4,80}$/)"
+        }
+      },
+      "active_sessions": {
+        "$sessionId": {
+          ".write": "$sessionId.matches(/^[A-Za-z0-9_-]{4,80}$/)"
+        }
+      }
+    }
+  }
+}

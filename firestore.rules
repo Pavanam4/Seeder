@@ -1,0 +1,93 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+
+    function ownsUserId(targetUserId) {
+      return isSignedIn() && targetUserId is string && (
+        targetUserId == request.auth.uid ||
+        targetUserId == ('uid:' + request.auth.uid) ||
+        (request.auth.token.email != null &&
+          targetUserId == ('google:' + request.auth.token.email.lower())) ||
+        (request.auth.token.phone_number != null &&
+          targetUserId == ('phone:' + request.auth.token.phone_number))
+      );
+    }
+
+    // Legacy user cloud sync documents: strictly owner-only
+    match /users/{userId} {
+      allow read, write: if ownsUserId(userId);
+    }
+
+    // Device sessions: strictly owner-only
+    match /seeder_sessions/{sessionId} {
+      allow read: if isSignedIn() && ownsUserId(resource.data.userId);
+      allow create: if isSignedIn()
+        && ownsUserId(request.resource.data.userId)
+        && request.resource.data.status in ['active', 'revoked'];
+      allow update: if isSignedIn()
+        && ownsUserId(resource.data.userId)
+        && ownsUserId(request.resource.data.userId)
+        && request.resource.data.status in ['active', 'revoked'];
+      allow delete: if isSignedIn() && ownsUserId(resource.data.userId);
+    }
+
+    // Persistent device bindings: strictly owner-only
+    match /seeder_device_bindings/{deviceId} {
+      allow read: if isSignedIn() && ownsUserId(resource.data.userId);
+      allow create, update: if isSignedIn() && ownsUserId(request.resource.data.userId);
+      allow delete: if isSignedIn() && ownsUserId(resource.data.userId);
+    }
+
+    // Login 2FA challenges: owner-only with valid status transitions
+    match /seeder_login_challenges/{challengeId} {
+      allow read: if isSignedIn() && ownsUserId(resource.data.userId);
+      allow create: if isSignedIn()
+        && ownsUserId(request.resource.data.userId)
+        && request.resource.data.status == 'pending';
+      allow update: if isSignedIn()
+        && ownsUserId(resource.data.userId)
+        && resource.data.status == 'pending'
+        && request.resource.data.status in ['approved', 'denied', 'expired'];
+      allow delete: if false;
+    }
+
+    // Public app configuration (OTA updates, seasonal themes): read-only for clients, admin-only writes
+    match /seeder_config/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Broadcast & scheduled notifications: read-only for clients, admin-only writes
+    match /seeder_notifications/{notifId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /seeder_scheduled_notifications/{notifId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // User feedback submissions: authenticated or bounded create, admin-only read
+    match /seeder_feedback/{docId} {
+      allow create: if request.resource.data.keys().hasAll(['message'])
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.message.size() <= 4000;
+      allow read, update, delete: if isAdmin();
+    }
+
+    // Deny all other paths by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

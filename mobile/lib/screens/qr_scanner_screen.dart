@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -135,11 +136,18 @@ class _QrScannerScreenState extends State<QrScannerScreen>
     super.dispose();
   }
 
+  static const Set<String> _allowedQrHosts = {
+    'seeder-07.vercel.app',
+    'seeder-play.vercel.app',
+    'localhost',
+    '127.0.0.1',
+  };
+
   _ParsedQrSession? _parseQrPayload(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return null;
 
-    if (trimmed.startsWith('qr_')) {
+    if (RegExp(r'^qr_[A-Za-z0-9_-]{12,80}$').hasMatch(trimmed)) {
       return _ParsedQrSession(
         sessionId: trimmed,
         origin: _defaultOrigin,
@@ -152,9 +160,18 @@ class _QrScannerScreenState extends State<QrScannerScreen>
 
     final sessionId =
         uri.queryParameters['session'] ?? uri.queryParameters['sessionId'];
-    if (sessionId == null || sessionId.isEmpty) return null;
+    if (sessionId == null || !RegExp(r'^qr_[A-Za-z0-9_-]{12,80}$').hasMatch(sessionId)) {
+      return null;
+    }
 
-    final hasOrigin = uri.hasScheme && uri.host.isNotEmpty;
+    final host = uri.host.toLowerCase();
+    if (uri.hasScheme) {
+      if (!_allowedQrHosts.contains(host)) return null;
+      final isLocal = host == 'localhost' || host == '127.0.0.1';
+      if (!isLocal && uri.scheme != 'https') return null;
+    }
+
+    final hasOrigin = uri.hasScheme && host.isNotEmpty;
     final origin =
         hasOrigin ? '${uri.scheme}://${uri.authority}' : _defaultOrigin;
     final hostLabel = hasOrigin ? uri.host : 'seeder-07.vercel.app';
@@ -222,6 +239,37 @@ class _QrScannerScreenState extends State<QrScannerScreen>
   ) async {
     setState(() => _isApproving = true);
     try {
+      final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
+      if (idToken != null && idToken.isNotEmpty) {
+        final apiUri = Uri.parse('${session.origin}/api/qr?action=approve');
+        final apiRes = await http
+            .post(
+              apiUri,
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $idToken',
+              },
+              body: jsonEncode({'sessionId': session.sessionId}),
+            )
+            .timeout(const Duration(seconds: 10));
+
+        if (apiRes.statusCode >= 200 && apiRes.statusCode < 300) {
+          await DeviceSessionService().registerWebQrSession(
+            user: user,
+            qrSessionId: session.sessionId,
+            hostLabel: session.hostLabel,
+          );
+          return null;
+        }
+        if (apiRes.statusCode >= 400 && apiRes.statusCode < 500) {
+          final parsed = jsonDecode(apiRes.body);
+          return (parsed is Map && parsed['error'] != null)
+              ? parsed['error'].toString()
+              : 'Could not approve session (${apiRes.statusCode})';
+        }
+      }
+
+      // Legacy RTDB fallback only when /api/qr is unreachable in local dev
       final url = Uri.parse(
         '$_qrRtdbBase/${Uri.encodeComponent(session.sessionId)}.json',
       );

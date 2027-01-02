@@ -1,25 +1,82 @@
 import 'dart:convert';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 
-/// Direct PostgREST client for the Seeder Supabase project (`seeder-music`).
+/// Supabase data client for `seeder_users`, `seeder_sessions`,
+/// `seeder_device_bindings`, and `seeder_login_challenges`.
 ///
-/// Used as the primary database for all new reads/writes across `seeder_users`,
-/// `seeder_sessions`, `seeder_device_bindings`, and `seeder_login_challenges`.
-/// Firebase Firestore is retained only as a one-time legacy read fallback.
+/// Prefers the authenticated `/api/data` proxy (backed by verified Firebase ID
+/// tokens) so strict Supabase RLS can block unauthenticated `anon` access,
+/// with direct PostgREST fallback when no token is present yet.
 class SupabaseService {
   static const String baseUrl = 'https://olpgzrwgelpimbkskosh.supabase.co/rest/v1';
   static const String apiKey = 'sb_publishable_DbOqnKkktGFd7WzIdRBuqw_OAQc9WqZ';
+  static const String _dataProxyBase = 'https://seeder-07.vercel.app/api/data';
 
   static Map<String, String> get _headers => const {
         'apikey': apiKey,
         'Content-Type': 'application/json',
       };
 
+  static Future<String?> _getIdToken() async {
+    try {
+      return await FirebaseAuth.instance.currentUser?.getIdToken();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<dynamic> _proxyGet(String query) async {
+    final token = await _getIdToken();
+    if (token == null || token.isEmpty) return null;
+    try {
+      final res = await http
+          .get(
+            Uri.parse('$_dataProxyBase?$query'),
+            headers: {'Authorization': 'Bearer $token'},
+          )
+          .timeout(const Duration(seconds: 7));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map<String, dynamic> && decoded['success'] == true) {
+          return decoded['data'];
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<bool?> _proxyPost(String action, Map<String, dynamic> body) async {
+    final token = await _getIdToken();
+    if (token == null || token.isEmpty) return null;
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$_dataProxyBase?action=$action'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode(body),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        return true;
+      }
+      if (res.statusCode == 401 || res.statusCode == 403) {
+        return false;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   // ---------------------------------------------------------------------------
   // seeder_users
   // ---------------------------------------------------------------------------
 
   static Future<Map<String, dynamic>?> fetchUser(String userId) async {
+    final proxied = await _proxyGet('action=fetchUser&userId=${Uri.encodeComponent(userId)}');
+    if (proxied is Map<String, dynamic>) return proxied;
     try {
       final uri = Uri.parse(
         '$baseUrl/seeder_users?id=eq.${Uri.encodeComponent(userId)}&select=*&limit=1',
@@ -37,12 +94,14 @@ class SupabaseService {
   }
 
   static Future<bool> upsertUser(String userId, Map<String, dynamic> payload) async {
+    final body = <String, dynamic>{
+      'id': userId,
+      ...payload,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    final proxied = await _proxyPost('upsertUser', {'userId': userId, 'payload': body});
+    if (proxied != null) return proxied;
     try {
-      final body = <String, dynamic>{
-        'id': userId,
-        ...payload,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      };
       final uri = Uri.parse('$baseUrl/seeder_users?on_conflict=id');
       final res = await http
           .post(
@@ -65,6 +124,8 @@ class SupabaseService {
   // ---------------------------------------------------------------------------
 
   static Future<bool> upsertSession(Map<String, dynamic> payload) async {
+    final proxied = await _proxyPost('upsertSession', {'payload': payload});
+    if (proxied != null) return proxied;
     try {
       final uri = Uri.parse('$baseUrl/seeder_sessions?on_conflict=id');
       final res = await http
@@ -84,6 +145,8 @@ class SupabaseService {
   }
 
   static Future<Map<String, dynamic>?> fetchSession(String sessionId) async {
+    final proxied = await _proxyGet('action=fetchSession&sessionId=${Uri.encodeComponent(sessionId)}');
+    if (proxied is Map<String, dynamic>) return proxied;
     try {
       final uri = Uri.parse(
         '$baseUrl/seeder_sessions?id=eq.${Uri.encodeComponent(sessionId)}&select=*&limit=1',
@@ -101,6 +164,8 @@ class SupabaseService {
   }
 
   static Future<List<Map<String, dynamic>>> fetchUserSessions(String userId) async {
+    final proxied = await _proxyGet('action=fetchUserSessions&userId=${Uri.encodeComponent(userId)}');
+    if (proxied is List) return proxied.whereType<Map<String, dynamic>>().toList();
     try {
       final uri = Uri.parse(
         '$baseUrl/seeder_sessions?user_id=eq.${Uri.encodeComponent(userId)}&select=*&order=last_active.desc',
@@ -118,6 +183,8 @@ class SupabaseService {
   }
 
   static Future<bool> revokeSession(String sessionId) async {
+    final proxied = await _proxyPost('revokeSession', {'sessionId': sessionId});
+    if (proxied != null) return proxied;
     try {
       final nowIso = DateTime.now().toUtc().toIso8601String();
       final uri = Uri.parse(
@@ -147,11 +214,13 @@ class SupabaseService {
   // ---------------------------------------------------------------------------
 
   static Future<bool> upsertDeviceBinding(Map<String, dynamic> payload) async {
+    final body = <String, dynamic>{
+      ...payload,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    };
+    final proxied = await _proxyPost('upsertDeviceBinding', {'payload': body});
+    if (proxied != null) return proxied;
     try {
-      final body = <String, dynamic>{
-        ...payload,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      };
       final uri = Uri.parse('$baseUrl/seeder_device_bindings?on_conflict=device_id');
       final res = await http
           .post(
@@ -170,6 +239,8 @@ class SupabaseService {
   }
 
   static Future<Map<String, dynamic>?> fetchDeviceBinding(String deviceId) async {
+    final proxied = await _proxyGet('action=fetchDeviceBinding&deviceId=${Uri.encodeComponent(deviceId)}');
+    if (proxied is Map<String, dynamic>) return proxied;
     try {
       final uri = Uri.parse(
         '$baseUrl/seeder_device_bindings?device_id=eq.${Uri.encodeComponent(deviceId)}&select=*&limit=1',
@@ -187,6 +258,8 @@ class SupabaseService {
   }
 
   static Future<bool> deactivateDeviceBinding(String deviceId) async {
+    final proxied = await _proxyPost('deactivateDeviceBinding', {'deviceId': deviceId});
+    if (proxied != null) return proxied;
     try {
       final uri = Uri.parse(
         '$baseUrl/seeder_device_bindings?device_id=eq.${Uri.encodeComponent(deviceId)}',
@@ -215,6 +288,8 @@ class SupabaseService {
   // ---------------------------------------------------------------------------
 
   static Future<Map<String, dynamic>?> fetchLoginChallenge(String challengeId) async {
+    final proxied = await _proxyGet('action=fetchLoginChallenge&challengeId=${Uri.encodeComponent(challengeId)}');
+    if (proxied is Map<String, dynamic>) return proxied;
     try {
       final uri = Uri.parse(
         '$baseUrl/seeder_login_challenges?id=eq.${Uri.encodeComponent(challengeId)}&select=*&limit=1',
@@ -232,6 +307,8 @@ class SupabaseService {
   }
 
   static Future<List<Map<String, dynamic>>> fetchPendingLoginChallenges(String userId) async {
+    final proxied = await _proxyGet('action=fetchPendingLoginChallenges&userId=${Uri.encodeComponent(userId)}');
+    if (proxied is List) return proxied.whereType<Map<String, dynamic>>().toList();
     try {
       final uri = Uri.parse(
         '$baseUrl/seeder_login_challenges?user_id=eq.${Uri.encodeComponent(userId)}&status=eq.pending&select=*&order=created_at.desc&limit=10',
@@ -249,6 +326,11 @@ class SupabaseService {
   }
 
   static Future<bool> updateLoginChallengeStatus(String challengeId, String status) async {
+    final proxied = await _proxyPost('updateLoginChallengeStatus', {
+      'challengeId': challengeId,
+      'status': status,
+    });
+    if (proxied != null) return proxied;
     try {
       final uri = Uri.parse(
         '$baseUrl/seeder_login_challenges?id=eq.${Uri.encodeComponent(challengeId)}',

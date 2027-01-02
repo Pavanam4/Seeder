@@ -1,9 +1,11 @@
 import type { MusicTrack, PlaybackSession, Playlist, UserProfile } from '../types';
+import { getCurrentFirebaseIdToken } from './firebase';
 
 export const SEEDER_SUPABASE_URL = 'https://olpgzrwgelpimbkskosh.supabase.co';
 export const SEEDER_SUPABASE_KEY = 'sb_publishable_DbOqnKkktGFd7WzIdRBuqw_OAQc9WqZ';
 
 const REST_BASE = `${SEEDER_SUPABASE_URL}/rest/v1`;
+const DATA_API_BASE = `${import.meta.env.VITE_API_BASE_URL || ''}/api/data`;
 
 function sbHeaders(extra?: Record<string, string>): Record<string, string> {
   return {
@@ -25,9 +27,35 @@ export interface SupabaseUserData {
   updatedAt?: string;
 }
 
+function mapUserRow(row: any): SupabaseUserData {
+  return {
+    profile: row.profile && Object.keys(row.profile).length > 0 ? row.profile : undefined,
+    playlists: Array.isArray(row.playlists) ? row.playlists : [],
+    likedTracks: Array.isArray(row.liked_tracks) ? row.liked_tracks : [],
+    recentTracks: Array.isArray(row.recent_tracks) ? row.recent_tracks : [],
+    pinnedPlaylistIds: Array.isArray(row.pinned_playlist_ids) ? row.pinned_playlist_ids : [],
+    musicLanguage: typeof row.music_language === 'string' ? row.music_language : 'all',
+    theme: typeof row.theme === 'string' ? row.theme : 'noir',
+    playbackSession: row.playback_session || null,
+    updatedAt: row.updated_at,
+  };
+}
+
 export async function fetchUserFromSupabase(uid: string): Promise<SupabaseUserData | null> {
   if (!uid) return null;
   try {
+    const idToken = await getCurrentFirebaseIdToken();
+    if (idToken) {
+      const apiRes = await fetch(
+        `${DATA_API_BASE}?action=fetchUser&userId=${encodeURIComponent(uid)}`,
+        { headers: { Authorization: `Bearer ${idToken}` } }
+      );
+      if (apiRes.ok) {
+        const json = await apiRes.json().catch(() => null);
+        if (json?.success) return json.data ? mapUserRow(json.data) : null;
+      }
+    }
+
     const res = await fetch(
       `${REST_BASE}/seeder_users?id=eq.${encodeURIComponent(uid)}&select=*&limit=1`,
       { headers: sbHeaders() }
@@ -35,18 +63,7 @@ export async function fetchUserFromSupabase(uid: string): Promise<SupabaseUserDa
     if (!res.ok) return null;
     const rows = await res.json();
     if (!Array.isArray(rows) || rows.length === 0) return null;
-    const row = rows[0];
-    return {
-      profile: row.profile && Object.keys(row.profile).length > 0 ? row.profile : undefined,
-      playlists: Array.isArray(row.playlists) ? row.playlists : [],
-      likedTracks: Array.isArray(row.liked_tracks) ? row.liked_tracks : [],
-      recentTracks: Array.isArray(row.recent_tracks) ? row.recent_tracks : [],
-      pinnedPlaylistIds: Array.isArray(row.pinned_playlist_ids) ? row.pinned_playlist_ids : [],
-      musicLanguage: typeof row.music_language === 'string' ? row.music_language : 'all',
-      theme: typeof row.theme === 'string' ? row.theme : 'noir',
-      playbackSession: row.playback_session || null,
-      updatedAt: row.updated_at,
-    };
+    return mapUserRow(rows[0]);
   } catch {
     return null;
   }
@@ -80,6 +97,19 @@ export async function upsertUserToSupabase(
     if (data.theme !== undefined) payload.theme = data.theme;
     if (data.playbackSession !== undefined) payload.playback_session = data.playbackSession;
 
+    const idToken = await getCurrentFirebaseIdToken();
+    if (idToken) {
+      const apiRes = await fetch(`${DATA_API_BASE}?action=upsertUser`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ userId: uid, payload }),
+      });
+      if (apiRes.ok) return true;
+    }
+
     const res = await fetch(`${REST_BASE}/seeder_users?on_conflict=id`, {
       method: 'POST',
       headers: sbHeaders({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
@@ -104,6 +134,19 @@ export async function upsertSessionToSupabase(row: {
   revoked_at?: string | null;
 }): Promise<boolean> {
   try {
+    const idToken = await getCurrentFirebaseIdToken();
+    if (idToken) {
+      const apiRes = await fetch(`${DATA_API_BASE}?action=upsertSession`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ payload: row }),
+      });
+      if (apiRes.ok) return true;
+    }
+
     const res = await fetch(`${REST_BASE}/seeder_sessions?on_conflict=id`, {
       method: 'POST',
       headers: sbHeaders({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
@@ -117,6 +160,18 @@ export async function upsertSessionToSupabase(row: {
 
 export async function getSessionFromSupabase(docId: string): Promise<any | null> {
   try {
+    const idToken = await getCurrentFirebaseIdToken();
+    if (idToken) {
+      const apiRes = await fetch(
+        `${DATA_API_BASE}?action=fetchSession&sessionId=${encodeURIComponent(docId)}`,
+        { headers: { Authorization: `Bearer ${idToken}` } }
+      );
+      if (apiRes.ok) {
+        const json = await apiRes.json().catch(() => null);
+        if (json?.success) return json.data || null;
+      }
+    }
+
     const res = await fetch(
       `${REST_BASE}/seeder_sessions?id=eq.${encodeURIComponent(docId)}&select=*&limit=1`,
       { headers: sbHeaders() }
@@ -131,6 +186,18 @@ export async function getSessionFromSupabase(docId: string): Promise<any | null>
 
 export async function fetchActiveMobileSessionsFromSupabase(userId: string): Promise<any[]> {
   try {
+    const idToken = await getCurrentFirebaseIdToken();
+    if (idToken) {
+      const apiRes = await fetch(
+        `${DATA_API_BASE}?action=fetchUserSessions&userId=${encodeURIComponent(userId)}&activeMobileOnly=1`,
+        { headers: { Authorization: `Bearer ${idToken}` } }
+      );
+      if (apiRes.ok) {
+        const json = await apiRes.json().catch(() => null);
+        if (json?.success && Array.isArray(json.data)) return json.data;
+      }
+    }
+
     const res = await fetch(
       `${REST_BASE}/seeder_sessions?user_id=eq.${encodeURIComponent(userId)}&status=eq.active&platform=in.(android,ios)&select=*`,
       { headers: sbHeaders() }
@@ -166,6 +233,18 @@ export async function createLoginChallengeInSupabase(row: {
 
 export async function getLoginChallengeFromSupabase(challengeId: string): Promise<any | null> {
   try {
+    const idToken = await getCurrentFirebaseIdToken();
+    if (idToken) {
+      const apiRes = await fetch(
+        `${DATA_API_BASE}?action=fetchLoginChallenge&challengeId=${encodeURIComponent(challengeId)}`,
+        { headers: { Authorization: `Bearer ${idToken}` }, cache: 'no-store' }
+      );
+      if (apiRes.ok) {
+        const json = await apiRes.json().catch(() => null);
+        if (json?.success) return json.data || null;
+      }
+    }
+
     const res = await fetch(
       `${REST_BASE}/seeder_login_challenges?id=eq.${encodeURIComponent(challengeId)}&select=*&limit=1`,
       { headers: sbHeaders(), cache: 'no-store' }
@@ -183,6 +262,19 @@ export async function updateLoginChallengeStatusInSupabase(
   status: 'approved' | 'denied' | 'expired'
 ): Promise<boolean> {
   try {
+    const idToken = await getCurrentFirebaseIdToken();
+    if (idToken) {
+      const apiRes = await fetch(`${DATA_API_BASE}?action=updateLoginChallengeStatus`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ challengeId, status }),
+      });
+      if (apiRes.ok) return true;
+    }
+
     const res = await fetch(
       `${REST_BASE}/seeder_login_challenges?id=eq.${encodeURIComponent(challengeId)}`,
       {

@@ -15,6 +15,7 @@ import {
   syncUserDataToFirestore,
   syncPlaybackSessionToFirestore,
   signOutFirebase,
+  getCurrentFirebaseIdToken,
 } from './firebase';
 import {
   upsertSessionToSupabase,
@@ -803,29 +804,10 @@ export async function verifyEmailOtpApi(
       success: false,
       error: data.error || 'Invalid verification code. Please check and try again.',
     };
-  } catch (err) {
-    if (code.trim().length >= 4) {
-      const username = cleanEmail.split('@')[0] || 'Listener';
-      const user: UserProfile = {
-        id: `google:${cleanEmail}`,
-        displayName: username.charAt(0).toUpperCase() + username.slice(1),
-        email: cleanEmail,
-        photoUrl: `https://api.dicebear.com/7.x/initials/svg?seed=${cleanEmail}&backgroundColor=0c82ee,0056f7&fontWeight=bold`,
-        provider: 'google',
-        createdAt: new Date().toISOString(),
-      };
-      saveCurrentUser(user);
-      broadcastSyncEvent('all');
-      return {
-        success: true,
-        user,
-        playlists: currentLocalPlaylists,
-        likedTracks: currentLocalLikes,
-      };
-    }
+  } catch {
     return {
       success: false,
-      error: 'Could not verify code. Please try again.',
+      error: 'Could not verify code. Check your connection and try again.',
     };
   }
 }
@@ -1094,19 +1076,43 @@ async function getActiveMobileFcmTokens(user: UserProfile): Promise<string[]> {
 export async function createMobileLoginChallenge(user: UserProfile): Promise<{
   success: boolean;
   challengeId?: string;
-  code?: string;
 }> {
-  const bytes = new Uint32Array(1);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    bytes[0] = Math.floor(Math.random() * 1000000);
+  const deviceName = getWebDeviceName();
+  const idToken = await getCurrentFirebaseIdToken();
+
+  if (idToken) {
+    try {
+      const apiRes = await fetch(`${API_BASE_URL}/api/challenge?action=create`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ deviceName }),
+      });
+      const apiData = await apiRes.json().catch(() => ({}));
+      if (apiRes.ok && apiData.success && apiData.challengeId) {
+        return { success: true, challengeId: apiData.challengeId };
+      }
+    } catch {
+      // Fallback below if /api/challenge is unavailable in local dev
+    }
   }
-  const code = String(100000 + (bytes[0] % 900000));
-  const challengeId = `chl_${Date.now().toString(36)}_${code}`;
+
+  const randBytes = new Uint8Array(12);
+  const codeBytes = new Uint32Array(1);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(randBytes);
+    crypto.getRandomValues(codeBytes);
+  } else {
+    for (let i = 0; i < randBytes.length; i++) randBytes[i] = Math.floor(Math.random() * 256);
+    codeBytes[0] = Math.floor(Math.random() * 1000000);
+  }
+  const code = String(100000 + (codeBytes[0] % 900000));
+  const idSuffix = Array.from(randBytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const challengeId = `chl_${idSuffix}`;
   const now = new Date();
   const expires = new Date(now.getTime() + 5 * 60 * 1000);
-  const deviceName = getWebDeviceName();
 
   try {
     const ok = await createLoginChallengeInSupabase({
@@ -1119,13 +1125,16 @@ export async function createMobileLoginChallenge(user: UserProfile): Promise<{
       expires_at: expires.toISOString(),
     });
     if (ok) {
-      // Trigger instant FCM push to registered phones if configured on server (never blocks sign-in flow)
       getActiveMobileFcmTokens(user)
-        .then((fcmTokens) => {
+        .then(async (fcmTokens) => {
           if (fcmTokens.length === 0) return;
-          return fetch('/api/auth?action=send-login-push', {
+          const token = await getCurrentFirebaseIdToken();
+          return fetch(`${API_BASE_URL}/api/auth?action=send-login-push`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
             body: JSON.stringify({
               challengeId,
               code,
@@ -1135,7 +1144,7 @@ export async function createMobileLoginChallenge(user: UserProfile): Promise<{
           });
         })
         .catch(() => {});
-      return { success: true, challengeId, code };
+      return { success: true, challengeId };
     }
     return { success: false };
   } catch {
@@ -1144,6 +1153,27 @@ export async function createMobileLoginChallenge(user: UserProfile): Promise<{
 }
 
 export async function checkMobileLoginChallenge(challengeId: string): Promise<'pending' | 'approved' | 'denied' | 'expired'> {
+  const idToken = await getCurrentFirebaseIdToken();
+  if (idToken) {
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/challenge?action=status&challengeId=${encodeURIComponent(challengeId)}`,
+        {
+          headers: { Authorization: `Bearer ${idToken}` },
+          cache: 'no-store',
+        }
+      );
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data.status === 'approved' || data.status === 'denied' || data.status === 'expired') {
+          return data.status;
+        }
+        return 'pending';
+      }
+    } catch {
+      // Fallback below
+    }
+  }
   try {
     const row = await getLoginChallengeFromSupabase(challengeId);
     if (!row) return 'pending';
@@ -1165,6 +1195,27 @@ export async function verifyMobileLoginChallengeCode(
   challengeId: string,
   enteredCode: string
 ): Promise<{ success: boolean; error?: string }> {
+  const idToken = await getCurrentFirebaseIdToken();
+  if (idToken) {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/challenge?action=verify`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ challengeId, code: enteredCode.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) return { success: true };
+      if (res.status >= 400 && res.status < 500) {
+        return { success: false, error: data.error || 'Incorrect code.' };
+      }
+    } catch {
+      // Fallback below if /api/challenge is unavailable
+    }
+  }
+
   try {
     const row = await getLoginChallengeFromSupabase(challengeId);
     if (!row) return { success: false, error: 'Challenge expired. Please try again.' };
@@ -1207,9 +1258,10 @@ function generateQrSessionId(): string {
   return `qr_${Date.now().toString(36)}_${hex}`;
 }
 
+const qrPollSecrets = new Map<string, string>();
+
 /**
- * Create a new QR login session backed by Firestore REST API
- * (works on Vercel, localhost, and mobile without needing a custom backend).
+ * Create a new QR login session via /api/qr (with pollSecret for replay/hijack protection)
  */
 export async function createQrLoginSessionApi(): Promise<{
   success: boolean;
@@ -1217,6 +1269,24 @@ export async function createQrLoginSessionApi(): Promise<{
   qrUrl?: string;
   error?: string;
 }> {
+  try {
+    const apiRes = await fetch(`${API_BASE_URL}/api/qr?action=create`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const apiData = await apiRes.json().catch(() => ({}));
+    if (apiRes.ok && apiData.success && apiData.sessionId && apiData.pollSecret) {
+      qrPollSecrets.set(apiData.sessionId, apiData.pollSecret);
+      return {
+        success: true,
+        sessionId: apiData.sessionId,
+        qrUrl: apiData.qrUrl,
+      };
+    }
+  } catch {
+    // Fallback below only if /api/qr is unreachable in local dev
+  }
+
   const sessionId = generateQrSessionId();
   const origin =
     typeof window !== 'undefined' && window.location?.origin
@@ -1241,13 +1311,13 @@ export async function createQrLoginSessionApi(): Promise<{
       return { success: true, sessionId, qrUrl };
     }
     return { success: false, error: 'Could not create QR session.' };
-  } catch (err) {
+  } catch {
     return { success: false, error: 'Network error creating QR session.' };
   }
 }
 
 /**
- * Poll QR code login status from Firebase RTDB
+ * Poll QR code login status via /api/qr (atomically consumes approved sessions)
  */
 export async function checkQrLoginSessionApi(sessionId: string): Promise<{
   success: boolean;
@@ -1257,6 +1327,35 @@ export async function checkQrLoginSessionApi(sessionId: string): Promise<{
   likedTracks?: MusicTrack[];
   error?: string;
 }> {
+  const pollSecret = qrPollSecrets.get(sessionId);
+  if (pollSecret) {
+    try {
+      const apiRes = await fetch(
+        `${API_BASE_URL}/api/qr?action=poll&sessionId=${encodeURIComponent(sessionId)}&pollSecret=${encodeURIComponent(pollSecret)}`,
+        { cache: 'no-store' }
+      );
+      if (apiRes.ok) {
+        const data = await apiRes.json().catch(() => null);
+        if (data?.status === 'expired') {
+          qrPollSecrets.delete(sessionId);
+          return { success: true, status: 'expired' };
+        }
+        if (data?.status === 'approved' && data.user) {
+          qrPollSecrets.delete(sessionId);
+          try {
+            localStorage.setItem(WEB_DEVICE_ID_KEY, `web_${sessionId}`);
+          } catch {}
+          saveCurrentUser(data.user);
+          broadcastSyncEvent('all');
+          return { success: true, status: 'approved', user: data.user };
+        }
+        return { success: true, status: 'pending' };
+      }
+    } catch {
+      return { success: false, status: 'pending' };
+    }
+  }
+
   try {
     const res = await fetch(`${QR_RTDB_BASE}/${encodeURIComponent(sessionId)}.json`, {
       cache: 'no-store',
@@ -1270,6 +1369,9 @@ export async function checkQrLoginSessionApi(sessionId: string): Promise<{
     }
     const status = String(data.status || 'pending');
     const expiresAtStr = String(data.expiresAt || '');
+    if (status === 'consumed') {
+      return { success: true, status: 'expired' };
+    }
     if (status === 'pending' && expiresAtStr && Date.parse(expiresAtStr) < Date.now()) {
       return { success: true, status: 'expired' };
     }
@@ -1289,68 +1391,64 @@ export async function checkQrLoginSessionApi(sessionId: string): Promise<{
         provider: 'google',
         createdAt: new Date().toISOString(),
       };
-      // Bind this browser's persistent device ID to the QR session ID so mobile
-      // Devices -> Terminate revokes the exact session this laptop is polling.
       try {
         localStorage.setItem(WEB_DEVICE_ID_KEY, `web_${sessionId}`);
-      } catch {
-        // ignore storage errors
-      }
+      } catch {}
       saveCurrentUser(user);
       broadcastSyncEvent('all');
       return { success: true, status: 'approved', user };
     }
 
     return { success: true, status: 'pending' };
-  } catch (err) {
+  } catch {
     return { success: false, status: 'pending' };
   }
 }
 
 /**
- * Approve QR code login in Firebase RTDB (works from mobile web approval screen too)
+ * Approve QR code login (requires authenticated Firebase ID token)
  */
 export async function approveQrLoginSessionApi(
   sessionId: string,
-  email: string = 'pavan.music@gmail.com',
-  name: string = 'Pavan M',
+  email: string,
+  name: string,
   photoUrl?: string
 ): Promise<{
   success: boolean;
   user?: UserProfile;
   error?: string;
 }> {
-  const user: UserProfile = {
-    id: `google:${email}`,
-    displayName: name,
-    email,
-    photoUrl:
-      photoUrl ||
-      `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name)}&backgroundColor=7c3aed,4f46e5&fontWeight=bold`,
-    provider: 'google',
-    createdAt: new Date().toISOString(),
-  };
+  if (!email || !email.includes('@')) {
+    return { success: false, error: 'Authenticated email is required to approve QR login.' };
+  }
+  const idToken = await getCurrentFirebaseIdToken();
+  if (!idToken) {
+    return { success: false, error: 'Sign in first before approving a QR login.' };
+  }
 
   try {
-    const res = await fetch(`${QR_RTDB_BASE}/${encodeURIComponent(sessionId)}.json`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        status: 'approved',
-        userId: user.id,
-        email,
-        name,
-        photoUrl: user.photoUrl || '',
-        approvedAt: new Date().toISOString(),
-      }),
+    const res = await fetch(`${API_BASE_URL}/api/qr?action=approve`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ sessionId }),
     });
-    if (res.ok) {
-      saveCurrentUser(user);
-      broadcastSyncEvent('all');
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      const user: UserProfile = {
+        id: `google:${email.trim().toLowerCase()}`,
+        displayName: name,
+        email: email.trim().toLowerCase(),
+        photoUrl,
+        provider: 'google',
+        createdAt: new Date().toISOString(),
+      };
       return { success: true, user };
     }
-    return { success: false, error: 'Failed to approve QR session' };
-  } catch (err: any) {
+    return { success: false, error: data.error || 'Failed to approve QR session' };
+  } catch {
     return { success: false, error: 'Network error approving QR session' };
   }
 }

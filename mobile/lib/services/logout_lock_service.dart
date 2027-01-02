@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'cloud_sync_service.dart';
@@ -13,10 +14,29 @@ class LogoutLockService {
   LogoutLockService._internal();
 
   static const String _keyPrefix = 'seeder_logout_lock_hash_v1_';
-  static const int _iterations = 2048;
+  static const int _iterations = 4096;
 
   final ValueNotifier<bool> hasKeyNotifier = ValueNotifier<bool>(false);
   String? _activeUserId;
+
+  String _generateSaltHex([int byteCount = 16]) {
+    final rng = Random.secure();
+    final bytes = List<int>.generate(byteCount, (_) => rng.nextInt(256));
+    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  String _saltedHashKey(String userId, String raw, String saltHex) {
+    final payload = utf8.encode('seeder_v3::$saltHex::$userId::${raw.trim().toLowerCase()}');
+    Uint8List digest = _sha256(Uint8List.fromList(payload));
+    for (var i = 1; i < _iterations; i++) {
+      final roundInput = Uint8List(digest.length + payload.length);
+      roundInput.setAll(0, digest);
+      roundInput.setAll(digest.length, payload);
+      digest = _sha256(roundInput);
+    }
+    final hex = digest.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    return 'v3:$saltHex:$hex';
+  }
 
   String _legacyHashKey(String userId, String raw) {
     final normalized = 'seeder::$userId::${raw.trim().toLowerCase()}';
@@ -89,7 +109,8 @@ class LogoutLockService {
   }
 
   Future<void> setLogoutKey(String userId, String rawKey) async {
-    final hash = _strongHashKey(userId, rawKey);
+    final salt = _generateSaltHex();
+    final hash = _saltedHashKey(userId, rawKey, salt);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('$_keyPrefix$userId', hash);
     _activeUserId = userId;
@@ -107,12 +128,21 @@ class LogoutLockService {
     final prefs = await SharedPreferences.getInstance();
     final stored = prefs.getString('$_keyPrefix$userId');
     if (stored == null || stored.isEmpty) return true;
+    if (stored.startsWith('v3:')) {
+      final parts = stored.split(':');
+      if (parts.length != 3) return false;
+      return _constantTimeEquals(stored, _saltedHashKey(userId, rawKey, parts[1]));
+    }
     if (stored.startsWith('v2:')) {
-      return _constantTimeEquals(stored, _strongHashKey(userId, rawKey));
+      final ok = _constantTimeEquals(stored, _strongHashKey(userId, rawKey));
+      if (ok) {
+        await setLogoutKey(userId, rawKey);
+      }
+      return ok;
     }
     final ok = _constantTimeEquals(stored, _legacyHashKey(userId, rawKey));
     if (ok) {
-      // Automatically upgrade legacy 64-bit hash to iterated SHA-256
+      // Automatically upgrade legacy hash to salted iterated SHA-256
       await setLogoutKey(userId, rawKey);
     }
     return ok;
