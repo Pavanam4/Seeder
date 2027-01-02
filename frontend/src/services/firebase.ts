@@ -26,7 +26,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { Playlist, MusicTrack, PlaybackSession, UserProfile } from '../types';
-import { fetchUserFromSupabase, upsertUserToSupabase } from './supabase';
+import { fetchUserFromSupabaseResult, upsertUserToSupabase } from './supabase';
 
 export type { ConfirmationResult };
 
@@ -163,8 +163,13 @@ export function getFirebaseServices(): {
 export async function getCurrentFirebaseIdToken(): Promise<string | null> {
   try {
     const { auth } = getFirebaseServices();
-    if (auth?.currentUser) {
-      return await auth.currentUser.getIdToken();
+    if (auth) {
+      if (typeof (auth as any).authStateReady === 'function') {
+        await (auth as any).authStateReady();
+      }
+      if (auth.currentUser) {
+        return await auth.currentUser.getIdToken();
+      }
     }
   } catch {}
   try {
@@ -631,7 +636,11 @@ export async function fetchUserDataFromFirestore(uid: string): Promise<CloudUser
   if (!uid) return null;
 
   try {
-    const supa = await fetchUserFromSupabase(uid);
+    const supaResult = await fetchUserFromSupabaseResult(uid);
+    if (!supaResult.reachedCloud) {
+      return null;
+    }
+    const supa = supaResult.data;
     if (supa) {
       return {
         profile: supa.profile,
@@ -647,6 +656,7 @@ export async function fetchUserDataFromFirestore(uid: string): Promise<CloudUser
     }
   } catch (err) {
     console.warn('[Supabase Sync] Failed to fetch user data:', err);
+    return null;
   }
 
   // Legacy one-time fallback to Firebase Firestore for pre-migration users

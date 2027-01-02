@@ -41,8 +41,13 @@ function mapUserRow(row: any): SupabaseUserData {
   };
 }
 
-export async function fetchUserFromSupabase(uid: string): Promise<SupabaseUserData | null> {
-  if (!uid) return null;
+export interface SupabaseFetchResult {
+  reachedCloud: boolean;
+  data: SupabaseUserData | null;
+}
+
+export async function fetchUserFromSupabaseResult(uid: string): Promise<SupabaseFetchResult> {
+  if (!uid) return { reachedCloud: false, data: null };
   try {
     const idToken = await getCurrentFirebaseIdToken();
     if (idToken) {
@@ -52,21 +57,23 @@ export async function fetchUserFromSupabase(uid: string): Promise<SupabaseUserDa
       );
       if (apiRes.ok) {
         const json = await apiRes.json().catch(() => null);
-        if (json?.success) return json.data ? mapUserRow(json.data) : null;
+        if (json?.success) {
+          return {
+            reachedCloud: true,
+            data: json.data ? mapUserRow(json.data) : null,
+          };
+        }
       }
     }
-
-    const res = await fetch(
-      `${REST_BASE}/seeder_users?id=eq.${encodeURIComponent(uid)}&select=*&limit=1`,
-      { headers: sbHeaders() }
-    );
-    if (!res.ok) return null;
-    const rows = await res.json();
-    if (!Array.isArray(rows) || rows.length === 0) return null;
-    return mapUserRow(rows[0]);
+    return { reachedCloud: false, data: null };
   } catch {
-    return null;
+    return { reachedCloud: false, data: null };
   }
+}
+
+export async function fetchUserFromSupabase(uid: string): Promise<SupabaseUserData | null> {
+  const res = await fetchUserFromSupabaseResult(uid);
+  return res.data;
 }
 
 export async function upsertUserToSupabase(
