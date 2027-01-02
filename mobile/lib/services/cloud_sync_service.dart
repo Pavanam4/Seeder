@@ -106,6 +106,65 @@ class CloudSyncService {
     } catch (_) {}
   }
 
+  /// Returns a valid Firebase ID token, refreshing via secure refresh token if needed.
+  Future<String?> getValidIdToken() async {
+    try {
+      final fbUser = FirebaseAuth.instance.currentUser;
+      if (fbUser != null) {
+        final t = await fbUser.getIdToken();
+        if (t != null && t.isNotEmpty) {
+          _cachedIdToken = t;
+          return t;
+        }
+      }
+    } catch (_) {}
+
+    if (_cachedIdToken != null && _cachedIdToken!.isNotEmpty) {
+      if (!_isJwtExpired(_cachedIdToken!)) {
+        return _cachedIdToken;
+      }
+    }
+
+    try {
+      final storedId = await _secureStorage.read(key: _idTokenKey);
+      if (storedId != null && storedId.isNotEmpty && !_isJwtExpired(storedId)) {
+        _cachedIdToken = storedId;
+        return storedId;
+      }
+      final refresh = await _secureStorage.read(key: _refreshTokenKey);
+      if (refresh != null && refresh.isNotEmpty) {
+        final res = await http
+            .post(
+              Uri.parse('https://securetoken.googleapis.com/v1/token?key=$_firebaseApiKey'),
+              headers: const {'Content-Type': 'application/x-www-form-urlencoded'},
+              body: 'grant_type=refresh_token&refresh_token=${Uri.encodeComponent(refresh)}',
+            )
+            .timeout(const Duration(seconds: 8));
+        if (res.statusCode == 200) {
+          final data = jsonDecode(res.body) as Map<String, dynamic>;
+          final nextId = data['id_token']?.toString();
+          final nextRefresh = data['refresh_token']?.toString();
+          await _saveAuthTokens(nextId, nextRefresh);
+          if (nextId != null && nextId.isNotEmpty) return nextId;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static bool _isJwtExpired(String jwt) {
+    try {
+      final parts = jwt.split('.');
+      if (parts.length != 3) return true;
+      final normalized = base64Url.normalize(parts[1]);
+      final payload = jsonDecode(utf8.decode(base64Url.decode(normalized))) as Map<String, dynamic>;
+      final exp = (payload['exp'] as num?)?.toInt() ?? 0;
+      return DateTime.now().millisecondsSinceEpoch ~/ 1000 >= exp - 60;
+    } catch (_) {
+      return true;
+    }
+  }
+
   Uri _userDocUri(String userId, {List<String>? updateFields}) {
     final encodedId = Uri.encodeComponent(userId);
     final base =

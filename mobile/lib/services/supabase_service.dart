@@ -1,6 +1,7 @@
 import 'dart:convert';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'cloud_sync_service.dart';
 
 /// Supabase data client for `seeder_users`, `seeder_sessions`,
 /// `seeder_device_bindings`, and `seeder_login_challenges`.
@@ -18,12 +19,17 @@ class SupabaseService {
         'Content-Type': 'application/json',
       };
 
+  static const MethodChannel _channel = MethodChannel('com.seeder.seeder_player/updater');
+
   static Future<String?> _getIdToken() async {
     try {
-      return await FirebaseAuth.instance.currentUser?.getIdToken();
-    } catch (_) {
-      return null;
-    }
+      final token = await CloudSyncService().getValidIdToken();
+      if (token != null && token.isNotEmpty) {
+        _channel.invokeMethod('syncAuthToken', {'idToken': token}).catchError((_) {});
+        return token;
+      }
+    } catch (_) {}
+    return null;
   }
 
   static Future<dynamic> _proxyGet(String query) async {

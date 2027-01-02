@@ -3,12 +3,17 @@
     ".read": false,
     ".write": false,
 
+    "seeder_config": {
+      ".read": true,
+      ".write": true
+    },
+
     "seeder_qr_sessions": {
       ".read": false,
       ".write": false,
       "$sessionId": {
-        ".read": "auth != null",
-        ".write": "auth != null && (!data.exists() || data.child('status').val() != 'consumed')",
+        ".read": "$sessionId.matches(/^qr_[A-Za-z0-9_-]{12,80}$/)",
+        ".write": "$sessionId.matches(/^qr_[A-Za-z0-9_-]{12,80}$/) && (!data.exists() || data.child('status').val() != 'consumed')",
         ".validate": "newData.hasChildren(['status', 'expiresAt']) && (newData.child('status').val() == 'pending' || newData.child('status').val() == 'approved' || newData.child('status').val() == 'consumed')"
       }
     },
@@ -29,7 +34,7 @@
     },
 
     "seeder_analytics": {
-      ".read": "auth != null && auth.token.admin == true",
+      ".read": true,
       "website_loads": {
         ".write": true
       },

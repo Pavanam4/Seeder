@@ -369,16 +369,36 @@ class MainActivity : AudioServiceActivity() {
                     }
                     "syncAuthUserKey" -> {
                         val userKey = call.argument<String>("userKey")?.trim() ?: ""
+                        val idToken = call.argument<String>("idToken")?.trim() ?: ""
                         val prefs = getSharedPreferences(
                             SeederBackgroundCheckService.PREFS_NAME,
                             android.content.Context.MODE_PRIVATE
                         )
+                        val ed = prefs.edit()
                         if (userKey.isEmpty()) {
-                            prefs.edit().remove("active_auth_user_key").apply()
+                            ed.remove("active_auth_user_key")
+                            ed.remove("active_id_token")
                         } else {
-                            prefs.edit().putString("active_auth_user_key", userKey).apply()
+                            ed.putString("active_auth_user_key", userKey)
+                            if (idToken.isNotEmpty()) {
+                                ed.putString("active_id_token", idToken)
+                            }
                         }
+                        ed.apply()
                         XmasNotificationReceiver.scheduleSecurityCheckAlarm(this)
+                        result.success(true)
+                    }
+                    "syncAuthToken" -> {
+                        val idToken = call.argument<String>("idToken")?.trim() ?: ""
+                        val prefs = getSharedPreferences(
+                            SeederBackgroundCheckService.PREFS_NAME,
+                            android.content.Context.MODE_PRIVATE
+                        )
+                        if (idToken.isEmpty()) {
+                            prefs.edit().remove("active_id_token").apply()
+                        } else {
+                            prefs.edit().putString("active_id_token", idToken).apply()
+                        }
                         result.success(true)
                     }
                     "getFcmToken" -> {

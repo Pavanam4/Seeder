@@ -542,82 +542,127 @@ private class SeederBackgroundCheckServiceRunner(private val context: Context) {
         val userKey = prefs.getString("active_auth_user_key", "")?.trim() ?: ""
         if (userKey.isEmpty()) return
 
-        var conn: HttpURLConnection? = null
-        try {
-            val payload = JSONObject().put(
-                "structuredQuery",
-                JSONObject()
-                    .put("from", JSONArray().put(JSONObject().put("collectionId", "seeder_login_challenges")))
-                    .put(
-                        "where",
-                        JSONObject().put(
-                            "fieldFilter",
-                            JSONObject()
-                                .put("field", JSONObject().put("fieldPath", "userId"))
-                                .put("op", "EQUAL")
-                                .put("value", JSONObject().put("stringValue", userKey))
+        val nowMs = System.currentTimeMillis()
+        var latestDocId = ""
+        var latestCode = ""
+        var latestDevice = "Web Browser"
+        var latestCreatedMs = Long.MIN_VALUE
+
+        // 1. Primary: Query Supabase via authenticated /api/data proxy (when ID token is cached)
+        val idToken = prefs.getString("active_id_token", "")?.trim() ?: ""
+        if (idToken.isNotEmpty()) {
+            var proxyConn: HttpURLConnection? = null
+            try {
+                val url = "https://seeder-07.vercel.app/api/data?action=fetchPendingLoginChallenges&userId=${java.net.URLEncoder.encode(userKey, "UTF-8")}"
+                proxyConn = (URL(url).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    requestMethod = "GET"
+                    setRequestProperty("Authorization", "Bearer $idToken")
+                }
+                if (proxyConn.responseCode in 200..299) {
+                    val body = proxyConn.inputStream.bufferedReader().use { it.readText() }
+                    val root = JSONObject(body)
+                    val arr = root.optJSONArray("data")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val row = arr.optJSONObject(i) ?: continue
+                            if (row.optString("status") != "pending") continue
+                            val expiresMs = parseIsoMillis(row.optString("expires_at"))
+                            if (expiresMs > 0L && nowMs > expiresMs) continue
+                            val docId = row.optString("id")
+                            val code = row.optString("code")
+                            val deviceName = row.optString("device_name").ifBlank { "Web Browser" }
+                            val createdMs = parseIsoMillis(row.optString("created_at"))
+                            if (docId.isNotBlank() && code.isNotBlank() && createdMs >= latestCreatedMs) {
+                                latestCreatedMs = createdMs
+                                latestDocId = docId
+                                latestCode = code
+                                latestDevice = deviceName
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                proxyConn?.disconnect()
+            }
+        }
+
+        // 2. Fallback: Legacy Firestore query if proxy returned no pending challenge
+        if (latestDocId.isEmpty()) {
+            var conn: HttpURLConnection? = null
+            try {
+                val payload = JSONObject().put(
+                    "structuredQuery",
+                    JSONObject()
+                        .put("from", JSONArray().put(JSONObject().put("collectionId", "seeder_login_challenges")))
+                        .put(
+                            "where",
+                            JSONObject().put(
+                                "fieldFilter",
+                                JSONObject()
+                                    .put("field", JSONObject().put("fieldPath", "userId"))
+                                    .put("op", "EQUAL")
+                                    .put("value", JSONObject().put("stringValue", userKey))
+                            )
                         )
-                    )
-            ).toString()
+                ).toString()
 
-            conn = (URL("$FS_BASE:runQuery").openConnection() as HttpURLConnection).apply {
-                connectTimeout = 6000
-                readTimeout = 6000
-                requestMethod = "POST"
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-            }
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
-            if (conn.responseCode !in 200..299) return
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            val rows = JSONArray(body)
-            val nowMs = System.currentTimeMillis()
-            var latestDocId = ""
-            var latestCode = ""
-            var latestDevice = "Web Browser"
-            var latestCreatedMs = Long.MIN_VALUE
-
-            for (i in 0 until rows.length()) {
-                val doc = rows.optJSONObject(i)?.optJSONObject("document") ?: continue
-                val fields = doc.optJSONObject("fields") ?: continue
-                val status = fields.optJSONObject("status")?.optString("stringValue") ?: ""
-                if (status != "pending") continue
-
-                val expiresStr = fields.optJSONObject("expiresAt")?.optString("stringValue") ?: ""
-                val expiresMs = parseIsoUtcMillis(expiresStr)
-                if (expiresMs > 0L && nowMs > expiresMs) continue
-
-                val docId = doc.optString("name", "").substringAfterLast("/")
-                val code = fields.optJSONObject("code")?.optString("stringValue") ?: ""
-                val deviceName = fields.optJSONObject("deviceName")?.optString("stringValue") ?: "Web Browser"
-                val createdStr = fields.optJSONObject("createdAt")?.optString("stringValue") ?: ""
-                val createdMs = parseIsoUtcMillis(createdStr)
-                if (docId.isNotBlank() && code.isNotBlank() && createdMs >= latestCreatedMs) {
-                    latestCreatedMs = createdMs
-                    latestDocId = docId
-                    latestCode = code
-                    latestDevice = deviceName
+                conn = (URL("$FS_BASE:runQuery").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                    requestMethod = "POST"
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
                 }
-            }
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
+                if (conn.responseCode in 200..299) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val rows = JSONArray(body)
+                    for (i in 0 until rows.length()) {
+                        val doc = rows.optJSONObject(i)?.optJSONObject("document") ?: continue
+                        val fields = doc.optJSONObject("fields") ?: continue
+                        val status = fields.optJSONObject("status")?.optString("stringValue") ?: ""
+                        if (status != "pending") continue
 
-            if (latestDocId.isNotBlank()) {
-                SeederBackgroundCheckService.showSecurityCodeNotification(
-                    context,
-                    docId = latestDocId,
-                    code = latestCode,
-                    deviceName = latestDevice,
-                    fromPoll = true
-                )
-            } else {
-                val prevId = prefs.getString("active_security_challenge_id", "") ?: ""
-                if (prevId.isNotEmpty()) {
-                    SeederBackgroundCheckService.dismissSecurityCodeNotification(context, prevId, markHandled = false)
-                    prefs.edit().remove("active_security_challenge_id").apply()
+                        val expiresStr = fields.optJSONObject("expiresAt")?.optString("stringValue") ?: ""
+                        val expiresMs = parseIsoUtcMillis(expiresStr)
+                        if (expiresMs > 0L && nowMs > expiresMs) continue
+
+                        val docId = doc.optString("name", "").substringAfterLast("/")
+                        val code = fields.optJSONObject("code")?.optString("stringValue") ?: ""
+                        val deviceName = fields.optJSONObject("deviceName")?.optString("stringValue") ?: "Web Browser"
+                        val createdStr = fields.optJSONObject("createdAt")?.optString("stringValue") ?: ""
+                        val createdMs = parseIsoUtcMillis(createdStr)
+                        if (docId.isNotBlank() && code.isNotBlank() && createdMs >= latestCreatedMs) {
+                            latestCreatedMs = createdMs
+                            latestDocId = docId
+                            latestCode = code
+                            latestDevice = deviceName
+                        }
+                    }
                 }
+            } catch (_: Exception) {
+            } finally {
+                conn?.disconnect()
             }
-        } catch (_: Exception) {
-        } finally {
-            conn?.disconnect()
+        }
+
+        if (latestDocId.isNotBlank()) {
+            SeederBackgroundCheckService.showSecurityCodeNotification(
+                context,
+                docId = latestDocId,
+                code = latestCode,
+                deviceName = latestDevice,
+                fromPoll = true
+            )
+        } else {
+            val prevId = prefs.getString("active_security_challenge_id", "") ?: ""
+            if (prevId.isNotEmpty()) {
+                SeederBackgroundCheckService.dismissSecurityCodeNotification(context, prevId, markHandled = false)
+                prefs.edit().remove("active_security_challenge_id").apply()
+            }
         }
     }
 
