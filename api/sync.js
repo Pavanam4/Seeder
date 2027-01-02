@@ -3,7 +3,7 @@ const fs = require('fs');
 const {
   applySecurityHeaders,
   extractBearerToken,
-  verifyFirebaseIdToken,
+  verifyRequestAuth,
   getSupabaseAdminConfig,
   checkRateLimit,
   getClientIp,
@@ -34,7 +34,7 @@ module.exports = async (req, res) => {
   }
 
   const idToken = extractBearerToken(req);
-  const verified = await verifyFirebaseIdToken(idToken);
+  const verified = await verifyRequestAuth(idToken);
   if (!verified) {
     return res.status(401).json({ success: false, error: 'Unauthorized: valid Firebase token required.' });
   }

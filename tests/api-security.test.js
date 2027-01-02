@@ -10,6 +10,8 @@ const {
   checkRateLimit,
   timingSafeEqualStr,
   verifyFirebaseIdToken,
+  issueSignedSessionToken,
+  verifyRequestAuth,
 } = require('../api/_security');
 
 function createMockRes() {
@@ -124,4 +126,13 @@ test('Unauthenticated requests to /api/sync, /api/auth?action=google, /api/chall
   const dataRes = createMockRes();
   await dataHandler({ method: 'GET', query: { action: 'fetchUser', userId: 'google:victim@example.com' }, headers: {} }, dataRes);
   assert.equal(dataRes.statusCode, 401);
+});
+
+test('issueSignedSessionToken and verifyRequestAuth authenticate valid QR web tokens and reject tampered ones', async () => {
+  const token = issueSignedSessionToken('google:test@example.com');
+  assert.ok(token.startsWith('seeder_st.'));
+  const verified = await verifyRequestAuth(token);
+  assert.ok(verified);
+  assert.equal(verified.userId, 'google:test@example.com');
+  assert.equal(await verifyRequestAuth(`${token}tampered`), null);
 });

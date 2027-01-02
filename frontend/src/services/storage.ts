@@ -1344,6 +1344,9 @@ export async function checkQrLoginSessionApi(sessionId: string): Promise<{
           qrPollSecrets.delete(sessionId);
           try {
             localStorage.setItem(WEB_DEVICE_ID_KEY, `web_${sessionId}`);
+            if (typeof data.sessionToken === 'string' && data.sessionToken) {
+              localStorage.setItem('seeder_web_session_token', data.sessionToken);
+            }
           } catch {}
           saveCurrentUser(data.user);
           broadcastSyncEvent('all');

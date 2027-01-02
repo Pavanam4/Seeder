@@ -3,6 +3,77 @@ const crypto = require('node:crypto');
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'playmusic-1bcca';
 const FIREBASE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+const SESSION_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const FALLBACK_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getSessionHmacSecret() {
+  return process.env.AUTH_SESSION_SECRET || FALLBACK_SESSION_SECRET;
+}
+
+function issueSignedSessionToken(userId, extra = {}) {
+  const cleanId = String(userId || '').trim();
+  if (!cleanId) return '';
+  const now = Date.now();
+  const payload = Buffer.from(
+    JSON.stringify({
+      sub: cleanId,
+      iat: now,
+      exp: now + SESSION_TOKEN_TTL_MS,
+      ...extra,
+    }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getSessionHmacSecret())
+    .update(payload)
+    .digest('base64url');
+  return `seeder_st.${payload}.${sig}`;
+}
+
+function verifySignedSessionToken(token) {
+  if (!token || typeof token !== 'string') return null;
+  const trimmed = token.trim();
+  if (!trimmed.startsWith('seeder_st.')) return null;
+  const parts = trimmed.split('.');
+  if (parts.length !== 3) return null;
+  const [, payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionHmacSecret())
+    .update(payloadB64)
+    .digest('base64url');
+  if (!timingSafeEqualStr(sigB64, expectedSig)) return null;
+
+  let payload;
+  try {
+    payload = decodeJwtPart(payloadB64);
+  } catch {
+    return null;
+  }
+  const userId = typeof payload?.sub === 'string' ? payload.sub.trim() : '';
+  if (!userId || userId.length > 200) return null;
+  if (typeof payload?.exp !== 'number' || payload.exp <= Date.now()) return null;
+
+  const email = userId.startsWith('google:') ? userId.slice(7) : '';
+  return {
+    uid: userId,
+    userId,
+    alternateIds: new Set([userId]),
+    email,
+    emailVerified: Boolean(email),
+    phoneNumber: userId.startsWith('phone:') ? userId.slice(6) : '',
+    name: email ? email.split('@')[0] : 'Seeder Listener',
+    picture: '',
+    provider: userId.startsWith('google:') ? 'google' : userId.startsWith('phone:') ? 'phone' : 'email',
+  };
+}
+
+async function verifyRequestAuth(token) {
+  const fb = await verifyFirebaseIdToken(token);
+  if (fb) return fb;
+  return verifySignedSessionToken(token);
+}
 
 const DEFAULT_ALLOWED_ORIGINS = new Set([
   'https://seeder-07.vercel.app',
@@ -206,5 +277,8 @@ module.exports = {
   timingSafeEqualStr,
   extractBearerToken,
   verifyFirebaseIdToken,
+  issueSignedSessionToken,
+  verifySignedSessionToken,
+  verifyRequestAuth,
   getSupabaseAdminConfig,
 };

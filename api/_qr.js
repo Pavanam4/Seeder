@@ -6,6 +6,7 @@ const {
   timingSafeEqualStr,
   extractBearerToken,
   verifyFirebaseIdToken,
+  issueSignedSessionToken,
 } = require('./_security');
 
 const QR_RTDB_BASE =
@@ -152,11 +153,14 @@ module.exports = async (req, res) => {
           }),
         }).catch(() => {});
 
+        const userId = String(data.userId || '');
+        const sessionToken = issueSignedSessionToken(userId);
         return res.status(200).json({
           success: true,
           status: 'approved',
+          ...(sessionToken ? { sessionToken } : {}),
           user: {
-            id: String(data.userId || ''),
+            id: userId,
             displayName: String(data.name || 'Seeder Listener'),
             email: String(data.email || '') || undefined,
             photoUrl: String(data.photoUrl || '') || undefined,

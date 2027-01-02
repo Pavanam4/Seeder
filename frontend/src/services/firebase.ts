@@ -163,11 +163,17 @@ export function getFirebaseServices(): {
 export async function getCurrentFirebaseIdToken(): Promise<string | null> {
   try {
     const { auth } = getFirebaseServices();
-    if (!auth?.currentUser) return null;
-    return await auth.currentUser.getIdToken();
-  } catch {
-    return null;
-  }
+    if (auth?.currentUser) {
+      return await auth.currentUser.getIdToken();
+    }
+  } catch {}
+  try {
+    const webSessionToken = localStorage.getItem('seeder_web_session_token');
+    if (webSessionToken && webSessionToken.startsWith('seeder_st.')) {
+      return webSessionToken;
+    }
+  } catch {}
+  return null;
 }
 
 /**
