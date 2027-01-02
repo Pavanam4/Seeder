@@ -280,6 +280,7 @@ class StorageService {
     await savePlaylistsLocalOnly(playlists);
 
     final ok = await CloudSyncService().pushToCloud(playlists: playlists);
+    debugPrint('[PlaylistSync] savePlaylists count=${playlists.length} removed=$removedIds pushOk=$ok');
     if (ok) {
       await clearPendingDeletedPlaylistIds();
       await saveKnownCloudPlaylistIds(nextIds);

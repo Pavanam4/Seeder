@@ -1210,6 +1210,7 @@ class CloudSyncService {
       }
       await storage.savePlaylistsLocalOnly(mergedPlaylists);
       await storage.saveKnownCloudPlaylistIds(filteredCloudPlaylists.map((p) => p.id));
+      debugPrint('[PlaylistSync] pullFromCloud user=$userId cloud=${cloudPlaylists.length} pendingDel=${pendingDeletedIds.length} local=${localPlaylists.length} merged=${mergedPlaylists.length}');
 
       final localLikes = await storage.getLikedTracks();
       final cloudLikesRaw = decoded['likedTracks'] as List<dynamic>? ?? [];
