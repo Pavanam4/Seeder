@@ -1,3 +1,6 @@
+const qrHandler = require('./_qr');
+const challengeHandler = require('./_challenge');
+
 // Authenticated Supabase Data Proxy (requires verified Firebase ID Token + ownership)
 const {
   applySecurityHeaders,
@@ -27,6 +30,10 @@ function ownsId(verified, targetUserId) {
 }
 
 module.exports = async (req, res) => {
+  const scope = String(req.query?.scope || '').trim();
+  if (scope === 'qr') return qrHandler(req, res);
+  if (scope === 'challenge') return challengeHandler(req, res);
+
   applySecurityHeaders(req, res, 'GET, POST, OPTIONS');
   if (req.method === 'OPTIONS') return res.status(200).end();
 

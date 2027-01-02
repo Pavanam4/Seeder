@@ -4,6 +4,14 @@
   "framework": "vite",
   "rewrites": [
     {
+      "source": "/api/qr",
+      "destination": "/api/data?scope=qr"
+    },
+    {
+      "source": "/api/challenge",
+      "destination": "/api/data?scope=challenge"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

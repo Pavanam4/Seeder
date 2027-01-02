@@ -1,16 +1,16 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const authHandler = require('./auth');
-const syncHandler = require('./sync');
-const qrHandler = require('./qr');
-const challengeHandler = require('./challenge');
-const dataHandler = require('./data');
+const authHandler = require('../api/auth');
+const syncHandler = require('../api/sync');
+const qrHandler = require('../api/_qr');
+const challengeHandler = require('../api/_challenge');
+const dataHandler = require('../api/data');
 const {
   applySecurityHeaders,
   checkRateLimit,
   timingSafeEqualStr,
   verifyFirebaseIdToken,
-} = require('./_security');
+} = require('../api/_security');
 
 function createMockRes() {
   const headers = {};
