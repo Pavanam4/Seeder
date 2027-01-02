@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'cloud_sync_service.dart';
@@ -34,7 +35,10 @@ class SupabaseService {
 
   static Future<dynamic> _proxyGet(String query) async {
     final token = await _getIdToken();
-    if (token == null || token.isEmpty) return null;
+    if (token == null || token.isEmpty) {
+      debugPrint('[SupabaseProxy] GET $query skipped: no ID token');
+      return null;
+    }
     try {
       final res = await http
           .get(
@@ -47,14 +51,21 @@ class SupabaseService {
         if (decoded is Map<String, dynamic> && decoded['success'] == true) {
           return decoded['data'];
         }
+      } else {
+        debugPrint('[SupabaseProxy] GET $query failed: HTTP ${res.statusCode} ${res.body}');
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[SupabaseProxy] GET $query error: $e');
+    }
     return null;
   }
 
   static Future<bool?> _proxyPost(String action, Map<String, dynamic> body) async {
     final token = await _getIdToken();
-    if (token == null || token.isEmpty) return null;
+    if (token == null || token.isEmpty) {
+      debugPrint('[SupabaseProxy] POST $action skipped: no ID token');
+      return null;
+    }
     try {
       final res = await http
           .post(
@@ -69,10 +80,13 @@ class SupabaseService {
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return true;
       }
+      debugPrint('[SupabaseProxy] POST $action failed: HTTP ${res.statusCode} ${res.body}');
       if (res.statusCode == 401 || res.statusCode == 403) {
         return false;
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[SupabaseProxy] POST $action error: $e');
+    }
     return null;
   }
 

@@ -297,6 +297,95 @@ class _SeederMobileAppState extends State<SeederMobileApp>
                 }
               },
             ),
+          ValueListenableBuilder<bool>(
+            valueListenable: _cloudSync.needsReauthNotifier,
+            builder: (ctx, needsReauth, _) {
+              final user = _cloudSync.userNotifier.value;
+              if (!needsReauth || user == null) return const SizedBox.shrink();
+              return Positioned(
+                top: 0,
+                left: 16,
+                right: 16,
+                child: SafeArea(
+                  bottom: false,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () async {
+                        if (user.provider == 'google') {
+                          final res = await _cloudSync.signInWithGoogle();
+                          if (res.success) {
+                            await _checkPendingLoginChallenge();
+                            await _cloudSync.pullFromCloud();
+                          } else if (ctx.mounted && res.error != null) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              SnackBar(content: Text(res.error!)),
+                            );
+                          }
+                        } else {
+                          await _cloudSync.signOut();
+                        }
+                      },
+                      child: Container(
+                        margin: const EdgeInsets.only(top: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1A1A1A).withValues(alpha: 0.95),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: const Color(0xFFFFD400).withValues(alpha: 0.55),
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.45),
+                              blurRadius: 14,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.verified_user_outlined,
+                              color: Color(0xFFFFD400),
+                              size: 18,
+                            ),
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Text(
+                                'Reconnect account for 2FA codes & cloud sync',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFD400),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: const Text(
+                                'Reconnect',
+                                style: TextStyle(
+                                  color: Colors.black,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
         ],
       ),
     );

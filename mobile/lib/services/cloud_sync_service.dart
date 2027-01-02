@@ -78,18 +78,21 @@ class CloudSyncService {
   final ValueNotifier<String> musicLanguageNotifier = ValueNotifier<String>('all');
   final ValueNotifier<bool> hasSelectedLanguageNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<bool> hasSkippedLoginNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> needsReauthNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<({MusicTrack track, int positionMs, int updatedAtMs})?> lastPlaybackNotifier =
       ValueNotifier<({MusicTrack track, int positionMs, int updatedAtMs})?>(null);
 
   bool _initialized = false;
   bool _authListenerAttached = false;
   Future<bool>? _inFlightPlaylistPush;
+  Future<String?>? _silentGoogleRefreshInFlight;
   static const String _refreshTokenKey = 'seeder_cloud_refresh_token_v1';
 
   Future<void> _saveAuthTokens(String? idToken, String? refreshToken) async {
     try {
       if (idToken != null && idToken.isNotEmpty) {
         _cachedIdToken = idToken;
+        needsReauthNotifier.value = false;
         await _secureStorage.write(key: _idTokenKey, value: idToken);
       }
       if (refreshToken != null && refreshToken.isNotEmpty) {
@@ -100,13 +103,15 @@ class CloudSyncService {
 
   Future<void> _clearAuthTokens() async {
     _cachedIdToken = null;
+    needsReauthNotifier.value = false;
     try {
       await _secureStorage.delete(key: _idTokenKey);
       await _secureStorage.delete(key: _refreshTokenKey);
     } catch (_) {}
   }
 
-  /// Returns a valid Firebase ID token, refreshing via secure refresh token if needed.
+  /// Returns a valid Firebase ID token, refreshing via secure refresh token or
+  /// silent Google Sign-In if needed.
   Future<String?> getValidIdToken() async {
     try {
       final fbUser = FirebaseAuth.instance.currentUser;
@@ -114,13 +119,17 @@ class CloudSyncService {
         final t = await fbUser.getIdToken();
         if (t != null && t.isNotEmpty) {
           _cachedIdToken = t;
+          needsReauthNotifier.value = false;
           return t;
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[AuthToken] fbUser.getIdToken error: $e');
+    }
 
     if (_cachedIdToken != null && _cachedIdToken!.isNotEmpty) {
       if (!_isJwtExpired(_cachedIdToken!)) {
+        needsReauthNotifier.value = false;
         return _cachedIdToken;
       }
     }
@@ -129,6 +138,7 @@ class CloudSyncService {
       final storedId = await _secureStorage.read(key: _idTokenKey);
       if (storedId != null && storedId.isNotEmpty && !_isJwtExpired(storedId)) {
         _cachedIdToken = storedId;
+        needsReauthNotifier.value = false;
         return storedId;
       }
       final refresh = await _secureStorage.read(key: _refreshTokenKey);
@@ -145,11 +155,76 @@ class CloudSyncService {
           final nextId = data['id_token']?.toString();
           final nextRefresh = data['refresh_token']?.toString();
           await _saveAuthTokens(nextId, nextRefresh);
-          if (nextId != null && nextId.isNotEmpty) return nextId;
+          if (nextId != null && nextId.isNotEmpty) {
+            needsReauthNotifier.value = false;
+            return nextId;
+          }
+        } else {
+          debugPrint('[AuthToken] refresh_token failed: HTTP ${res.statusCode}');
         }
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[AuthToken] secureStorage/refresh error: $e');
+    }
+
+    // Fallback: if user is signed in via Google profile cache without an active
+    // FirebaseAuth session (e.g. upgraded from older build), silently restore it.
+    if (userNotifier.value?.provider == 'google') {
+      final recovered = await _recoverGoogleFirebaseToken();
+      if (recovered != null && recovered.isNotEmpty) {
+        needsReauthNotifier.value = false;
+        return recovered;
+      }
+    }
+
+    if (userNotifier.value != null) {
+      needsReauthNotifier.value = true;
+    }
+    debugPrint('[AuthToken] No valid ID token available (fbUser=null, provider=${userNotifier.value?.provider})');
     return null;
+  }
+
+  Future<String?> _recoverGoogleFirebaseToken() async {
+    final existing = _silentGoogleRefreshInFlight;
+    if (existing != null) return existing;
+
+    final future = () async {
+      try {
+        final googleUser = await _googleSignIn.signInSilently();
+        if (googleUser == null) {
+          debugPrint('[AuthToken] signInSilently returned null');
+          return null;
+        }
+        final googleAuth = await googleUser.authentication;
+        if (googleAuth.idToken == null && googleAuth.accessToken == null) {
+          debugPrint('[AuthToken] signInSilently had no tokens');
+          return null;
+        }
+        final credential = GoogleAuthProvider.credential(
+          accessToken: googleAuth.accessToken,
+          idToken: googleAuth.idToken,
+        );
+        final userCred = await FirebaseAuth.instance.signInWithCredential(credential);
+        final t = await userCred.user?.getIdToken();
+        if (t != null && t.isNotEmpty) {
+          await _saveAuthTokens(t, null);
+          debugPrint('[AuthToken] Recovered Firebase ID token via silent Google sign-in');
+          return t;
+        }
+      } catch (e) {
+        debugPrint('[AuthToken] _recoverGoogleFirebaseToken error: $e');
+      }
+      return null;
+    }();
+
+    _silentGoogleRefreshInFlight = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_silentGoogleRefreshInFlight, future)) {
+        _silentGoogleRefreshInFlight = null;
+      }
+    }
   }
 
   static bool _isJwtExpired(String jwt) {
@@ -560,6 +635,10 @@ class CloudSyncService {
       if (fbUser == null) {
         return (success: false, error: 'Google Sign-In could not be completed right now. Please try again.');
       }
+
+      try {
+        await _saveAuthTokens(await fbUser.getIdToken(), null);
+      } catch (_) {}
 
       final profile = _formatFirebaseUser(fbUser);
       return _completeSignIn(profile);
