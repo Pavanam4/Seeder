@@ -53,6 +53,19 @@
         "$sessionId": {
           ".write": "$sessionId.matches(/^[A-Za-z0-9_-]{4,80}$/)"
         }
+      },
+      "web_visitors": {
+        "$visitorId": {
+          ".write": "$visitorId.matches(/^[A-Za-z0-9_-]{4,80}$/)"
+        }
+      },
+      "web_stats": {
+        ".write": true
+      },
+      "accounts": {
+        "$accountId": {
+          ".write": "$accountId.matches(/^[A-Za-z0-9_@.-]{2,120}$/)"
+        }
       }
     }
   }

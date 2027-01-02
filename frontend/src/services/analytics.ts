@@ -17,6 +17,13 @@ export type WebPageViewType =
 let _pageLoadTracked = false;
 let _currentPageView: WebPageViewType = 'web-player';
 let _currentUser: UserProfile | null = null;
+let _currentTrack: {
+  id: string;
+  title: string;
+  artist: string;
+  thumbnailUrl?: string;
+} | null = null;
+let _isPlaying = false;
 
 function randomId(prefix: string): string {
   try {
@@ -123,6 +130,7 @@ export function setAnalyticsUser(user: UserProfile | null) {
     userId: user.id || '',
     userName: user.displayName || 'Listener',
     userEmail: user.email || '',
+    userProvider: user.provider || 'google',
     lastSeenAt: now,
   });
 
@@ -134,6 +142,72 @@ export function setAnalyticsUser(user: UserProfile | null) {
       provider: user.provider || 'google',
       lastSeenAt: now,
       lastSeenDate: todayKey,
+      isPlaying: _isPlaying,
+      ...(_currentTrack
+        ? {
+            currentTrackId: _currentTrack.id,
+            currentTrackTitle: _currentTrack.title,
+            currentTrackArtist: _currentTrack.artist,
+            currentTrackThumb: _currentTrack.thumbnailUrl || '',
+          }
+        : {}),
+    });
+  }
+}
+
+export function setAnalyticsPlayback(
+  track: { id: string; title: string; artist: string; thumbnailUrl?: string } | null,
+  isPlaying: boolean
+) {
+  _currentTrack = track
+    ? {
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        thumbnailUrl: track.thumbnailUrl,
+      }
+    : null;
+  _isPlaying = Boolean(isPlaying);
+
+  if (!_pageLoadTracked) return;
+  const visitorId = getOrCreateWebVisitorId();
+  const now = new Date().toISOString();
+
+  const playbackPatch: Record<string, any> = {
+    isPlaying: _isPlaying,
+    isOnline: true,
+    lastSeenAt: now,
+    currentTrackId: _currentTrack?.id || '',
+    currentTrackTitle: _currentTrack?.title || '',
+    currentTrackArtist: _currentTrack?.artist || '',
+    currentTrackThumb: _currentTrack?.thumbnailUrl || '',
+    nowPlaying: _currentTrack
+      ? {
+          id: _currentTrack.id,
+          title: _currentTrack.title,
+          artist: _currentTrack.artist,
+          thumbnailUrl: _currentTrack.thumbnailUrl || '',
+          isPlaying: _isPlaying,
+          updatedAt: now,
+        }
+      : null,
+  };
+  if (_currentUser) {
+    playbackPatch.userId = _currentUser.id || '';
+    playbackPatch.userName = _currentUser.displayName || 'Listener';
+    playbackPatch.userEmail = _currentUser.email || '';
+    playbackPatch.userProvider = _currentUser.provider || 'google';
+  }
+  rtdbPatch(`web_visitors/${visitorId}`, playbackPatch, true);
+
+  if (_currentUser?.id) {
+    rtdbPatch(`accounts/${safeKey(_currentUser.id)}`, {
+      lastSeenAt: now,
+      isPlaying: _isPlaying,
+      currentTrackId: _currentTrack?.id || '',
+      currentTrackTitle: _currentTrack?.title || '',
+      currentTrackArtist: _currentTrack?.artist || '',
+      currentTrackThumb: _currentTrack?.thumbnailUrl || '',
     });
   }
 }
@@ -236,12 +310,22 @@ export function sendWebPresenceHeartbeat(online: boolean, keepalive = false) {
   const payload: Record<string, any> = {
     pageView: _currentPageView,
     isOnline: online,
+    isPlaying: online ? _isPlaying : false,
     lastSeenAt: now,
+    ...(_currentTrack
+      ? {
+          currentTrackId: _currentTrack.id,
+          currentTrackTitle: _currentTrack.title,
+          currentTrackArtist: _currentTrack.artist,
+          currentTrackThumb: _currentTrack.thumbnailUrl || '',
+        }
+      : {}),
   };
   if (_currentUser) {
     payload.userId = _currentUser.id || '';
     payload.userName = _currentUser.displayName || 'Listener';
     payload.userEmail = _currentUser.email || '';
+    payload.userProvider = _currentUser.provider || 'google';
   }
   rtdbPatch(`web_visitors/${visitorId}`, payload, keepalive);
 }

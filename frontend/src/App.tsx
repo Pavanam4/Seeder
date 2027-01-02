@@ -101,6 +101,7 @@ import {
   trackWebsiteOpen,
   sendWebPresenceHeartbeat,
   setAnalyticsUser,
+  setAnalyticsPlayback,
   type WebPageViewType,
 } from './services/analytics';
 import { cleanseTrack, cleanseTrackList } from './utils/artwork';
@@ -1148,6 +1149,11 @@ function DesktopWebApp() {
   useEffect(() => {
     setAnalyticsUser(currentUser);
   }, [currentUser?.id, currentUser?.displayName, currentUser?.email]);
+
+  // Sync live now-playing track & play/pause state into web visitor analytics
+  useEffect(() => {
+    setAnalyticsPlayback(currentTrack, isPlaying);
+  }, [currentTrack?.id, isPlaying]);
 
   const handleLogout = () => {
     // 0. Ensure all active playlists and liked songs are saved to account & cloud before logging out
