@@ -806,17 +806,27 @@ private class SeederBackgroundCheckServiceRunner(private val context: Context) {
         }
 
         val lastNotifiedBuild = prefs.getInt("last_notified_build", 0)
-        if (remoteBuild > installedBuild && remoteBuild > lastNotifiedBuild && remoteVersion.isNotEmpty()) {
+        val lastUpdateNotifMs = prefs.getLong("last_update_notif_ms", 0L)
+        val nowMs = System.currentTimeMillis()
+        val updateReminderDue = (nowMs - lastUpdateNotifMs) >= 24L * 60L * 60L * 1000L
+        if (remoteBuild > installedBuild && (remoteBuild > lastNotifiedBuild || updateReminderDue) && remoteVersion.isNotEmpty()) {
+            val missedCount = (remoteBuild - installedBuild).coerceAtLeast(1)
             val sizeText = if (remoteSize.isNotEmpty()) " ($remoteSize)" else ""
+            val title = if (missedCount > 1) {
+                "You missed $missedCount Seeder updates • v$remoteVersion"
+            } else {
+                "Seeder Update Available • v$remoteVersion"
+            }
             showNotification(
                 context,
                 5001,
-                "Seeder Update Available • v$remoteVersion",
-                "Tap to open Seeder and install the new update$sizeText."
+                title,
+                "Tap to open Seeder and install the latest update$sizeText."
             )
             prefs.edit()
                 .putInt("last_notified_build", remoteBuild)
-                .putLong("last_any_notif_ms", System.currentTimeMillis())
+                .putLong("last_update_notif_ms", nowMs)
+                .putLong("last_any_notif_ms", nowMs)
                 .apply()
         }
 

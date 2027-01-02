@@ -381,6 +381,30 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
               ),
 
               const SizedBox(height: 14),
+              ValueListenableBuilder<bool>(
+                valueListenable: _updates.autoUpdateEnabledNotifier,
+                builder: (_, autoUpd, __) => Container(
+                  decoration: BoxDecoration(
+                    color: AppTheme.surfaceLight,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                  ),
+                  child: SwitchListTile(
+                    value: autoUpd,
+                    activeThumbColor: const Color(0xFFFFD400),
+                    title: const Text(
+                      'Auto-Update',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 14.5),
+                    ),
+                    subtitle: const Text(
+                      'Automatically download updates when a new version is released',
+                      style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+                    ),
+                    onChanged: _updates.setAutoUpdateEnabled,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
               ValueListenableBuilder<String?>(
                 valueListenable: _updates.statusMessageNotifier,
                 builder: (_, msg, __) {

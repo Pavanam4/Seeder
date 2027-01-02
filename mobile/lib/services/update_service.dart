@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
@@ -237,6 +238,10 @@ class UpdateService {
   static const String _prefDlTotal = 'seeder_upd_dl_total';
   static const String _prefDlBytes = 'seeder_upd_dl_bytes';
   static const String _prefInstallAttemptedBuild = 'seeder_upd_install_attempted_build';
+  static const String _prefAutoUpdateEnabled = 'seeder_auto_update_enabled';
+  static const String _prefLastNotifMs = 'seeder_upd_last_notif_ms';
+
+  final ValueNotifier<bool> autoUpdateEnabledNotifier = ValueNotifier<bool>(true);
 
   final ValueNotifier<AppUpdateInfo?> availableUpdateNotifier =
       ValueNotifier<AppUpdateInfo?>(null);
@@ -298,8 +303,32 @@ class UpdateService {
     } catch (_) {}
   }
 
+  Future<void> loadAutoUpdateSetting() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      autoUpdateEnabledNotifier.value = prefs.getBool(_prefAutoUpdateEnabled) ?? true;
+    } catch (_) {}
+  }
+
+  Future<void> setAutoUpdateEnabled(bool enabled) async {
+    autoUpdateEnabledNotifier.value = enabled;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefAutoUpdateEnabled, enabled);
+    } catch (_) {}
+    if (enabled) {
+      final upd = availableUpdateNotifier.value;
+      if (upd != null &&
+          !isDownloadingNotifier.value &&
+          downloadStateNotifier.value != UpdateDownloadState.downloaded) {
+        unawaited(downloadAndInstallUpdate(upd));
+      }
+    }
+  }
+
   Future<void> checkOnStartup() async {
     _ensureLifecycleObserver();
+    await loadAutoUpdateSetting();
     if (_silentChecked) return;
     _silentChecked = true;
     await checkForUpdates(silent: true);
@@ -435,9 +464,34 @@ class UpdateService {
           }
         }
 
-        // Mark seen in Dart prefs; background OS notifications are dispatched natively while app is closed
+        // Notify if user missed updates (on new build or 24h reminder) and auto-download if enabled
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setInt('seeder_last_notified_build', info.buildNumber);
+        autoUpdateEnabledNotifier.value = prefs.getBool(_prefAutoUpdateEnabled) ?? true;
+        final prevNotifiedBuild = prefs.getInt('seeder_last_notified_build') ?? 0;
+        final lastNotifMs = prefs.getInt(_prefLastNotifMs) ?? 0;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        final reminderDue = (nowMs - lastNotifMs) >= 24 * 60 * 60 * 1000;
+        if (info.buildNumber > prevNotifiedBuild || reminderDue) {
+          final missed = (info.buildNumber - currentBuildNumber).clamp(1, 99);
+          await showLocalNotification(
+            id: 5001,
+            title: missed > 1
+                ? 'You missed $missed Seeder updates • v${info.version}'
+                : 'Seeder Update Available • v${info.version}',
+            body: autoUpdateEnabledNotifier.value
+                ? 'Auto-downloading the latest update$sizePart...'
+                : 'Tap to open Seeder and install the new update$sizePart.',
+          );
+          await prefs.setInt('seeder_last_notified_build', info.buildNumber);
+          await prefs.setInt(_prefLastNotifMs, nowMs);
+        }
+
+        if (silent &&
+            autoUpdateEnabledNotifier.value &&
+            !isDownloadingNotifier.value &&
+            downloadStateNotifier.value != UpdateDownloadState.downloaded) {
+          unawaited(downloadAndInstallUpdate(info));
+        }
         return info;
       } else {
         availableUpdateNotifier.value = null;

@@ -611,6 +611,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             },
           ),
         ),
+        const _SheetDivider(),
+        ValueListenableBuilder<bool>(
+          valueListenable: UpdateService().autoUpdateEnabledNotifier,
+          builder: (_, autoUpd, __) => _SheetToggleRow(
+            icon: Icons.system_update_rounded,
+            title: 'Auto-Update',
+            value: autoUpd,
+            activeColor: _accentYellow,
+            onChanged: UpdateService().setAutoUpdateEnabled,
+          ),
+        ),
         const SizedBox(height: 14),
         const _SheetSectionLabel('Preferences'),
         ValueListenableBuilder<bool>(
