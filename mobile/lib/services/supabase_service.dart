@@ -94,9 +94,41 @@ class SupabaseService {
   // seeder_users
   // ---------------------------------------------------------------------------
 
+  static Future<({bool reachedCloud, Map<String, dynamic>? data})> fetchUserResult(
+    String userId,
+  ) async {
+    final token = await _getIdToken();
+    if (token != null && token.isNotEmpty) {
+      try {
+        final res = await http
+            .get(
+              Uri.parse('$_dataProxyBase?action=fetchUser&userId=${Uri.encodeComponent(userId)}'),
+              headers: {'Authorization': 'Bearer $token'},
+            )
+            .timeout(const Duration(seconds: 7));
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          final decoded = jsonDecode(res.body);
+          if (decoded is Map<String, dynamic> && decoded['success'] == true) {
+            final d = decoded['data'];
+            return (
+              reachedCloud: true,
+              data: d is Map<String, dynamic> ? d : null,
+            );
+          }
+        } else {
+          debugPrint('[SupabaseProxy] GET fetchUser failed: HTTP ${res.statusCode} ${res.body}');
+        }
+      } catch (e) {
+        debugPrint('[SupabaseProxy] GET fetchUser error: $e');
+      }
+      return (reachedCloud: false, data: null);
+    }
+    return (reachedCloud: false, data: null);
+  }
+
   static Future<Map<String, dynamic>?> fetchUser(String userId) async {
-    final proxied = await _proxyGet('action=fetchUser&userId=${Uri.encodeComponent(userId)}');
-    if (proxied is Map<String, dynamic>) return proxied;
+    final result = await fetchUserResult(userId);
+    if (result.reachedCloud) return result.data;
     try {
       final uri = Uri.parse(
         '$baseUrl/seeder_users?id=eq.${Uri.encodeComponent(userId)}&select=*&limit=1',

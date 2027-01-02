@@ -1078,13 +1078,23 @@ class CloudSyncService {
       Map<String, dynamic>? decoded;
       var migratedFromFirestore = false;
 
-      // 1. Supabase-first read
-      var supaRow = await SupabaseService.fetchUser(userId);
-      if (supaRow == null) {
+      // 1. Supabase-first read (never fall back to stale Firestore on transient errors!)
+      var supaResult = await SupabaseService.fetchUserResult(userId);
+      var supaRow = supaResult.data;
+      if (supaResult.reachedCloud && supaRow == null) {
         final fbUid = FirebaseAuth.instance.currentUser?.uid;
         if (fbUid != null && fbUid.isNotEmpty && fbUid != userId) {
-          supaRow = await SupabaseService.fetchUser(fbUid);
+          final altResult = await SupabaseService.fetchUserResult(fbUid);
+          if (altResult.reachedCloud) {
+            supaRow = altResult.data;
+          }
         }
+      }
+
+      if (!supaResult.reachedCloud) {
+        lastSyncErrorNotifier.value = 'Cloud sync unavailable';
+        isSyncingNotifier.value = false;
+        return false;
       }
 
       if (supaRow != null) {
